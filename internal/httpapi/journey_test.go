@@ -88,5 +88,16 @@ func verifyJourneyHTTP(t *testing.T, store *qa.Store) {
 	if blocked.Code != 200 || json.Unmarshal(blocked.Body.Bytes(), &missing) != nil || missing.RunID != "" || missing.Proposal == nil || len(missing.Proposal.Questions) != 1 || !strings.Contains(missing.Proposal.Questions[0], "repository") || calls != 1 {
 		t.Fatalf("missing repository: %d %s", blocked.Code, blocked.Body.String())
 	}
+	input["request_id"] = strings.Repeat("d", 32)
+	input["resolve_and_run"] = map[string]any{"reference": "Account", "target": project.BaseURL, "review_only": true}
+	raw, _ = json.Marshal(input)
+	req = httptest.NewRequest("POST", "/api/projects/"+project.ID+"/tasks/"+task.ID+"/chat", strings.NewReader(string(raw)))
+	req.Header.Set("Authorization", "Bearer operator")
+	prepared := httptest.NewRecorder()
+	handler.ServeHTTP(prepared, req)
+	var review qa.ChatTurn
+	if prepared.Code != 200 || json.Unmarshal(prepared.Body.Bytes(), &review) != nil || review.Proposal == nil || review.Proposal.FlowVersion != review.ID || review.Proposal.Resolution == nil || !review.Proposal.Resolution.ReviewOnly || len(review.Proposal.Questions) != 1 || review.RunID != "" || calls != 1 {
+		t.Fatalf("review-only question lost its mode: %d %s", prepared.Code, prepared.Body.String())
+	}
 
 }

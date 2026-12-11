@@ -119,6 +119,14 @@ func TestWholeApp(t *testing.T) {
 		}
 		var output any
 		switch payload.Text.Format.Name {
+		case "qa_journey_setup_evidence":
+			output = map[string]any{"facts": []string{"orders.ts describes guest cancellation"}}
+		case "qa_resolved_journey":
+			phase := "Cancel order"
+			if !strings.Contains(payload.Input, "Provide a pending guest order and its cancellation reference.") {
+				t.Error("preparation dropped the saved setup requirement")
+			}
+			output = map[string]any{"scenarios": []qa.ScenarioInput{{Name: "Cancel a prepared guest order", ExpectedOutcome: "The order is cancelled", Steps: []qa.Step{{Action: "phase", Value: &phase}, {Action: "navigate", Path: "/orders/prepared"}, {Action: "assert_visible", TestID: "cancelled"}}}}, "questions": []string{}, "assumptions": []string{}}
 		case "qa_scenario_proposals":
 			if !strings.Contains(payload.Input, "Provide a pending guest order and its cancellation reference.") {
 				t.Error("new request did not use saved journey requirements")

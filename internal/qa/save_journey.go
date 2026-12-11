@@ -193,7 +193,7 @@ func (s *Store) SavePlanJourney(ctx context.Context, project, task string, in Sa
 	}
 	defer tx.Rollback(ctx)
 	var parentName string
-	err = tx.QueryRow(ctx, `SELECT j.name FROM testing_tasks t JOIN journeys j ON j.id=t.journey_id WHERE t.project_id=$1 AND t.id=$2 FOR UPDATE OF t`, project, task).Scan(&parentName)
+	err = tx.QueryRow(ctx, `SELECT COALESCE(j.name,'') FROM testing_tasks t LEFT JOIN journeys j ON j.id=t.journey_id WHERE t.project_id=$1 AND t.id=$2 FOR UPDATE OF t`, project, task).Scan(&parentName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, ErrNotFound
 	}

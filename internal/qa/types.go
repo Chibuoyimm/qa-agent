@@ -138,6 +138,7 @@ type ScenarioResult struct {
 }
 
 type Run struct {
+	Scopes      []PlanScope      `json:"plan_scopes,omitempty"`
 	Release     *RunDeployment   `json:"release,omitempty"`
 	TaskID      string           `json:"task_id,omitempty"`
 	SourceRunID string           `json:"source_run_id,omitempty"`

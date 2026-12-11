@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Proposal is an unapproved draft, shared by generation and conversation history.
 type SetupSource struct {
 	Repository string   `json:"repository"`
 	Commit     string   `json:"commit,omitempty"`
@@ -20,9 +19,12 @@ type SetupSource struct {
 	Note       string   `json:"note,omitempty"`
 }
 type SetupResolution struct {
-	Target  string        `json:"target"`
-	Sources []SetupSource `json:"sources"`
+	ReviewOnly bool          `json:"review_only,omitempty"`
+	Target     string        `json:"target"`
+	Sources    []SetupSource `json:"sources"`
 }
+
+// Proposal is an unapproved draft, shared by generation and conversation history.
 type Proposal struct {
 	Resolution          *SetupResolution    `json:"resolution,omitempty"`
 	SavedFlowID         string              `json:"saved_flow_id,omitempty"`

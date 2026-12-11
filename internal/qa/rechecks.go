@@ -53,6 +53,7 @@ func (s *Store) RecheckRun(ctx context.Context, sourceID string, in RecheckInput
 		if previous.SourceRunID != sourceID || previous.BaseURL != validated.BaseURL || previous.Mode != in.Mode {
 			return Run{}, ErrConflict
 		}
+		previous.Scopes = source.Scopes
 		return previous, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -80,6 +81,7 @@ func (s *Store) RecheckRun(ctx context.Context, sourceID string, in RecheckInput
 	if err := tx.Commit(ctx); err != nil {
 		return Run{}, err
 	}
+	run.Scopes = source.Scopes
 	return run, nil
 }
 

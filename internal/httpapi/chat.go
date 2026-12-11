@@ -41,10 +41,12 @@ func (a *API) listChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type setupRunRequest struct {
-	Reference string `json:"reference"`
-	Target    string `json:"target"`
+	ReviewOnly bool   `json:"review_only,omitempty"`
+	Reference  string `json:"reference"`
+	Target     string `json:"target"`
 }
 type chatProposalInput struct {
+	ExplainRun  string           `json:"explain_run,omitempty"`
 	Resolve     *setupRunRequest `json:"resolve_and_run,omitempty"`
 	SurveyBatch string           `json:"survey_batch,omitempty"`
 	planner.Input
@@ -70,6 +72,19 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256(encoded)
 	fingerprint := hex.EncodeToString(digest[:])
 	taskID := r.PathValue("task_id")
+	if request.ExplainRun != "" {
+		if taskID == "" || request.Resolve != nil || request.WholeApp || request.SavedFlowID != "" {
+			a.fail(w, qa.ErrInvalid)
+			return
+		}
+		turn, err := a.store.ExplainRun(r.Context(), r.PathValue("id"), taskID, request.RequestID, request.Prompt, request.ExplainRun, fingerprint)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, turn)
+		return
+	}
 	if request.SavedFlowID != "" && (taskID == "" || !request.Consent || request.WholeApp) {
 		a.fail(w, qa.ErrInvalid)
 		return
@@ -90,7 +105,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
-		if request.Consent && !request.WholeApp {
+		if request.Consent && !request.WholeApp && (request.SavedFlowID != "" || task.JourneyID != "") {
 			journey := task.JourneyID
 			if request.SavedFlowID != "" {
 				journey = request.SavedFlowID

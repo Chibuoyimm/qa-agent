@@ -15,27 +15,31 @@ import (
 )
 
 type Journey struct {
-	SavedPlan *JourneyPlan `json:"saved_plan,omitempty"`
-	ID        string       `json:"id"`
-	ProjectID string       `json:"project_id"`
-	Name      string       `json:"name"`
-	CreatedAt time.Time    `json:"created_at"`
+	SavedState string       `json:"saved_state,omitempty"`
+	SavedPlan  *JourneyPlan `json:"saved_plan,omitempty"`
+	ID         string       `json:"id"`
+	ProjectID  string       `json:"project_id"`
+	Name       string       `json:"name"`
+	CreatedAt  time.Time    `json:"created_at"`
 }
 type TaskApproval struct {
 	TurnID      string   `json:"turn_id"`
 	ScenarioIDs []string `json:"scenario_ids"`
 }
 type TestingTask struct {
-	ID          string         `json:"id"`
-	ProjectID   string         `json:"project_id"`
-	JourneyID   string         `json:"journey_id"`
-	Title       string         `json:"title"`
-	Request     string         `json:"request"`
-	DiscoveryID string         `json:"discovery_id,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Approvals   []TaskApproval `json:"approvals"`
+	LatestAction string         `json:"latest_action,omitempty"`
+	UpdatedAt    time.Time      `json:"updated_at,omitzero"`
+	ID           string         `json:"id"`
+	ProjectID    string         `json:"project_id"`
+	JourneyID    string         `json:"journey_id"`
+	Title        string         `json:"title"`
+	Request      string         `json:"request"`
+	DiscoveryID  string         `json:"discovery_id,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
+	Approvals    []TaskApproval `json:"approvals"`
 }
 type TaskInput struct {
+	ProjectWide bool   `json:"project_wide,omitempty"`
 	RequestID   string `json:"request_id"`
 	Prompt      string `json:"prompt"`
 	Title       string `json:"title"`
@@ -43,7 +47,7 @@ type TaskInput struct {
 	JourneyName string `json:"journey_name,omitempty"`
 }
 
-const taskColumns = `id,project_id,journey_id,title,request,COALESCE(discovery_id,''),created_at`
+const taskColumns = `id,project_id,COALESCE(journey_id,''),title,request,COALESCE(discovery_id,''),created_at`
 
 func scanTask(row rowScanner) (TestingTask, error) {
 	t := TestingTask{Approvals: []TaskApproval{}}
@@ -73,7 +77,20 @@ func (s *Store) ListJourneys(ctx context.Context, projectID string) ([]Journey, 
 	if _, err := s.GetProject(ctx, projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT id,project_id,name,created_at,saved_plan FROM journeys WHERE project_id=$1 ORDER BY created_at,id`, projectID)
+	rows, err := s.db.Query(ctx, `SELECT j.id,j.project_id,j.name,j.created_at,j.saved_plan,
+ CASE WHEN j.saved_plan IS NULL THEN ''
+ WHEN rev.id IS NULL AND j.saved_plan->>'item' LIKE 'setup:%' THEN 'setup'
+ WHEN rev.id IS NOT NULL AND COALESCE(jsonb_array_length(NULLIF(rev.proposal->'scenarios','null'::jsonb)),0)=0 THEN 'setup'
+ WHEN EXISTS (
+ SELECT 1 FROM task_approvals a JOIN chat_turns c ON c.id=a.turn_id
+ WHERE c.project_id=j.project_id AND a.base_url=p.base_url AND (
+ (rev.id IS NULL AND c.id=j.saved_plan->>'turn_id' AND split_part(j.saved_plan->>'item',':',2)::int=ANY(a.draft_indices))
+ OR (c.proposal->>'saved_flow_id'=j.id AND c.proposal->>'flow_version'=COALESCE(rev.id,j.saved_plan->>'turn_id'))
+ )) THEN 'approved' ELSE 'review' END
+ FROM journeys j JOIN projects p ON p.id=j.project_id
+ LEFT JOIN LATERAL (SELECT id,proposal FROM chat_turns WHERE project_id=j.project_id AND proposal->>'saved_flow_id'=j.id
+ AND proposal->>'flow_version'=id AND status='completed' ORDER BY sequence DESC LIMIT 1) rev ON j.saved_plan IS NOT NULL
+ WHERE j.project_id=$1 ORDER BY j.created_at,j.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +98,7 @@ func (s *Store) ListJourneys(ctx context.Context, projectID string) ([]Journey, 
 	list := []Journey{}
 	for rows.Next() {
 		var j Journey
-		if err := rows.Scan(&j.ID, &j.ProjectID, &j.Name, &j.CreatedAt, &j.SavedPlan); err != nil {
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.Name, &j.CreatedAt, &j.SavedPlan, &j.SavedState); err != nil {
 			return nil, err
 		}
 		list = append(list, j)
@@ -94,8 +111,9 @@ func (s *Store) CreateTask(ctx context.Context, projectID string, in TaskInput) 
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.JourneyName = strings.TrimSpace(in.JourneyName)
-	if in.Title == "" || len(in.Title) > 200 || len(in.JourneyName) > 200 || (in.JourneyID == "" && in.JourneyName == "") {
-		return TestingTask{}, fmt.Errorf("%w: provide a task title and journey", ErrInvalid)
+	hasJourney := in.JourneyID != "" || in.JourneyName != ""
+	if in.Title == "" || len(in.Title) > 200 || len(in.JourneyName) > 200 || hasJourney == in.ProjectWide || (in.JourneyID != "" && in.JourneyName != "") {
+		return TestingTask{}, fmt.Errorf("%w: provide a title and either a journey or project-wide scope", ErrInvalid)
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -134,7 +152,7 @@ func (s *Store) CreateTask(ctx context.Context, projectID string, in TaskInput) 
 			}
 			return TestingTask{}, err
 		}
-	} else {
+	} else if !in.ProjectWide {
 		id, err := newID()
 		if err != nil {
 			return TestingTask{}, err
@@ -143,7 +161,7 @@ func (s *Store) CreateTask(ctx context.Context, projectID string, in TaskInput) 
 			return TestingTask{}, err
 		}
 	}
-	task, err := scanTask(tx.QueryRow(ctx, `INSERT INTO testing_tasks(id,project_id,journey_id,title,request,request_sha256) VALUES($1,$2,$3,$4,$5,$6) RETURNING `+taskColumns, in.RequestID, projectID, journeyID, in.Title, in.Prompt, fingerprint))
+	task, err := scanTask(tx.QueryRow(ctx, `INSERT INTO testing_tasks(id,project_id,journey_id,title,request,request_sha256) VALUES($1,$2,NULLIF($3,''),$4,$5,$6) RETURNING `+taskColumns, in.RequestID, projectID, journeyID, in.Title, in.Prompt, fingerprint))
 	if err != nil {
 		return TestingTask{}, err
 	}
@@ -156,18 +174,32 @@ func (s *Store) ListTasks(ctx context.Context, projectID string, forRunHistory b
 	if _, err := s.GetProject(ctx, projectID); err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + taskColumns + ` FROM testing_tasks WHERE project_id=$1`
+	query := `SELECT t.id,t.project_id,COALESCE(t.journey_id,''),t.title,t.request,COALESCE(t.discovery_id,''),t.created_at,
+  COALESCE(latest.created_at,t.created_at),COALESCE(latest.next,'draft')
+  FROM testing_tasks t LEFT JOIN LATERAL (
+    SELECT c.created_at,CASE
+    WHEN c.status='pending' THEN 'planning' WHEN c.status='error' THEN 'retry'
+    WHEN c.run_id IS NOT NULL THEN 'result'
+    WHEN c.journey_setup IS NOT NULL THEN 'setup'
+    WHEN jsonb_array_length(NULLIF(c.proposal->'questions','null'::jsonb))>0 THEN 'answer'
+    WHEN jsonb_array_length(NULLIF(c.proposal->'scenarios','null'::jsonb))>0 THEN 'review'
+    ELSE 'setup' END AS next
+    FROM chat_turns c WHERE c.project_id=t.project_id AND c.task_id=t.id
+    AND (c.status<>'completed' OR c.run_id IS NOT NULL OR c.journey_setup IS NOT NULL OR c.proposal IS NOT NULL)
+    ORDER BY c.sequence DESC LIMIT 1
+  ) latest ON true WHERE t.project_id=$1`
 	if forRunHistory {
-		query += ` AND id IN (SELECT task_id FROM runs WHERE project_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100)`
+		query += ` AND t.id IN (SELECT task_id FROM runs WHERE project_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100)`
 	}
-	rows, err := s.db.Query(ctx, query+` ORDER BY created_at DESC,id DESC LIMIT 100`, projectID)
+	rows, err := s.db.Query(ctx, query+` ORDER BY COALESCE(latest.created_at,t.created_at) DESC,t.id DESC LIMIT 100`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	list := []TestingTask{}
 	for rows.Next() {
-		t, err := scanTask(rows)
+		t := TestingTask{Approvals: []TaskApproval{}}
+		err := rows.Scan(&t.ID, &t.ProjectID, &t.JourneyID, &t.Title, &t.Request, &t.DiscoveryID, &t.CreatedAt, &t.UpdatedAt, &t.LatestAction)
 		if err != nil {
 			return nil, err
 		}
@@ -406,7 +438,19 @@ func (s *Store) approveTaskTx(ctx context.Context, tx pgx.Tx, projectID, taskID 
 		if err != nil {
 			return TaskApproval{}, err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO scenarios(id,project_id,name,description,expected_outcome,approved,steps,journey_id,task_id) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8)`, id, projectID, draft.Name, draft.Description, draft.ExpectedOutcome, steps, journeyID, taskID)
+		// A broad request is a container for journeys, never a journey itself.
+		group := journeyID
+		if group == "" {
+			group, err = newID()
+			if err != nil {
+				return TaskApproval{}, err
+			}
+			if err := tx.QueryRow(ctx, `INSERT INTO journeys(id,project_id,name) VALUES($1,$2,$3)
+				ON CONFLICT(project_id,lower(name)) DO UPDATE SET name=journeys.name RETURNING id`, group, projectID, original.Name).Scan(&group); err != nil {
+				return TaskApproval{}, err
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO scenarios(id,project_id,name,description,expected_outcome,approved,steps,journey_id,task_id) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8)`, id, projectID, draft.Name, draft.Description, draft.ExpectedOutcome, steps, group, taskID)
 		if err != nil {
 			return TaskApproval{}, err
 		}
@@ -440,6 +484,7 @@ type CoverageCheck struct {
 	FinishedAt      time.Time             `json:"finished_at"`
 }
 type Coverage struct {
+	Plans     []PlanScope     `json:"plans,omitempty"`
 	Targets   []string        `json:"targets"`
 	Journeys  []Journey       `json:"journeys"`
 	Checks    []CoverageCheck `json:"checks"`
@@ -506,7 +551,21 @@ func (s *Store) CoverageForTarget(ctx context.Context, projectID, target string)
 		}
 		coverage.Checks = append(coverage.Checks, c)
 	}
-	return coverage, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Coverage{}, err
+	}
+	plans, err := s.planRecords(ctx, projectID, nil, target)
+	if err != nil {
+		return Coverage{}, err
+	}
+	for _, p := range plans {
+		scope := p.scope(nil)
+		if len(scope.NeedsSetup)+len(scope.Omitted)+len(scope.AwaitingReview) > 0 || scope.UnknownSelection {
+			scope.Sources = nil
+			coverage.Plans = append(coverage.Plans, scope)
+		}
+	}
+	return coverage, nil
 }
 
 // Assigning a journey changes organization, never a frozen run definition.

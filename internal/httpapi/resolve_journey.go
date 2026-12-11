@@ -80,7 +80,7 @@ func (a *API) resolveJourneyChat(w http.ResponseWriter, r *http.Request, req cha
 		fail(err)
 		return
 	}
-	receipt := &qa.SetupResolution{Target: target.BaseURL, Sources: []qa.SetupSource{}}
+	receipt := &qa.SetupResolution{ReviewOnly: req.Resolve.ReviewOnly, Target: target.BaseURL, Sources: []qa.SetupSource{}}
 	result := qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, Scenarios: []qa.ScenarioInput{}, Questions: []string{}, Assumptions: []string{}}
 	if question != "" {
 		result.Questions = []string{question}
@@ -98,12 +98,24 @@ func (a *API) resolveJourneyChat(w http.ResponseWriter, r *http.Request, req cha
 	}
 	result.Resolution = receipt
 	result.SavedFlowID = id
+	// Re-evaluating a specific journey supersedes older setup, even if it
+	// uncovers a blocker. Never fall back to executing a stale approval.
+	if id != "" {
+		result.FlowVersion = turn.ID
+	}
 	if len(result.Questions) > 0 {
 		result.Scenarios = []qa.ScenarioInput{}
-		turn, err = a.store.FinishChat(ctx, project, turn.ID, "I need the following before I can run this journey.", &result)
+		message := "I need the following before I can run this journey."
+		if req.Resolve.ReviewOnly {
+			message = "I need the following to prepare this journey for review. No checks have run."
+		}
+		turn, err = a.store.FinishChat(ctx, project, turn.ID, message, &result)
 	} else {
-		result.FlowVersion = turn.ID
-		turn, err = a.store.FinishResolvedRun(ctx, project, taskID, turn.ID, target.BaseURL, result)
+		if req.Resolve.ReviewOnly {
+			turn, err = a.store.FinishChat(ctx, project, turn.ID, "Setup is ready for review. No checks have run.", &result)
+		} else {
+			turn, err = a.store.FinishResolvedRun(ctx, project, taskID, turn.ID, target.BaseURL, result)
+		}
 	}
 	if err != nil {
 		fail(err)

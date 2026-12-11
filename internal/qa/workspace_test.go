@@ -38,17 +38,23 @@ func TestWorkspaceApprovalCoverageAndFrozenRecheck(t *testing.T) {
 		t.Fatal("other task blocked by pending chat", err)
 	}
 	draft := qa.ScenarioInput{Name: "Report hidden", ExpectedOutcome: "The removed account cannot see the report", Steps: []qa.Step{{Action: "navigate", Path: "/report"}, {Action: "assert_visible", TestID: "access-denied"}}}
-	if _, err := store.FinishChat(ctx, project.ID, first.ID, "Review this check", &qa.Proposal{Scenarios: []qa.ScenarioInput{draft}}); err != nil {
+	if _, err := store.FinishChat(ctx, project.ID, first.ID, "Review this check", &qa.Proposal{Scenarios: []qa.ScenarioInput{{Name: "Different check"}, draft}, WholeApp: &qa.WholeAppPlan{
+		NeedsSetup: []qa.SetupJourney{{Name: "Recover access"}}, Sources: []qa.SourceSurvey{{Repository: "team/app", CommitSHA: "pinned", Role: "frontend"}},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.FinishChat(ctx, project.ID, second.ID, "Need the sign-in requirement", &qa.Proposal{Questions: []string{"What should happen?"}}); err != nil {
 		t.Fatal(err)
 	}
+	unreviewed, err := store.Coverage(ctx, project.ID)
+	if err != nil || len(unreviewed.Plans) != 1 || len(unreviewed.Plans[0].AwaitingReview) != 2 || len(unreviewed.Plans[0].Omitted) != 0 {
+		t.Fatalf("unapproved drafts counted as omitted: %+v %v", unreviewed.Plans, err)
+	}
 	page, err := store.ListTaskChat(ctx, project.ID, task.ID, 0)
 	if err != nil || len(page.Turns) != 1 || page.Turns[0].ID != first.ID {
 		t.Fatalf("task history leaked: %+v %v", page, err)
 	}
-	input := qa.TaskApprovalInput{TurnID: first.ID, Drafts: []qa.ReviewedDraft{{Index: 0, ScenarioInput: draft}}}
+	input := qa.TaskApprovalInput{TurnID: first.ID, Drafts: []qa.ReviewedDraft{{Index: 1, ScenarioInput: draft}}}
 	approval, err := store.ApproveTask(ctx, project.ID, task.ID, input)
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +93,21 @@ func TestWorkspaceApprovalCoverageAndFrozenRecheck(t *testing.T) {
 	if _, err := store.ReviewFinding(ctx, run.ID, qa.FindingReview{ScenarioID: result.ScenarioID, Status: "Works as intended"}); !errors.Is(err, qa.ErrInvalid) {
 		t.Fatal("missing reason accepted")
 	}
+	answerID := strings.Repeat("7", 32)
+	answer, err := store.ExplainRun(ctx, project.ID, task.ID, answerID, "Why did this fail?", run.ID, "explain")
+	if err != nil || answer.RunID != "" || !strings.Contains(answer.Reply, result.Message) || !strings.Contains(answer.Reply, "Recover access") || !strings.Contains(answer.Reply, "Different check") {
+		t.Fatalf("missing failure evidence or scope: %+v %v", answer, err)
+	}
+	again, err := store.ExplainRun(ctx, project.ID, task.ID, answerID, answer.Prompt, run.ID, "explain")
+	if err != nil || again.ID != answer.ID || again.Reply != answer.Reply {
+		t.Fatal("duplicate result question", err)
+	}
+	if _, err := store.ExplainRun(ctx, "other", task.ID, answerID, answer.Prompt, run.ID, "explain"); !errors.Is(err, qa.ErrNotFound) {
+		t.Fatal("result visible across projects", err)
+	}
+	if runs, err := store.ListRuns(ctx, project.ID); err != nil || len(runs) != 1 {
+		t.Fatal("explanation dispatched a run", err)
+	}
 	// A later edit cannot alter the expectations used by the recheck.
 	if _, err := db.Exec(ctx, `UPDATE scenarios SET expected_outcome='A different new expectation' WHERE id=$1`, result.ScenarioID); err != nil {
 		t.Fatal(err)
@@ -96,11 +117,27 @@ func TestWorkspaceApprovalCoverageAndFrozenRecheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(recheck.Scenarios, run.Scenarios) || recheck.TaskID != task.ID || recheck.SourceRunID != run.ID || recheck.BaseURL != "http://localhost:4175" {
+	if len(recheck.Scopes) != 1 || !reflect.DeepEqual(recheck.Scenarios, run.Scenarios) || recheck.TaskID != task.ID || recheck.SourceRunID != run.ID || recheck.BaseURL != "http://localhost:4175" {
 		t.Fatalf("recheck changed proof: %+v", recheck)
 	}
+	for _, id := range []string{run.ID, recheck.ID} {
+		got, err := store.GetRun(ctx, id)
+		if err != nil || len(got.Scopes) != 1 {
+			t.Fatalf("missing original scope: %+v %v", got.Scopes, err)
+		}
+		scope := got.Scopes[0]
+		if scope.TurnID != first.ID || !reflect.DeepEqual(scope.NeedsSetup, []string{"Recover access"}) || !reflect.DeepEqual(scope.Omitted, []string{"Different check"}) || len(scope.Sources) != 1 || scope.Sources[0].CommitSHA != "pinned" {
+			t.Fatalf("wrong scope: %+v", scope)
+		}
+	}
+	for _, target := range []string{project.BaseURL, recheck.BaseURL, ""} {
+		cov, err := store.CoverageForTarget(ctx, project.ID, target)
+		if err != nil || len(cov.Plans) != 1 || len(cov.Plans[0].NeedsSetup) != 1 || len(cov.Plans[0].Omitted) != 1 {
+			t.Fatalf("lost unsaved gap at %q: %+v %v", target, cov.Plans, err)
+		}
+	}
 	replay, err := store.RecheckRun(ctx, run.ID, recheckInput)
-	if err != nil || replay.ID != recheck.ID {
+	if err != nil || replay.ID != recheck.ID || !reflect.DeepEqual(replay.Scopes, recheck.Scopes) {
 		t.Fatal("duplicate recheck", err)
 	}
 	if _, err := store.RecheckRun(ctx, run.ID, qa.RecheckInput{RequestID: strings.Repeat("1", 32), BaseURL: "http://unapproved.test", Mode: "advisory"}); !errors.Is(err, qa.ErrInvalid) {

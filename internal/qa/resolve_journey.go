@@ -18,8 +18,10 @@ func (s *Store) SetupJourney(ctx context.Context, project string, task TestingTa
 	}
 	defer tx.Rollback(ctx)
 	var currentName string
-	if err := tx.QueryRow(ctx, "SELECT name FROM journeys WHERE project_id=$1 AND id=$2", project, task.JourneyID).Scan(&currentName); err != nil {
-		return "", "", err
+	if task.JourneyID != "" {
+		if err := tx.QueryRow(ctx, "SELECT name FROM journeys WHERE project_id=$1 AND id=$2", project, task.JourneyID).Scan(&currentName); err != nil {
+			return "", "", err
+		}
 	}
 	if id == "" && reference == "" {
 		err := tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(saved_journey_id,''),proposal->>'saved_flow_id') FROM chat_turns WHERE project_id=$1 AND task_id=$2 AND status='completed' AND COALESCE(NULLIF(saved_journey_id,''),proposal->>'saved_flow_id','')<>'' ORDER BY sequence DESC LIMIT 1`, project, task.ID).Scan(&id)
@@ -34,7 +36,7 @@ func (s *Store) SetupJourney(ctx context.Context, project string, task TestingTa
 	if err != nil {
 		return "", "", err
 	}
-	if !slices.ContainsFunc(items, func(c journeyCandidate) bool { return c.Item == task.JourneyID }) {
+	if task.JourneyID != "" && !slices.ContainsFunc(items, func(c journeyCandidate) bool { return c.Item == task.JourneyID }) {
 		items = append(items, journeyCandidate{journeyChoice: journeyChoice{Item: task.JourneyID, Name: currentName}})
 	}
 	if id != "" {
@@ -54,7 +56,10 @@ func (s *Store) SetupJourney(ctx context.Context, project string, task TestingTa
 	for _, c := range matches {
 		names = append(names, c.Name)
 	}
-	return "", "Which journey should I resolve and run? Use its name: " + strings.Join(names, ", ") + ".", nil
+	if len(names) == 0 {
+		return "", "Save a journey from this plan first, then select it to prepare setup.", nil
+	}
+	return "", "Which journey should I prepare? Choose from " + strings.Join(names, ", ") + ".", nil
 }
 
 func (s *Store) UpdateSetupProgress(ctx context.Context, project, id, message string) error {
