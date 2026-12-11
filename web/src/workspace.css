@@ -65,6 +65,7 @@ details summary::marker { color: #75809a; }
 .flow-tabs button:hover { background: #e9ecf3; }
 .flow-tabs button.active { color: #40439c; background: #e7e9fb; }
 .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; max-width: 100%; font-size: 12px; line-height: 1.35; font-weight: 650; padding: 4px 9px; border-radius: 6px; white-space: normal; text-align: center; color: #526076; background: #eff1f5; }
+.chat-finding > summary > .pill { flex: none; white-space: nowrap; }
 .pill::before { content: ''; display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .pill-passed, .pill-pass { background: #e4f5ec; color: #206646; }
 .pill-failed, .pill-fail, .pill-error { background: #fcece9; color: #a02e28; }

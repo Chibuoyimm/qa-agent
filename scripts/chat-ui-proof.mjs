@@ -94,6 +94,12 @@ export async function verifyChatUI(page, api, healthyID, faultyID, scenario, wai
   await page.screenshot({ path: resolve(evidence, 'chat-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'Mobile chat must fit the viewport');
+  const badges = page.locator('.chat-finding > summary > .pill:visible');
+  assert.ok(await badges.count() > 0);
+  assert.ok(await badges.evaluateAll(items => items.every(el => {
+    const style = getComputedStyle(el);
+    return el.clientHeight <= parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 1;
+  })), 'Each status word fits on one line');
   await page.locator('.chat-agent-message').last().screenshot({ path: resolve(evidence, 'chat-mobile.png') });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.unroute(path);
