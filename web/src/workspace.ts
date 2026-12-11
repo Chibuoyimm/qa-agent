@@ -30,6 +30,30 @@ export function coverageGroups(data: CoverageData) {
   })
 }
 
+export const checkOutcomes = ['Passed', 'Failed', 'Inconclusive', 'Not run'] as const
+export function checkOutcome(status?: string) {
+  if (!status) return 'Not run'
+  if (status === 'passed') return 'Passed'
+  if (status === 'failed') return 'Failed'
+  return 'Inconclusive'
+}
+
+export function coverageSummary(groups: ReturnType<typeof coverageGroups>) {
+  const journeys = groups.filter(group => group.id)
+  const untested = journeys.filter(group => !group.attempted)
+  // A check can support several journeys, or have no journey at all.
+  const checks = new Map(groups.flatMap(group => group.checks.map(check => [check.scenario.id, check] as const)))
+  const counts = { Passed: 0, Failed: 0, Inconclusive: 0, 'Not run': 0 }
+  for (const check of checks.values()) counts[checkOutcome(check.latest?.result.status)]++
+  return {
+    journeyCount: journeys.length,
+    untested,
+    checkCount: checks.size,
+    attempted: checks.size - counts['Not run'],
+    outcomes: checkOutcomes.map(label => ({ label, count: counts[label] })).filter(outcome => outcome.count > 0),
+  }
+}
+
 export const checkCount = (count: number) => `${count} ${count === 1 ? 'check' : 'checks'}`
 export function assertionKey(steps: Step[]) {
  let actor='';const keys:unknown[]=[]

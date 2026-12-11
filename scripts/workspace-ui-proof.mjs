@@ -250,7 +250,11 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   assert.deepEqual(next.scenarios,first.scenarios,'Recheck must copy the frozen snapshot verbatim');
   assert.equal((await api(`/api/projects/${app.id}/scenarios`)).length,3,'Approval retry must not duplicate saved checks');
   await page.getByRole('button',{name:'Coverage',exact:true}).click();
-  await page.getByRole('heading',{name:'2 checks ran across 1 journey',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'1 of 3 journeys attempted',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'2 of 3 checks attempted',exact:true}).waitFor();
+  await page.getByRole('button',{name:/^1\s*Not run$/i}).click();
+  assert.equal(await page.locator('.coverage-check').count(),1);
+  await page.getByRole('button',{name:'All journeys',exact:true}).click();
   await page.getByText('2 journeys still untested',{exact:true}).waitFor();
   await page.getByText('Permissions · Invitations',{exact:true}).waitFor();
   const targetFilter = page.getByRole('combobox',{name:'Deployment target',exact:true});

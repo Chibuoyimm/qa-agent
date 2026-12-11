@@ -120,6 +120,7 @@ try {
   const tracked = page.locator('.journey-card').filter({has:page.getByText('Cancel a guest order',{exact:true})});
   await tracked.getByText('Provide a pending guest order and its cancellation reference.').waitFor();
   assert.equal(await page.locator('.journey-card').count(),1,'Request title is not a tracked journey');
+  await page.getByRole('region',{name:'Defined checks'}).getByText('No checks defined').waitFor();
   await checkLayout('coverage');
   await tracked.getByRole('link',{name:'Open source plan'}).click();
   await review.getByText('Repository evidence',{exact:true}).click();
@@ -194,7 +195,16 @@ try {
   await page.getByRole('button',{name:'Coverage',exact:true}).click();
   await tracked.getByRole('button',{name:'Review checks'}).waitFor();
   await page.evaluate(()=>window.scrollTo(0,0));
+  await page.getByRole('heading',{name:'2 of 3 journeys attempted'}).waitFor();
+  await page.getByRole('heading',{name:'3 of 3 checks attempted'}).waitFor();
+  await page.getByText('1 journey has no checks yet.').waitFor();
+  assert.equal(await page.getByRole('button',{name:/Not run/}).count(),0);
   await checkLayout('tracked');
+  await page.getByRole('button',{name:'Untested',exact:true}).click();
+  assert.equal(await page.locator('.journey-card').count(),1);
+  await tracked.getByText('No checks defined').waitFor();
+  await page.getByRole('button',{name:'Attempted',exact:true}).click();
+  assert.equal(await page.locator('.journey-card').count(),2);
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));

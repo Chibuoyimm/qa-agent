@@ -214,21 +214,26 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 /* Coverage, run history and evidence */
 .target-filter { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
 .target-filter select { width: min(100%, 300px); }
-.coverage-overview h2 { font-size: clamp(22px, 2vw, 29px); margin: 0; }
-.coverage-overview p { margin: 5px 0 18px; }
+.coverage-overview { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 24px; overflow-wrap: anywhere; }
+.coverage-overview section + section { padding-left: 24px; border-left: 1px solid var(--line); }
+.coverage-overview h2 { font-size: clamp(19px, 1.65vw, 24px); margin: 0 0 13px; }
+.coverage-overview p { margin: 4px 0 0; font-size: 14px; color: var(--secondary); }
+.coverage-gap { font-size: 14px; color: #875911; }
 .coverage-meter { display: flex; gap: 2px; width: 100%; height: 6px; border-radius: 4px; overflow: hidden; background: #e9ecf1; }
 [data-outcome="Passed"] { --outcome: #27815a; }
 [data-outcome="Failed"] { --outcome: #c3544c; }
 [data-outcome="Inconclusive"] { --outcome: #af7e24; }
-[data-outcome="Never attempted"] { --outcome: #8390a6; }
+[data-outcome="Not run"] { --outcome: #8390a6; }
 .coverage-meter span { flex-basis: 0; background: var(--outcome); }
-.coverage-counts, .flow-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 13px 0 0; }
+.flow-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 13px 0 0; }
 .coverage-counts button, .flow-counts > span { display: grid; justify-items: start; gap: 4px; min-width: 0; padding: 10px 12px; color: var(--secondary); text-align: left; border: 1px solid transparent; border-radius: 7px; background: none; font-size: 13px; }
 .coverage-counts button:hover, .coverage-counts button[aria-pressed=true] { background: var(--tint); border-color: #bfc5ea; }
 .coverage-counts strong, .flow-counts strong { color: var(--ink); font-size: 30px; letter-spacing: -.055em; line-height: 1.12; font-variant-numeric: tabular-nums; font-weight: 650; }
 .coverage-counts button span::before { display: inline-block; content: ''; vertical-align: .12em; height: 7px; width: 7px; background: var(--outcome); border-radius: 50%; margin-right: 6px; }
-.coverage-gap, .setup-nudge { padding: 16px 20px; border-radius: 9px; background: #fff7e8; border: 1px solid #e9d8b6; font-size: 14px; color: #72521d; }
-.coverage-gap p { margin: 5px 0 0; font-size: 13px; }
+.setup-nudge { padding: 16px 20px; border-radius: 9px; background: #fff7e8; border: 1px solid #e9d8b6; font-size: 14px; color: #72521d; }
+.coverage-counts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; }
+.coverage-counts button { padding: 6px 8px; }
+.coverage-counts strong { font-size: 24px; }
 .coverage-toolbar { margin: 23px 0 13px; color: var(--muted); font-size: 12px; }
 .journey-card > summary, .report-check > summary { display: flex; align-items: center; gap: 12px; list-style: none; }
 .journey-card > summary::-webkit-details-marker, .report-check > summary::-webkit-details-marker { display: none; }
@@ -243,6 +248,8 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .coverage-check small { display: block; }
 .organize-check { max-width: 330px; }
 .add-journey .flow-row { flex-wrap: nowrap; }
+.add-journey h2 { margin-bottom: 6px; }
+.add-journey p { margin: 0 0 16px; font-size: 14px; color: var(--secondary); }
 .add-journey input { flex: 1; }
 .add-journey label { margin-top: 0; }
 .history-filters { grid-template-columns: minmax(180px, 2fr) minmax(135px, 1fr); max-width: 760px; margin: 0 0 22px; }
@@ -410,11 +417,11 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
   .page-heading .button svg { width: 15px; height: 15px; }
   .flow-card, .settings-page .ai-panel { padding: 17px; }
   .flow-card h2 { font-size: 19px; }
-  .coverage-overview h2 { font-size: 22px; }
+  .coverage-overview { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .coverage-overview section + section { border: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
   .coverage-counts button, .flow-counts > span { font-size: 12px; padding: 7px 5px; }
   .coverage-counts strong, .flow-counts strong { font-size: 25px; }
   .coverage-toolbar { margin-top: 15px; }
-  .coverage-gap { padding: 14px 16px; }
   .flow-tabs button { padding: 8px 10px; }
   .target-filter { flex-wrap: wrap; gap: 5px; }
   .flow-card.history-group { padding: 0; }
@@ -443,7 +450,6 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
   .chat-message-field textarea { min-height: 96px; }
   .chat-composer .ai-actions { display: flex; flex-wrap: wrap; align-items: flex-start; }
   .chat-composer .ai-actions .button { margin: 0; width: 100%; }
-  .coverage-counts { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .flow-counts { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .journey-card > summary { flex-wrap: wrap; gap: 7px; }
   .journey-card > summary > span:first-child { flex-basis: calc(100% - 30px); }

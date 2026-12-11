@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestsWholeApp, coverageGroups, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
+import { requestsWholeApp, coverageGroups, coverageSummary, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
 const scenario = (id: string, journey_id = ''): Scenario => ({ id, journey_id, project_id: 'app', name: id, description: '', expected_outcome: 'Independent expected outcome', approved: true, steps: [], created_at: '' })
@@ -18,6 +18,27 @@ test('coverage includes untested journeys, drafts without runs, and older ungrou
  data.checks[0].last_verified={run_id:'earlier',base_url:'https://staging.example',finished_at:'yesterday',status:'passed'}
  assert.equal(coverageGroups(data)[0].executed,1)
  assert.equal(coverageGroups(data)[0].checks[0].latest?.result.status,'blocked')
+})
+test('one check can support two journeys while a third still needs setup', () => {
+  const check = scenario('buy', 'basket')
+  const data: CoverageData = {
+    journeys: ['basket','payment','returns'].map(id => ({ id, name:id, project_id:'app', created_at:'' })),
+    scenarios: [check],
+    checks: [{ scenario:check, saved_journey_ids:['payment'], run_id:'run', base_url:'https://app.example', finished_at:'',
+      result:{ scenario_id:check.id, status:'passed', message:'', duration_ms:1, artifacts:[] } }],
+  }
+  const summary = coverageSummary(coverageGroups(data))
+  assert.equal(summary.journeyCount, 3)
+  assert.deepEqual(summary.untested.map(group => group.name), ['returns'])
+  assert.equal(summary.checkCount, 1)
+  assert.equal(summary.attempted, 1)
+  assert.deepEqual(summary.outcomes, [{label:'Passed',count:1}])
+  data.scenarios.push(scenario('other'))
+  data.checks[0].result.status = 'blocked'
+  const blocked = coverageSummary(coverageGroups(data))
+  assert.equal(blocked.attempted, 1)
+  assert.equal(blocked.checkCount, 2)
+  assert.deepEqual(blocked.outcomes, [{label:'Inconclusive',count:1},{label:'Not run',count:1}])
 })
 test('cancelled/partial runs identify unfinished checks separately from assertion results', () => {
  const run={scenarios:[scenario('a'),scenario('b'),scenario('c')],results:[{scenario_id:'a',status:'passed'},{scenario_id:'b',status:'error'}]} as Run
