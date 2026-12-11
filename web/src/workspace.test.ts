@@ -99,3 +99,44 @@ test('setup and run distinguishes a named journey, a follow-up answer and a plai
   assert.equal(setupRunReference('Resolve setup and run this journey. Additional detail: use the staging site'), '')
   for (const prompt of ['Plan the setup for checkout', 'Run the offer acceptance journey', 'Can it resolve setup and run this journey?', 'Resolve setup but don’t run the journey', 'Resolve setup for a dry run of this journey']) assert.equal(setupRunReference(prompt), null)
 })
+
+test('full checks ask for scope, explicit commands and evidence questions stay distinct', async () => {
+  const { ambiguousScope, resultQuestion, chatRunCommand } = await import('./api.ts')
+  for (const prompt of ['run a full check', 'Run  a   full check', 'Run a full regression test', 'Could you run all checks?']) {
+    assert.equal(ambiguousScope(prompt), true)
+  }
+  assert.equal(ambiguousScope('Run all approved checks'), false)
+  assert.equal(chatRunCommand('Can you run all approved checks?'), 'all_approved')
+  assert.equal(runJourneyReference('Could you run the offer acceptance journey?'), 'offer acceptance')
+  for (const prompt of ['Why did this fail?', 'What did we test?', 'What haven’t we tested?', 'Which journeys are untested?', 'Explain this result']) {
+    assert.equal(resultQuestion(prompt), true, prompt)
+    assert.equal(chatRunCommand(prompt), null)
+  }
+  for (const prompt of ['Why did this release include refunded orders?', 'What did we change in checkout?', 'Test login']) {
+    assert.equal(resultQuestion(prompt), false)
+  }
+  for (const prompt of ['Don’t run the offer journey', 'Only run the offer journey if it’s safe', 'Run only if ready the offer journey']) {
+    assert.equal(runJourneyReference(prompt), null)
+  }
+})
+
+test('offer acceptance matches the journey description and source aliases, without unrelated offers', async () => {
+  const { matchesJourney, setupAreas } = await import('./workspace.ts')
+  assert.ok(matchesJourney('offer acceptance', ['Seller accepts a competing offer']))
+  assert.ok(matchesJourney('offer acceptance', ['Trade', 'Accept offers']))
+  assert.equal(matchesJourney('offer acceptance', ['Cancel a competing offer']), false)
+  assert.deepEqual(setupAreas(['Sign in to both accounts with a fixture']), ['Accounts & access', 'Test data'])
+  assert.deepEqual(setupAreas(['Seed fixture data']), ['Test data'])
+})
+
+test('tracking one setup item preserves other gaps, exclusions and earlier reports', async () => {
+  const { scopeLabel, untrackedGaps } = await import('./workspace.ts')
+  const plan = {task_id:'request', turn_id:'plan', title:'Shop', needs_setup:['Cancel order','Refund'], omitted:['Delivery']}
+  const data:CoverageData = {plans:[plan], checks:[], scenarios:[], journeys:[{
+    id:'refund', name:'Refund', project_id:'shop', created_at:'', saved_plan:{task_id:'request',turn_id:'plan',item:'setup:1',expected_outcome:'Refunded'},
+  }]}
+  const [remaining] = untrackedGaps(data)
+  assert.deepEqual(remaining.needs_setup, ['Cancel order'])
+  assert.deepEqual(remaining.omitted, ['Delivery'])
+  assert.equal(scopeLabel({plan_scopes:[plan]} as Run), '2 journeys needed setup · 1 check left out · Cancel order')
+})

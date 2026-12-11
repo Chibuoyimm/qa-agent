@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { formatDate, type Journey, type Run, type TestingTask } from './api'
-import { checkCount, groupRuns, runCounts, runTitle } from './workspace'
+import { checkCount, groupRuns, scopeLabel, runCounts, runTitle } from './workspace'
 
 type Props = {
   runs: Run[]
@@ -19,7 +19,7 @@ export default function RunHistory({ runs, tasks, journeys, onOpen, onRefresh, o
   const taskTitles = new Map(tasks.map(task => [task.id, task.title]))
   const groups = groupRuns(runs).filter(group => group.some(run =>
     (status === 'all' || run.status === status) &&
-    [runTitle(run, tasks, journeys), taskTitles.get(run.task_id ?? ''), ...run.scenarios.map(s => s.name)].some(name => name?.toLowerCase().includes(term))
+    [runTitle(run, tasks, journeys), taskTitles.get(run.task_id ?? ''), ...run.scenarios.map(s => s.name), ...run.plan_scopes?.flatMap(p => [...p.needs_setup, ...p.omitted ?? []]) ?? []].some(name => name?.toLowerCase().includes(term))
   ))
 
   return <div className="flow-page results-page">
@@ -34,7 +34,7 @@ export default function RunHistory({ runs, tasks, journeys, onOpen, onRefresh, o
     {!runs.length && <section className="flow-card"><h2>No runs yet</h2><p>Approve a test plan to see its evidence here.</p><button className="button button-primary" onClick={onTest}>Start testing</button></section>}
     {runs.length > 0 && !groups.length && <p>No runs match these filters.</p>}
     {groups.map(group => {
-      const title = runTitle(group[0], tasks, journeys)
+      const title = group[0].scenarios.length===1 ? group[0].scenarios[0].name : runTitle(group[0], tasks, journeys)
       return <section className="flow-card history-group" key={group.at(-1)!.id}>
         <header><h2>{title}</h2><span>{group.length} {group.length === 1 ? 'run' : 'runs · most recent first'}</span></header>
         {group.map(run => {
@@ -43,6 +43,7 @@ export default function RunHistory({ runs, tasks, journeys, onOpen, onRefresh, o
           return <button className="history-attempt" key={run.id} onClick={() => onOpen(run.id)}>
             <span className={`pill pill-${run.status}`}>{run.status}</span>
             <span className="attempt-name"><strong>{run.source_run_id ? 'Recheck' : 'Original run'} · {checkCount(run.scenarios.length)}</strong>
+              {scopeLabel(run) && <small className="scope-caption">{scopeLabel(run)}</small>}
               {request && request !== title && <small>{request}</small>}
               <small>{counts.passed} passed · {counts.failed} failed{counts.blocked + counts.error > 0 && ` · ${counts.blocked + counts.error} unverified`}{counts.incomplete > 0 && ` · ${counts.incomplete} unfinished`}</small>
             </span>

@@ -129,3 +129,48 @@ export function requestsWholeApp(prompt: string) {
   return !/\b(?:dont|do not|avoid|skip)\s+(?:test(?:ing)?\s+)?(?:the\s+)?(?:whole|entire|full)\b/.test(text) &&
     /\b(?:(?:whole|entire|full)\s+(?:app(?:lication)?|platform|product|system|site|website)|(?:all|every)\s+(?:(?:the|user|customer|project|main|critical)\s+)*(?:journeys?|flows?|workflows?|repos(?:itories)?)|app wide|end to end across the app)\b/.test(text)
 }
+
+export function scopeLabel(run: Run) {
+  const gaps = run.plan_scopes?.flatMap(scope => scope.needs_setup ?? []) ?? []
+  const omitted = run.plan_scopes?.flatMap(scope => scope.omitted ?? []) ?? []
+  const label = [
+    gaps.length && `${gaps.length} ${gaps.length === 1 ? 'journey needed' : 'journeys needed'} setup`,
+    omitted.length && `${checkCount(omitted.length)} left out`,
+    run.plan_scopes?.some(p => p.unknown_selection) && 'Original selection unavailable',
+  ].filter(Boolean).join(' · ')
+  return label ? `${label} · ${gaps[0] ?? omitted[0] ?? ''}`.replace(/ · $/, '') : ''
+}
+
+// A saved journey owns its own status in Coverage. Preserve its original gap
+// on the historical report, but never count it a second time as unsaved.
+export function untrackedGaps(data: CoverageData) {
+  const tracked = new Set(data.journeys.flatMap(journey => journey.saved_plan
+    ? [journey.saved_plan.turn_id + '/' + journey.saved_plan.item] : []))
+  return (data.plans ?? []).map(scope => ({
+    ...scope,
+    awaiting_review:scope.awaiting_review?.filter((_,i)=>!tracked.has(scope.turn_id+'/ready:'+i)),
+    needs_setup: scope.needs_setup.filter((_,i) => !tracked.has(scope.turn_id + '/setup:' + i)),
+  })).filter(scope => scope.needs_setup.length || scope.awaiting_review?.length || scope.omitted?.length || scope.unknown_selection)
+}
+
+export function matchesJourney(query: string, terms: string[]) {
+  const text = terms.join(' ').toLowerCase()
+  const phrase = query.toLowerCase().trim()
+  if (text.includes(phrase)) return true
+  const words = (value: string) => value.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    .map(w => w.replace(/^(.{3,}?)(?:ance|ing|ed|s)$/, '$1'))
+  const available = new Set(words(text))
+  const wanted = words(phrase)
+  return wanted.length > 0 && wanted.every(term => available.has(term))
+}
+
+export function setupAreas(lines: string[]) {
+  const text = lines.join(' ')
+  const areas = []
+  if (/callback|webhook|inbox|mailbox|provider sandbox/i.test(text)) areas.push('External services')
+  if (/account|credential|signed.in|user role|sign.in|login/i.test(text)) areas.push('Accounts & access')
+  if (/fixture|seed|reset|test data|record|pending (?:guest )?order/i.test(text)) areas.push('Test data')
+  if (/deployment|test id|locator|origin|endpoint|route/i.test(text)) areas.push('App configuration')
+  if (areas.length) return areas
+  return ['Other requirements']
+}

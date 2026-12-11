@@ -55,7 +55,18 @@ export type ScenarioResult = {
   artifacts: Artifact[]
 }
 
+export type PlanScope = {
+  title: string
+  task_id: string
+  turn_id: string
+  needs_setup: string[]
+  awaiting_review?: string[]
+  omitted: string[] | null
+  unknown_selection?: boolean
+  sources?: {repository:string; commit_sha?:string; ref?:string; status?:string}[]
+}
 export type Run = {
+  plan_scopes?: PlanScope[]
   release?: Pick<Release, "id" | "deployment_key" | "repositories">
   task_id?: string
   source_run_id?: string
@@ -207,7 +218,7 @@ export type ChatGptStatus = {
 export type ChatGptModel = { slug: string; display_name: string }
 export type ChatGptLogin = { id: string; auth_url: string; expires_at: string }
 
-export type ProjectSource = {id: string; repository: string; provider: RepositoryProvider; role: RepositoryRole; ref: string; has_saved_access: boolean}
+export type ProjectSource = {checked_at?:string; checked_commit?:string; surveyed_at?:string; survey_status?:string; survey_commit?:string; id: string; repository: string; provider: RepositoryProvider; role: RepositoryRole; ref: string; has_saved_access: boolean}
 export type SourceSurvey = {
   source_id: string; repository: string; provider: string; role: string; ref: string; commit_sha: string
   batches?: number; batches_read?: number; inventory_excluded?: number; eligible_files?: number; status: 'scanning' | 'live' | 'saved' | 'no_files' | 'unavailable'; note?: string; paths: string[]
@@ -220,7 +231,7 @@ export type SetupJourney = {
   source_refs: string[]
 }
 export type AiProposalResponse = {
-  resolution?: {target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
+  resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
   whole_app?: {sources: SourceSurvey[]; coverage: string[][]; needs_setup?: SetupJourney[] | null}
   provider: AiProvider
@@ -409,9 +420,32 @@ export type ChatTurn = {
 export type ChatPage = { turns: ChatTurn[]; has_older: boolean }
 export type ChatRunAction = 'all_approved' | 'rerun_failed'
 
-// Only explicit execution requests bypass drafting. Ambiguous requests stay with the model.
+export function ambiguousScope(prompt:string) {
+  return /^(?:(?:can|could|would) you )?(?:please )?(?:run |do )?(?:a )?(?:full (?:regression )?(?:test|check|suite)s?(?: of the app)?|all (?:checks|tests)|check everything(?: before release)?)[.!?]*$/i.test(prompt.trim().replace(/\s+/g,' '))
+}
+
+export function resultQuestion(prompt: string) {
+  const question = prompt.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
+    .replace(/^(?:can|could|would) you (?:please )?|^please /, '')
+  const subject = question.replace(/ (?:in |on |during )?(?:the |this |my )?(?:last |latest )(?:run|test|check|time)$/, '')
+  return [
+    /^why (?:did|has|was) (?:this|it|(?:this|the|my) (?:check|test|journey|run)) (?:fail(?:ed)?|pass(?:ed)?|block(?:ed)?|skip(?:ped)?)$/,
+    /^what (?:failed|passed|happened|remains untested)$/,
+    /^what (?:did|haven['’]?t) (?:we|you) (?:run|test|check|cover)(?:ed)?$/,
+    /^what (?:was|wasn['’]?t) (?:tested|checked|covered)$/,
+    /^which (?:journeys|checks|tests) (?:ran|passed|failed|were skipped|are untested)$/,
+    /^(?:explain|summari[sz]e) (?:(?:this|the|these|my|last) )?(?:results?|run|failure|outcome|error)$/,
+    /^did (?:we|it|you) (?:run|test|check) (?:everything|all (?:checks|journeys|tests))$/,
+  ].some(pattern => pattern.test(question) || pattern.test(subject))
+}
+
+function explicitRequest(prompt:string) {
+  return prompt.trim().replace(/^(?:can|could|would) you (?:please )?(?=(?:run|rerun|save|track)\b)/i,'')
+}
+
+// Only explicit execution requests bypass drafting.
 export function chatRunCommand(prompt: string): ChatRunAction | null {
-  const text = prompt.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
+  const text = explicitRequest(prompt).toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
   if (['run all approved checks', 'run all approved tests', 'run all checks', 'run a full check', 'run a full check of the app', 'full check'].includes(text)) return 'all_approved'
   if (['rerun failed checks', 'rerun the failed checks', 'rerun failures', 'rerun failed tests'].includes(text)) return 'rerun_failed'
   return null
@@ -436,24 +470,24 @@ export function setupRunReference(prompt: string): string | null {
 }
 
 export function runJourneyReference(prompt: string): string | null {
-  const command = prompt.trim().replace(/[.!?]+$/, '').match(/^(?:please\s+)?(?:run|rerun)\s+(?:(?:the|my)\s+)?(?:saved\s+)?(.+)$/i)
-  if (!command) return null
+  const command = explicitRequest(prompt).replace(/[.!?]+$/, '').match(/^(?:please\s+)?(?:run|rerun)\s+(?:(?:the|my)\s+)?(?:saved\s+)?(.+)$/i)
+  if (!command || /\b(?:unless|without|if|except|do not|don['’]t|never|before|dry run)\b/i.test(command[1])) return null
   const match = command[1].match(/^(.+?)\s+(?:journey|flow|workflow)$/i) ?? command[1].match(/^(?:journey|flow|workflow)[ :]+(.+)$/i)
   return match ? match[1].replace(/^[“"']|[”"']$/g, '').trim() || null : null
 }
 
 export function saveJourneyReference(prompt: string): string | null {
-  const command = prompt.trim().replace(/[.!?]+$/, '').match(/^(?:please\s+)?(?:save|track)\s+(.+)$/i)
+  const command = explicitRequest(prompt).replace(/[.!?]+$/, '').match(/^(?:please\s+)?(?:save|track)\s+(.+)$/i)
   if (!command || !/\b(?:journey|flow|workflow|check)\b/i.test(command[1])) return null
   return command[1].replace(/\s+as (?:a |an )?(?:separate |new )?(?:journey|flow|workflow|check)$/i, '')
     .replace(/^(?:(?:the|this|that|a|my|separate|new)\s+)*(?:journey|flow|workflow|check)\b[ :“"']*/i, '')
     .replace(/\s+(?:journey|flow|workflow|check)(?:\s+separately)?$/i, '')
     .replace(/^(?:the|this|that|my)\b\s*/i, '').replace(/^["“']|["”']$/g, '').trim()
 }
-export type Journey = { saved_plan?: JourneyPlan; id: string; project_id: string; name: string; created_at: string }
+export type Journey = { saved_state?: "setup" | "approved" | "review"; saved_plan?: JourneyPlan; id: string; project_id: string; name: string; created_at: string }
 export type TaskApproval = { turn_id: string; scenario_ids: string[] }
-export type TestingTask = { id: string; project_id: string; journey_id: string; title: string; request: string; discovery_id?: string; created_at: string; approvals: TaskApproval[] }
+export type TestingTask = { updated_at?:string; latest_action?:'draft'|'planning'|'retry'|'result'|'setup'|'answer'|'review'; id: string; project_id: string; journey_id: string; title: string; request: string; discovery_id?: string; created_at: string; approvals: TaskApproval[] }
 export type CoverageCheck = { saved_journey_ids?: string[]; run_status?: RunStatus; last_verified?: {run_id: string; base_url: string; finished_at: string; status: "passed" | "failed"}; scenario: Scenario; result: ScenarioResult; run_id: string; base_url: string; finished_at: string }
-export type CoverageData = { targets?: string[]; journeys: Journey[]; checks: CoverageCheck[]; scenarios: Scenario[] }
+export type CoverageData = { plans?: PlanScope[]; targets?: string[]; journeys: Journey[]; checks: CoverageCheck[]; scenarios: Scenario[] }
 export type FindingReview = { scenario_id: string; status: string; owner: string; reason: string; updated_at?: string }
 export const newRequestID = () => crypto.randomUUID().replaceAll('-', '')

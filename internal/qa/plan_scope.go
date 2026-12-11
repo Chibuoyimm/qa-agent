@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -165,7 +166,7 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 	if run.ProjectID != project || task == "" {
 		return ChatTurn{}, ErrNotFound
 	}
-	lines := []string{fmt.Sprintf("Recorded result on %s · %s · %s", run.BaseURL, run.Status, run.CreatedAt.UTC().Format("2 Jan 2006 15:04 UTC"))}
+	lines := []string{fmt.Sprintf("Recorded result on %s · %s · %s", run.BaseURL, run.Status, run.CreatedAt.In(time.FixedZone("WAT", 3600)).Format("2 Jan 2006, 15:04 MST"))}
 	for _, sc := range run.Scenarios {
 		label := "No completed result"
 		for _, r := range run.Results {

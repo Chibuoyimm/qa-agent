@@ -1,11 +1,145 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertCircle, Check, Code2, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { api, type ProjectSource, type RepositoryProvider, type RepositoryRole, type RepositorySnapshot } from './api'
+import { api, formatDate, type ProjectSource, type RepositoryProvider, type RepositoryRole, type RepositorySnapshot } from './api'
 
 import { SnapshotBrowser } from './SnapshotBrowser'
 import AiProposals from './AiProposals'
 
-function message(error: unknown): string { return error instanceof Error ? error.message : 'The request failed.' }
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : 'The request failed.'
+}
+
+function SourceRevision({
+  source,
+  token,
+  projectId,
+  refresh,
+}: {
+  source: ProjectSource
+  token: string
+  projectId: string
+  refresh: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(source.ref)
+  const [pending, setPending] = useState(false)
+  const [notice, setNotice] = useState('')
+  const pinned = /^[0-9a-f]{40}$/i.test(source.ref)
+  const last = source.survey_commit
+  async function verify(next: string) {
+    setPending(true)
+    setNotice('')
+    try {
+      const result = await api<{ commit: string }>(token, `/api/projects/${projectId}/repository-sources/${source.id}/revision`, {
+        method: 'POST',
+        body: JSON.stringify({ previous_ref: source.ref, ref: next }),
+      })
+      const previous = source.checked_commit
+      setNotice(
+        next !== source.ref
+          ? 'Updated for the next scan.'
+          : previous === result.commit
+            ? 'No changes since the last check.'
+            : 'Revision verified · ' + result.commit.slice(0, 12),
+      )
+      setEditing(false)
+      refresh()
+    } catch (e) {
+      setNotice(message(e))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="source-revision">
+      <p>
+        {source.role} · {source.has_saved_access ? 'Saved access' : 'No saved token'}
+      </p>
+      <p>
+        <strong>{pinned ? 'Pinned commit' : source.ref.startsWith('refs/tags/') ? 'Tag' : 'Following'}</strong>{' '}
+        <code>{pinned ? source.ref.slice(0, 12) : source.ref}</code>
+      </p>
+      {source.checked_commit && (
+        <p>
+          Last checked · <code>{source.checked_commit.slice(0, 12)}</code>
+          {source.checked_at && <time dateTime={source.checked_at}>{formatDate(source.checked_at)}</time>}
+        </p>
+      )}
+      {source.surveyed_at && (
+        <p>
+          Last scan ·{' '}
+          {source.survey_status === 'saved'
+            ? 'Saved files'
+            : source.survey_status === 'live'
+              ? 'Live read'
+              : source.survey_status === 'unavailable'
+                ? 'Unavailable'
+                : 'No files'}{' '}
+          <code>{last?.slice(0, 12)}</code> · {formatDate(source.surveyed_at)}
+        </p>
+      )}
+      {source.checked_at &&
+        source.surveyed_at &&
+        Date.parse(source.checked_at) > Date.parse(source.surveyed_at) &&
+        last &&
+        last !== source.checked_commit && (
+          <p className="scope-caption">The revision differs from the last scan. Draft a new plan to read this version.</p>
+        )}
+      {editing ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void verify(value.trim())
+          }}
+        >
+          <label>
+            Branch, tag or full commit
+            <input required disabled={pending} value={value} onChange={(e) => setValue(e.target.value)} />
+          </label>
+          <div className="journey-actions">
+            <button disabled={pending || !value.trim()} className="button button-outline">
+              Verify &amp; save
+            </button>
+            <button type="button" disabled={pending} className="link-button" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="journey-actions">
+          <button type="button" disabled={pending} className="link-button" onClick={() => void verify(source.ref)}>
+            Check for changes
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            className="link-button"
+            onClick={() => {
+              setValue(source.ref)
+              setEditing(true)
+            }}
+          >
+            Change revision
+          </button>
+          {!pinned && source.checked_commit && (
+            <button
+              type="button"
+              disabled={pending}
+              className="link-button"
+              onClick={() => {
+                setValue(source.checked_commit!)
+                setEditing(true)
+              }}
+            >
+              Pin commit
+            </button>
+          )}
+        </div>
+      )}
+      <span role="status">{pending ? 'Checking repository…' : notice}</span>
+    </div>
+  )
+}
 
 export default function RepositorySnapshots({ token, projectId, focusSnapshotId = '', requestPrompt, connect, onReturn }: { token: string; projectId: string; focusSnapshotId?: string; requestPrompt?: string; connect?:boolean; onReturn?: (id: string) => void }) {
   const [provider, setProvider] = useState<RepositoryProvider>('github')
@@ -98,8 +232,8 @@ export default function RepositorySnapshots({ token, projectId, focusSnapshotId 
       {mode !== 'agent' && <div className="repository-sync-actions">{syncing ? <button className="button button-danger" type="button" onClick={cancel}>{mode==='connect'?'Cancel connection':'Cancel import'}</button> : <button className="button button-primary" type="submit" disabled={mode==='connect' && Boolean(repositoryToken.trim()) && !remember}><Code2 size={16} />{mode==='connect'?'Connect repository':'Sync snapshot'}</button>}</div>}
       </form>
       {mode === 'agent' && <AiProposals key={`${projectId}:${provider}`} token={token} projectId={projectId} onClose={() => { setMode('manual'); setRepositoryToken('') }} onReview={() => {}} repositorySearch={{ prompt: requestPrompt, identity: `${repository}:${ref}:${role}`, ready: Boolean(repository.trim() && ref.trim()), send: search, onBusy: setSyncing }} />}
-    </div><aside className="repository-explainer"><ShieldCheck size={20} /><div><strong>Included in whole-app tests</strong>{listError && <p role="alert">{listError}</p>}{sources.length===0?<p>Connected repositories and previous source imports will appear here.</p>:<ul>{sources.map(source=><li key={source.id}><strong>{source.repository}</strong><p>{source.role} · {source.ref}</p>{source.has_saved_access && <button type="button" className="link-button" aria-label={`Forget saved access for ${source.repository}`} onClick={()=>void removeAccess(source.id,true)}>Forget saved access</button>} <button type="button" className="link-button" onClick={()=>void removeAccess(source.id,false)} aria-label={`Disconnect ${source.repository}`}>Disconnect</button></li>)}</ul>}</div></aside></div>
-    {onReturn && <button className="button button-primary" disabled={syncing} onClick={() => onReturn(foundId)}>{foundId ? 'Review files in test request' : 'Return to test request'}</button>}
+    </div><aside className="repository-explainer"><ShieldCheck size={20} /><div><strong>Included in whole-app tests</strong><p>New scans check each branch on demand. A pinned commit stays fixed. Checking for changes reads the revision only. Existing plans and saved checks stay unchanged.</p>{listError && <p role="alert">{listError}</p>}{sources.length===0?<p>Connected repositories and previous source imports will appear here.</p>:<ul>{sources.map(source=><li key={source.id}><strong>{source.repository}</strong><SourceRevision source={source} token={token} projectId={projectId} refresh={()=>setRefreshKey(key=>key+1)}/>{source.has_saved_access && <button type="button" className="link-button" aria-label={`Forget saved access for ${source.repository}`} onClick={()=>void removeAccess(source.id,true)}>Forget saved access</button>} <button type="button" className="link-button" onClick={()=>void removeAccess(source.id,false)} aria-label={`Disconnect ${source.repository}`}>Disconnect</button></li>)}</ul>}</div></aside></div>
+    {onReturn && <button className="button button-primary return-to-request" disabled={syncing} onClick={() => onReturn(foundId)}>{foundId ? 'Review files in test request' : 'Return to test request'}</button>}
     <SnapshotBrowser token={token} projectId={projectId} refreshKey={refreshKey} focusSnapshotId={foundId || focusSnapshotId} />
   </>
 }
