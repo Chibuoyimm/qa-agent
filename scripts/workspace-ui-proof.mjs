@@ -139,6 +139,7 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await page.getByRole('button',{name:'App & access',exact:true}).click();
   await page.getByRole('heading',{name:'Browser access verified',exact:true}).waitFor({timeout:90000});
   await currentDefault.getByText(setup.name,{exact:true}).waitFor();
+  await page.getByText('Advanced check editor (1 check)',{exact:true}).waitFor();
   assert.equal((await api(`/api/projects/${app.id}/access`)).setup_scenario_id,setup.id);
   await publicAccess.check();
   assert.ok(await currentDefault.getByText(setup.name,{exact:true}).isVisible(),'Switching methods alone keeps the verified account');
