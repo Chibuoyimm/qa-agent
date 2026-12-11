@@ -290,7 +290,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	if err == nil {
 		labelLegacyRecordings(&run)
 		runs := []Run{run}
-		if err := s.attachPlanScopes(ctx, run.ProjectID, runs); err != nil {
+		if err := s.attachRunContext(ctx, run.ProjectID, runs); err != nil {
 			return Run{}, err
 		}
 		run = runs[0]
@@ -363,7 +363,7 @@ func (s *Store) ListRuns(ctx context.Context, projectID string) ([]Run, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return runs, s.attachPlanScopes(ctx, projectID, runs)
+	return runs, s.attachRunContext(ctx, projectID, runs)
 }
 
 func (s *Store) CancelRun(ctx context.Context, id string) (Run, error) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestsWholeApp, coverageGroups, coverageSummary, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
+import { requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
 const scenario = (id: string, journey_id = ''): Scenario => ({ id, journey_id, project_id: 'app', name: id, description: '', expected_outcome: 'Independent expected outcome', approved: true, steps: [], created_at: '' })
@@ -40,6 +40,27 @@ test('one check can support two journeys while a third still needs setup', () =>
   assert.equal(blocked.checkCount, 2)
   assert.deepEqual(blocked.outcomes, [{label:'Inconclusive',count:1},{label:'Not run',count:1}])
 })
+test('history groups by the saved journey even when a check comes from another request', () => {
+  const first = { id:'a', project_id:'shop', task_id:'old', created_at:'1', scenarios:[scenario('buy','orders')] } as Run
+  const repeat = { ...first, id:'b', task_id:'new', created_at:'2', saved_journey_id:'orders', scenarios:[scenario('buy','elsewhere')] }
+  const recheck = { ...first, id:'c', source_run_id:'b', created_at:'3', scenarios:repeat.scenarios }
+  const unrelated = { ...repeat, id:'d', created_at:'4', saved_journey_id:'other' }
+  const groups = groupRuns([first, recheck, unrelated, repeat])
+  assert.deepEqual(groups.map(group => group.map(run => run.id)), [['d'], ['c','b','a']])
+  assert.equal(runJourneyID(repeat), 'orders')
+})
+
+test('history keeps mixed plans, their partial retries and unassigned runs out of journey groups', () => {
+  const single = { id:'a', project_id:'app', created_at:'1', scenarios:[scenario('check','one')] } as Run
+  const mixed = { ...single, id:'b', created_at:'2', scenarios:[...single.scenarios,scenario('next','two')] }
+  const retry = { ...single, id:'c', source_run_id:mixed.id, created_at:'3' }
+  const orphan = { ...single, id:'d', source_run_id:'missing', created_at:'4' }
+  const plain = { ...single, id:'e', created_at:'5', scenarios:[scenario('check')] }
+  const another = { ...plain, id:'f', created_at:'6' }
+  assert.deepEqual(groupRuns([single,mixed,retry,orphan,plain,another]).map(group => group.map(r=>r.id)),
+    [['f'],['e'],['d'],['c','b'],['a']])
+  assert.equal(runJourneyID(mixed), undefined)
+})
 test('cancelled/partial runs identify unfinished checks separately from assertion results', () => {
  const run={scenarios:[scenario('a'),scenario('b'),scenario('c')],results:[{scenario_id:'a',status:'passed'},{scenario_id:'b',status:'error'}]} as Run
  assert.deepEqual(runCounts(run),{passed:1,failed:0,blocked:0,error:1,incomplete:1})
@@ -54,7 +75,7 @@ test('changed prose requires revised assertions, not just altered navigation', a
  assert.equal(requiresPlanRevision(original,{...draft,steps:[original.steps[0],{...original.steps[1],value:'Continue'}]}),false)
 })
 test('comparison distinguishes fixed, new failures, still failing and missing proof', async () => {
- const {compareRuns,groupRuns}=await import('./workspace.ts')
+ const {compareRuns}=await import('./workspace.ts')
  const before={id:'one',created_at:'1',scenarios:['a','b','c','d'].map(id=>scenario(id)),results:[{scenario_id:'a',status:'failed'},{scenario_id:'b',status:'passed'},{scenario_id:'c',status:'failed'},{scenario_id:'d',status:'failed'}]} as Run
  const after={...before,id:'two',source_run_id:'one',created_at:'2',results:[{scenario_id:'a',status:'passed'},{scenario_id:'b',status:'failed'},{scenario_id:'c',status:'failed'}]} as Run
  assert.deepEqual(compareRuns(before,after).map(r=>r.changed),['Fixed','New failure','Still failing','Unverified'])

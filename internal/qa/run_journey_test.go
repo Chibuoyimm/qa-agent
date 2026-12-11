@@ -123,6 +123,10 @@ func TestNamedJourneyApprovalScopeAndSetup(t *testing.T) {
 	if err != nil || snapshot.TaskID != task.ID || snapshot.BaseURL != second || len(snapshot.Scenarios) != 1 || snapshot.Scenarios[0].ID != approval.ScenarioIDs[0] {
 		t.Fatalf("source approval scope: %+v %v", snapshot, err)
 	}
+	history, err := store.ListRuns(ctx, project.ID)
+	if err != nil || len(history) != 1 || history[0].SavedJourneyID != flow || snapshot.SavedJourneyID != flow || snapshot.Scenarios[0].JourneyID != task.JourneyID {
+		t.Fatalf("history must identify the saved journey without reassigning its source check: %+v %v", history, err)
+	}
 	// Coverage keeps both the original check and its saved journey association.
 	result := []qa.ScenarioResult{{ScenarioID: snapshot.Scenarios[0].ID, Status: "passed"}}
 	if _, err := db.Exec(ctx, "UPDATE runs SET status='passed',finished_at=now(),results=$2 WHERE id=$1", runID, result); err != nil {

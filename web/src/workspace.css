@@ -617,3 +617,8 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .repository-explainer li > .link-button:hover { text-decoration: underline; }
 .saved-journey-plan > .link-button { margin-top: 6px; }
 .setup-journey .setup-types { display: block; font-size: 13px; color: var(--secondary); margin-top: 3px; }
+
+.history-attempt .attempt-target strong { color: var(--accent); font-size: 12px; }
+.previous-attempts > summary { padding: 13px 20px; border-top: 1px solid var(--line); color: var(--accent); font-size: 13px; font-weight: 620; }
+.previous-attempts > summary:hover { background: #f6f7fc; }
+.previous-attempts > summary:focus-visible { outline-offset: -3px; }

@@ -129,9 +129,11 @@ func (s *Store) planRecords(ctx context.Context, project string, ids []string, t
 	return plans, rows.Err()
 }
 
-func (s *Store) attachPlanScopes(ctx context.Context, project string, runs []Run) error {
+func (s *Store) attachRunContext(ctx context.Context, project string, runs []Run) error {
 	var ids []string
-	for _, run := range runs {
+	runIDs := make([]string, len(runs))
+	for i, run := range runs {
+		runIDs[i] = run.ID
 		for _, sc := range run.Scenarios {
 			ids = append(ids, sc.ID)
 		}
@@ -139,11 +141,31 @@ func (s *Store) attachPlanScopes(ctx context.Context, project string, runs []Run
 	if len(ids) == 0 {
 		return nil
 	}
+	// A named run can reuse a check from a different journey. Its chat receipt
+	// records which saved journey the user actually requested.
+	rows, err := s.db.Query(ctx, `SELECT run_id,saved_journey_id FROM chat_turns
+ WHERE project_id=$1 AND run_id=ANY($2) AND saved_journey_id IS NOT NULL`, project, runIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	saved := make(map[string]string)
+	for rows.Next() {
+		var runID, journeyID string
+		if err := rows.Scan(&runID, &journeyID); err != nil {
+			return err
+		}
+		saved[runID] = journeyID
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	plans, err := s.planRecords(ctx, project, ids, "")
 	if err != nil {
 		return err
 	}
 	for i, run := range runs {
+		runs[i].SavedJourneyID = saved[run.ID]
 		selected := make(map[string]bool, len(run.Scenarios))
 		for _, sc := range run.Scenarios {
 			selected[sc.ID] = true

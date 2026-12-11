@@ -66,6 +66,7 @@ export type PlanScope = {
   sources?: {repository:string; commit_sha?:string; ref?:string; status?:string}[]
 }
 export type Run = {
+  saved_journey_id?: string
   plan_scopes?: PlanScope[]
   release?: Pick<Release, "id" | "deployment_key" | "repositories">
   task_id?: string
@@ -138,13 +139,13 @@ export async function api<T>(token: string, path: string, options: RequestInit =
 
 export const isActive = (status: RunStatus) => status === 'queued' || status === 'running'
 
-export function formatDate(value?: string): string {
+export function formatDate(value?: string, withSeconds = false): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return `${new Intl.DateTimeFormat('en-GB', {
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-    hour12: false, timeZone: 'Africa/Lagos',
+    second: withSeconds ? '2-digit' : undefined, hour12: false, timeZone: 'Africa/Lagos',
   }).format(date)} WAT`
 }
 

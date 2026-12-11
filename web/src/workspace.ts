@@ -112,18 +112,36 @@ export function compareRuns(original: Run, next: Run) {
     return { id, name: next.scenarios.find(s => s.id === id)?.name || original.scenarios.find(s => s.id === id)!.name, before: before ?? 'Not completed', after: after ?? 'Not completed', changed }
   })
 }
+// A task can contain several journeys, and a saved journey can reuse another
+// journey's check. Only fall back to the snapshot when every check agrees.
+export function runJourneyID(run: Run) {
+  if (run.saved_journey_id) return run.saved_journey_id
+  const id = run.scenarios[0]?.journey_id
+  return id && run.scenarios.every(check => check.journey_id === id) ? id : undefined
+}
+
 export function groupRuns(runs: Run[]) {
   const byID = new Map(runs.map(run => [run.id, run]))
   const groups = new Map<string, Run[]>()
   for (const run of runs) {
     let root = run
-    const seen = new Set([root.id])
-    while (root.source_run_id && byID.has(root.source_run_id) && !seen.has(root.source_run_id)) {
-      root = byID.get(root.source_run_id)!; seen.add(root.id)
+    const seen = new Set<string>()
+    while (root.source_run_id && !seen.has(root.id)) {
+      const parent = byID.get(root.source_run_id)
+      if (!parent || parent.project_id !== run.project_id) break
+      seen.add(root.id)
+      root = parent
     }
-    groups.set(root.id, [...(groups.get(root.id) ?? []), run])
+    // A failed-only rerun may contain just one check from a multi-journey run.
+    // If its parent is outside the history window, don't infer a journey from it.
+    const journey = !root.source_run_id && runJourneyID(root)
+    const key = run.project_id + (journey ? '/journey/' + journey : '/run/' + (root.source_run_id || root.id))
+    const group = groups.get(key)
+    if (group) group.push(run)
+    else groups.set(key, [run])
   }
-  return [...groups.values()].sort((a,b) => b[0].created_at.localeCompare(a[0].created_at))
+  const newest = (a: Run, b: Run) => b.created_at.localeCompare(a.created_at)
+  return [...groups.values()].map(group => group.sort(newest)).sort((a,b) => newest(a[0], b[0]))
 }
 
 export function journeySummary(steps: Step[]) {return {actors:[...new Set(steps.filter(s=>s.action==='use_actor').map(s=>s.value!))],phases:steps.filter(s=>s.action==='phase').map(s=>s.value!),fixture:steps.find(s=>s.action==='prepare_fixture')?.value,assertions:steps.filter(s=>s.action.startsWith('assert_')).length}}

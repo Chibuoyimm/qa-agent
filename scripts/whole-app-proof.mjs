@@ -18,9 +18,11 @@ page.setDefaultTimeout(15000);
 async function checkLayout(name) {
   await page.evaluate(() => document.fonts.ready);
   const original = page.viewportSize();
-  for (const size of [original,{width:390,height:844},...(name==='menu' ? [{width:320,height:640}] : [])]) {
+  for (const size of [original,{width:390,height:844},...(['menu','history','repositories','settings','sign-in','access','repo-form'].includes(name) ? [{width:320,height:640}] : [])]) {
     await page.setViewportSize(size);
-    if (name==='answer') {
+    if (['history','repositories','settings','sign-in','access','repo-form'].includes(name)) {
+      await page.evaluate(()=>window.scrollTo(0,0));
+    } else if (name==='answer') {
       await page.getByText(/Only the recorded checks are covered/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name==='prepare') {
       await page.getByLabel(/Share relevant code and setup details/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
@@ -261,6 +263,19 @@ try {
   await tracked.getByText('No checks defined').waitFor();
   await page.getByRole('button',{name:'Attempted',exact:true}).click();
   assert.equal(await page.locator('.journey-card').count(),2);
+  await page.getByRole('navigation').getByRole('button',{name:'Results',exact:true}).click();
+  const all = page.getByRole('button',{name:'All results',exact:true});
+  if (await all.isVisible()) await all.click();
+  const delivery = page.locator('.history-group').filter({has:page.getByRole('heading',{name:'Track delivery',exact:true})});
+  await delivery.getByText('2 runs',{exact:true}).waitFor();
+  assert.equal(await page.locator('.history-group').count(),2,'The multi-journey plan stays separate');
+  assert.equal(await delivery.locator('.history-attempt:visible').count(),1);
+  await delivery.getByText('1 previous attempt').click();
+  assert.equal(await delivery.locator('.history-attempt:visible').count(),2);
+  await checkLayout('history');
+  await delivery.locator('.history-attempt').first().click();
+  await page.getByRole('button',{name:'Discuss these results in Test'}).waitFor();
+  assert.equal(new URLSearchParams(page.url().split('?')[1]).get('run'), replayID, 'Latest attempt opens its own evidence');
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));
