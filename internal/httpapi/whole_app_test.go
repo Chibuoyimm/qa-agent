@@ -216,6 +216,15 @@ func TestWholeApp(t *testing.T) {
 	if err != nil || len(roots) != 2 || !roots[1].HasSavedAccess || bytes.Contains(roots[1].Credential, []byte(secret)) {
 		t.Fatal("expected two connections with private read access encrypted")
 	}
+	revisionPath := root + "/repository-sources/" + roots[1].ID + "/revision"
+	call("POST", revisionPath, "", map[string]string{"previous_ref": "main", "ref": strings.Repeat("7", 40)}, 502)
+	call("POST", revisionPath, "", map[string]string{"previous_ref": "main", "ref": sha}, 200)
+	call("POST", revisionPath, "", map[string]string{"previous_ref": "main", "ref": "stale"}, 409)
+	updated, err := store.ProjectSources(ctx, project.ID)
+	if err != nil || len(updated) != 2 || !updated[1].HasSavedAccess || updated[1].Ref != sha || updated[1].CheckedCommit != sha || updated[1].CheckedAt == nil {
+		t.Fatalf("revision check lost connection: %v", err)
+	}
+	call("POST", revisionPath, "", map[string]string{"previous_ref": sha, "ref": "main"}, 200)
 	input := map[string]any{"prompt": prompt, "model": "fixture", "credential_mode": "managed", "consent": true, "whole_app": true}
 	task, err := store.CreateTask(ctx, project.ID, qa.TaskInput{RequestID: strings.Repeat("b", 32), Prompt: prompt, Title: "All journeys", JourneyName: "Whole app"})
 	if err != nil {

@@ -5,20 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Chibuoyimm/qa-agent/internal/repository"
 	"github.com/jackc/pgx/v5"
 )
 
 type ProjectSource struct {
-	ID             string `json:"id"`
-	Repository     string `json:"repository"`
-	Provider       string `json:"provider"`
-	Role           string `json:"role"`
-	Ref            string `json:"ref"`
-	SnapshotID     string `json:"-"`
-	HasSavedAccess bool   `json:"has_saved_access"`
-	Credential     []byte `json:"-"`
+	CheckedCommit  string     `json:"checked_commit,omitempty"`
+	CheckedAt      *time.Time `json:"checked_at,omitempty"`
+	SurveyCommit   string     `json:"survey_commit,omitempty"`
+	SurveyedAt     *time.Time `json:"surveyed_at,omitempty"`
+	SurveyStatus   string     `json:"survey_status,omitempty"`
+	ID             string     `json:"id"`
+	Repository     string     `json:"repository"`
+	Provider       string     `json:"provider"`
+	Role           string     `json:"role"`
+	Ref            string     `json:"ref"`
+	SnapshotID     string     `json:"-"`
+	HasSavedAccess bool       `json:"has_saved_access"`
+	Credential     []byte     `json:"-"`
 }
 
 // Explicit connections retain their chosen ref when CI imports a different revision.
@@ -28,15 +34,21 @@ func (s *Store) ProjectSources(ctx context.Context, projectID string) ([]Project
 	    SELECT DISTINCT ON (provider, lower(repository)) id,provider,repository,role,ref
 	    FROM repository_snapshots WHERE project_id=$1
 	    ORDER BY provider,lower(repository),created_at DESC,id DESC
-	)
-	SELECT c.id,c.provider,c.repository,c.role,c.ref,COALESCE((
+ ), roots AS (
+ SELECT c.id,c.provider,c.repository,c.role,c.ref,COALESCE((
 	    SELECT id FROM repository_snapshots WHERE project_id=$1 AND provider=c.provider
 	    AND lower(repository)=lower(c.repository) AND ref=c.ref ORDER BY created_at DESC,id DESC LIMIT 1
-	),''), c.credential FROM project_repository_sources c WHERE c.project_id=$1 AND c.included
+	),'') AS snapshot_id, c.credential,COALESCE(c.checked_commit,''),c.checked_at FROM project_repository_sources c WHERE c.project_id=$1 AND c.included
 	UNION ALL
-	SELECT s.id,s.provider,s.repository,s.role,s.ref,s.id,NULL FROM latest s
+	SELECT s.id,s.provider,s.repository,s.role,s.ref,s.id,NULL,'',NULL FROM latest s
 	WHERE NOT EXISTS(SELECT 1 FROM project_repository_sources c WHERE c.project_id=$1 AND c.provider=s.provider AND lower(c.repository)=lower(s.repository))
-	ORDER BY 2,3`, projectID)
+	 )
+ SELECT roots.*,COALESCE(r.survey->>'commit_sha',''),r.surveyed_at,COALESCE(r.survey->>'status','')
+ FROM roots LEFT JOIN LATERAL (
+ SELECT s.survey,s.surveyed_at FROM repository_surveys s JOIN testing_tasks t ON t.id=s.task_id
+ WHERE t.project_id=$1 AND s.source_id=roots.id AND s.survey->>'ref'=roots.ref AND s.surveyed_at IS NOT NULL
+ AND s.survey->>'status'<>'scanning' ORDER BY s.surveyed_at DESC LIMIT 1
+ ) r ON true ORDER BY 2,3`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +56,7 @@ func (s *Store) ProjectSources(ctx context.Context, projectID string) ([]Project
 	result := []ProjectSource{}
 	for rows.Next() {
 		var v ProjectSource
-		if err := rows.Scan(&v.ID, &v.Provider, &v.Repository, &v.Role, &v.Ref, &v.SnapshotID, &v.Credential); err != nil {
+		if err := rows.Scan(&v.ID, &v.Provider, &v.Repository, &v.Role, &v.Ref, &v.SnapshotID, &v.Credential, &v.CheckedCommit, &v.CheckedAt, &v.SurveyCommit, &v.SurveyedAt, &v.SurveyStatus); err != nil {
 			return nil, err
 		}
 		v.HasSavedAccess = len(v.Credential) > 0
@@ -58,11 +70,10 @@ func (s *Store) ConnectSource(ctx context.Context, projectID string, source Proj
 	if err != nil {
 		return source, err
 	}
-	err = s.db.QueryRow(ctx, `INSERT INTO project_repository_sources(id,project_id,provider,repository,role,ref,credential)
-	    VALUES($1,$2,$3,$4,$5,$6,$7)
-	    ON CONFLICT(project_id,provider,lower(repository)) DO UPDATE SET role=excluded.role,ref=excluded.ref,credential=excluded.credential,included=true
-	    RETURNING id`, id, projectID, source.Provider, source.Repository, source.Role, source.Ref, source.Credential).Scan(&source.ID)
-	source.HasSavedAccess = len(source.Credential) > 0
+	err = s.db.QueryRow(ctx, `INSERT INTO project_repository_sources(id,project_id,provider,repository,role,ref,credential,checked_commit,checked_at)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())
+	    ON CONFLICT(project_id,provider,lower(repository)) DO UPDATE SET role=excluded.role,ref=excluded.ref,credential=COALESCE(excluded.credential,project_repository_sources.credential),included=true,checked_commit=excluded.checked_commit,checked_at=excluded.checked_at
+	    RETURNING id,credential IS NOT NULL,checked_at`, id, projectID, source.Provider, source.Repository, source.Role, source.Ref, source.Credential, source.CheckedCommit).Scan(&source.ID, &source.HasSavedAccess, &source.CheckedAt)
 	return source, err
 }
 
@@ -175,10 +186,10 @@ func (s *Store) SaveTaskSurvey(ctx context.Context, projectID, taskID, batch str
 	if err != nil {
 		return SourceSurvey{}, err
 	}
-	err = s.db.QueryRow(ctx, `INSERT INTO repository_surveys(task_id,batch_id,source_id,survey)
-        SELECT t.id,$3,$4,$5 FROM testing_tasks t
+	err = s.db.QueryRow(ctx, `INSERT INTO repository_surveys(task_id,batch_id,source_id,survey,surveyed_at)
+        SELECT t.id,$3,$4,$5,clock_timestamp() FROM testing_tasks t
         WHERE t.project_id=$1 AND t.id=$2
-        ON CONFLICT(task_id,batch_id,source_id) DO UPDATE SET survey=EXCLUDED.survey
+        ON CONFLICT(task_id,batch_id,source_id) DO UPDATE SET survey=EXCLUDED.survey,surveyed_at=EXCLUDED.surveyed_at
         WHERE repository_surveys.survey->>'status'='scanning' AND COALESCE((repository_surveys.survey->>'batches_read')::int,0)=$6 RETURNING survey`,
 		projectID, taskID, batch, survey.SourceID, raw, previous).Scan(&survey)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -186,4 +197,21 @@ func (s *Store) SaveTaskSurvey(ctx context.Context, projectID, taskID, batch str
 		return current.SourceSurvey, err
 	}
 	return survey.SourceSurvey, err
+}
+
+// Imported snapshots can become explicit connections. A concurrent disconnect,
+// ref change or credential revocation must never be overwritten by a late read.
+func (s *Store) UpdateSourceRevision(ctx context.Context, project string, source ProjectSource, ref, revision string) error {
+	res, err := s.db.Exec(ctx, `INSERT INTO project_repository_sources AS c(id,project_id,provider,repository,role,ref,checked_commit,checked_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
+ ON CONFLICT(project_id,provider,lower(repository)) DO UPDATE
+ SET ref=excluded.ref,checked_commit=excluded.checked_commit,checked_at=excluded.checked_at
+ WHERE c.included AND c.id=$1 AND c.ref=$8 AND c.credential IS NOT DISTINCT FROM $9`, source.ID, project, source.Provider, source.Repository, source.Role, ref, revision, source.Ref, source.Credential)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
 }

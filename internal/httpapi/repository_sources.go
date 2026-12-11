@@ -79,11 +79,12 @@ func (a *API) connectSource(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, fmt.Errorf("%w: recurring private access requires an explicit choice to save a read token", qa.ErrInvalid))
 		return
 	}
-	if err := a.repositories.Resolve(ctx, in.Input, token); err != nil {
+	commit, err := a.repositories.Resolve(ctx, in.Input, token)
+	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	source := qa.ProjectSource{Ref: in.Ref, Provider: repository.EffectiveProvider(in.Provider), Repository: in.Repository, Role: in.Role}
+	source := qa.ProjectSource{CheckedCommit: commit, Ref: in.Ref, Provider: repository.EffectiveProvider(in.Provider), Repository: in.Repository, Role: in.Role}
 	if in.Remember {
 		gcm, aad, err := a.sourceCipher(id, source)
 		if err != nil {
@@ -112,4 +113,51 @@ func (a *API) forgetSourceCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Check the remote revision without sharing source with the planning model.
+// The repository identity and access token come only from the existing connection.
+func (a *API) checkSource(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Ref      string `json:"ref"`
+		Previous string `json:"previous_ref"`
+	}
+	if !decodeJSONLimit(w, r, &in, 4096) {
+		return
+	}
+	ctx := r.Context()
+	project := r.PathValue("id")
+	sources, err := a.store.ProjectSources(ctx, project)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	for _, source := range sources {
+		if source.ID != r.PathValue("source") {
+			continue
+		}
+		if source.Ref != in.Previous {
+			a.fail(w, qa.ErrConflict)
+			return
+		}
+		token, err := a.sourceToken(project, source)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		revision, err := a.repositories.Resolve(ctx, repository.Input{Provider: source.Provider, Repository: source.Repository, Ref: in.Ref, Role: source.Role}, token)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		if err := a.store.UpdateSourceRevision(ctx, project, source, in.Ref, revision); err != nil {
+			a.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, struct {
+			Commit string `json:"commit"`
+		}{revision})
+		return
+	}
+	a.fail(w, qa.ErrNotFound)
 }

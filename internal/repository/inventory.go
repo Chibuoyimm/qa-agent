@@ -33,23 +33,23 @@ func (c *Client) Inventory(ctx context.Context, in Input, token string) (Invento
 func (c *Client) SurveyInventory(ctx context.Context, in Input, token string) (Inventory, error) {
 	return c.inventory(ctx, in, token, true)
 }
-func (c *Client) Resolve(ctx context.Context, in Input, token string) error {
+func (c *Client) Resolve(ctx context.Context, in Input, token string) (string, error) {
 	if err := validateConnection(in, token); err != nil {
-		return err
+		return "", err
 	}
 	select {
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
 	default:
-		return ErrBusy
+		return "", ErrBusy
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	in.Provider = EffectiveProvider(in.Provider)
 	base := in.apiBase()
 	budget := requestBudget{}
-	_, _, err := c.resolveCommit(ctx, base, in, token, &budget)
-	return err
+	commit, _, err := c.resolveCommit(ctx, base, in, token, &budget)
+	return commit, err
 }
 func (c *Client) inventory(ctx context.Context, in Input, token string, allowPartial bool) (Inventory, error) {
 	if err := validateConnection(in, token); err != nil {

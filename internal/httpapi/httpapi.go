@@ -104,6 +104,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/projects/{id}/chat", a.authorize(a.apiToken, a.chatProposal))
 	mux.Handle("POST /api/projects/{id}/chat/runs", a.authorize(a.apiToken, a.chatRun))
 	mux.Handle("POST /api/projects/{id}/repository-sources", a.authorize(a.apiToken, a.connectSource))
+	mux.Handle("POST /api/projects/{id}/repository-sources/{source}/revision", a.authorize(a.apiToken, a.checkSource))
 	mux.Handle("DELETE /api/projects/{id}/repository-sources/{source}", a.authorize(a.apiToken, a.disconnectSource))
 	mux.Handle("DELETE /api/projects/{id}/repository-sources/{source}/credential", a.authorize(a.apiToken, a.forgetSourceCredential))
 	mux.Handle("GET /api/projects/{id}/repository-sources", a.authorize(a.apiToken, a.projectSources))

@@ -48,6 +48,9 @@ func (c *Client) resolveCommit(ctx context.Context, base string, in Input, token
 		if !shaPattern.MatchString(commit.SHA) || !shaPattern.MatchString(commit.Commit.Tree.SHA) {
 			return "", "", fmt.Errorf("%w: invalid commit metadata", ErrUpstream)
 		}
+		if shaPattern.MatchString(in.Ref) && !strings.EqualFold(commit.SHA, in.Ref) {
+			return "", "", fmt.Errorf("%w: commit differs from the requested pin", ErrUpstream)
+		}
 		return commit.SHA, commit.Commit.Tree.SHA, nil
 	}
 	sha := in.Ref
