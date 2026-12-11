@@ -622,3 +622,31 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .previous-attempts > summary { padding: 13px 20px; border-top: 1px solid var(--line); color: var(--accent); font-size: 13px; font-weight: 620; }
 .previous-attempts > summary:hover { background: #f6f7fc; }
 .previous-attempts > summary:focus-visible { outline-offset: -3px; }
+
+/* Browser access */
+.app-readiness > p { overflow-wrap: anywhere; }
+.access-default { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; margin: 14px 0 20px; color: #216648; font-size: 14px; overflow-wrap: anywhere; }
+.access-default time { font-size: 12px; color: var(--secondary); }
+.access-method { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; border: 0; margin: 23px 0 0; padding: 0; min-width: 0; }
+.access-method legend { font-weight: 630; font-size: 14px; margin-bottom: 10px; padding: 0; }
+.access-method label { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 16px; border: 1px solid #cbd2df; border-radius: 9px; font-size: 14px; cursor: pointer; }
+.access-method label:has(input:checked) { color: #383aa2; background: #f4f5ff; border-color: #888edc; }
+.access-method label:hover { border-color: var(--accent); }
+.access-method label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.access-method label svg { flex: none; margin-top: 2px; }
+.access-method input[type=radio] { width: 16px; flex: none; height: 16px; margin: 2px 0 0; accent-color: var(--accent); order: 1; }
+.access-method label span { flex: 1; }
+.access-method label small { display: block; margin-top: 4px; font-size: 13px; font-weight: 450; color: var(--secondary); }
+.access-guide fieldset { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 16px 0; }
+.access-guide fieldset label { margin: 0; }
+.access-guide fieldset label:last-child { grid-column: 1/-1; }
+.access-guide input, .access-select select { margin-top: 6px; }
+.access-guide h3 { margin-top: 0; }
+.access-confirm { margin-top: 18px; }
+.access-confirm p { margin-bottom: 12px; }
+.app-readiness .readiness-next { margin-block: 22px 14px; font-size: 14px; gap: 6px 14px; }
+@media (max-width: 650px) {
+  .access-method, .access-guide fieldset { grid-template-columns: minmax(0,1fr); }
+  .access-method label { padding: 12px; }
+  .app-readiness .button { width: 100%; }
+}

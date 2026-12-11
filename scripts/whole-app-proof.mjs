@@ -40,7 +40,7 @@ async function checkLayout(name) {
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(width <= size.width + 1, name+' overflows at '+size.width+'px ('+width+'px)');
     if (process.env.QA_UX_EVIDENCE) {
-      await page.screenshot({path:process.env.QA_UX_EVIDENCE+'/'+name+'-'+size.width+'.png'});
+      await page.screenshot({fullPage:['repositories','history','sign-in','access','settings','repo-form'].includes(name),path:process.env.QA_UX_EVIDENCE+'/'+name+'-'+size.width+'.png'});
     }
   }
   await page.setViewportSize(original);
@@ -276,6 +276,15 @@ try {
   await delivery.locator('.history-attempt').first().click();
   await page.getByRole('button',{name:'Discuss these results in Test'}).waitFor();
   assert.equal(new URLSearchParams(page.url().split('?')[1]).get('run'), replayID, 'Latest attempt opens its own evidence');
+  await page.getByRole('navigation').getByRole('button',{name:'Settings'}).click();
+  await page.getByRole('button',{name:'App & access',exact:true}).click();
+  const privateMode = page.getByRole('radio',{name:/Sign-in required/});
+  await privateMode.waitFor();
+  await checkLayout('access');
+  await privateMode.check();
+  await page.getByRole('textbox',{name:'Heading visible after sign-in'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/Verify .*save default/}).count(),0);
+  await checkLayout('sign-in');
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));
