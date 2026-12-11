@@ -1,3 +1,5 @@
+import { scopeLabel } from './workspace'
+import RunScope from './PlanScope'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, LoaderCircle, Play, Plus, Sparkles, History, MessageSquareText } from 'lucide-react'
 import WholeAppReview, { SetupJourneys } from './WholeAppReview'
@@ -7,6 +9,16 @@ import AiProposals from './AiProposals'
 import ReviewPlan, { type PlanRunSettings } from './ReviewPlan'
 import { api, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
 import { noProjectRepositories, errorText, runCounts, checkCount, shortTitle, journeySummary, stepLabel } from './workspace'
+
+function nextAction(task:TestingTask,runs:Run[]) {
+  const labels = {draft:'Continue draft',planning:'Preparing plan',retry:'Review issue',setup:'Finish setup',answer:'Answer question',review:'Review plan'}
+  if (task.latest_action && task.latest_action!=='result') return labels[task.latest_action]
+  const run = runs.find(r=>r.task_id===task.id)
+  if (!run) return 'View result'
+  if (isActive(run.status)) return 'Running checks'
+  if (run.status!=='passed') return 'Review '+run.status+' run'
+  return scopeLabel(run) ? 'Passed · Review gaps' : 'Passed · View result'
+}
 
 function SetupSources({resolution}: {resolution: NonNullable<AiProposalResponse['resolution']>}) {
   const {sources} = resolution
@@ -48,21 +60,24 @@ export function RunCard({ token, id, onOpen }: { token: string; id: string; onOp
     return () => { abort.abort(); clearTimeout(timer) }
   }, [id, token])
   const counts = run ? runCounts(run) : null
-  return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
+  return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/><p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
 }
 
-export default function TaskWorkspace({ token, project, taskId, draftKey, journeys, scenarios, onTask, onChanged, onOpenRun, initialRunContext, attachedRun, onContextUsed, configRevision, initialJourney = '', defaultSetup = '', accessVerified, sourceToReview, onFindSource, onAIReady, onSettings, onAISettings }: { token: string; project: Project; taskId: string; draftKey: string; journeys: Journey[]; scenarios: Scenario[]; onTask: (id: string, keepAttachment?: boolean) => void; onChanged: () => void; onOpenRun: (id: string) => void; initialRunContext: string; attachedRun: Run | null; accessVerified: boolean; sourceToReview: string; onFindSource: (prompt:string, connect?:boolean) => void; onContextUsed: () => void; configRevision: number; initialJourney?: string; defaultSetup?: string; onAIReady: (ready: 'ready' | 'per_request' | 'unavailable') => void; onSettings: () => void; onAISettings: () => void }) {
+export default function TaskWorkspace({ runs, visible, focusPlan, token, project, taskId, draftKey, journeys, scenarios, onTask, onChanged, onOpenRun, initialRunContext, attachedRun, onContextUsed, configRevision, initialJourney = '', defaultSetup = '', accessVerified, sourceToReview, onFindSource, onAIReady, onSettings, onAISettings }: { runs: Run[]; visible:boolean; focusPlan:string; token: string; project: Project; taskId: string; draftKey: string; journeys: Journey[]; scenarios: Scenario[]; onTask: (id: string, keepAttachment?: boolean) => void; onChanged: () => void; onOpenRun: (id: string) => void; initialRunContext: string; attachedRun: Run | null; accessVerified: boolean; sourceToReview: string; onFindSource: (prompt:string, connect?:boolean) => void; onContextUsed: () => void; configRevision: number; initialJourney?: string; defaultSetup?: string; onAIReady: (ready: 'ready' | 'per_request' | 'unavailable') => void; onSettings: () => void; onAISettings: () => void }) {
   const [tasks, setTasks] = useState<TestingTask[]>([])
   const [task, setTask] = useState<TestingTask | null>(null)
   const [turns, setTurns] = useState<ChatTurn[]>([])
-  const [preparing, setPreparing] = useState<{task:string; id:string; name:string} | null>(null)
+  const [preparing, setPreparing] = useState<{task:string; id:string; name:string; reviewOnly?:boolean} | null>(null)
   const activeFlow = preparing?.task === taskId ? preparing : null
   const journeyRetry = useRef<{key:string; id:string} | null>(null)
   const [journeyChoices, setJourneyChoices] = useState<{task: string; prompt: string; reference: string; requestID: string; action:'save'|'run'; turn?: string; items: JourneyChoice[]} | null>(null)
   const [journeyReply, setJourneyReply] = useState('')
   useEffect(() => {
-    if (journeyReply) document.getElementById(`journey-reply-${journeyReply}`)?.focus()
-  }, [journeyReply])
+    if (!journeyReply) return
+    if (activeFlow) { setJourneyReply(''); return }
+    const reply=document.getElementById(`journey-reply-${journeyReply}`)
+    if (reply) {reply.focus();setJourneyReply('')}
+  }, [journeyReply,turns.length])
   const [hasOlder, setHasOlder] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const historyPanel = useRef<HTMLElement>(null)
@@ -73,7 +88,8 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
   }, [showHistory])
   const [journey, setJourney] = useState(initialJourney)
   const [prefill, setPrefill] = useState<{text: string; id: number} | undefined>()
-  const selectedJourneyName = journeys.find(j => j.id === initialJourney)?.name
+  const selectedJourney = journeys.find(j => j.id === initialJourney)
+  const selectedJourneyName = selectedJourney?.name
   useEffect(() => { setJourney(initialJourney);setJourneyName('');setPrefill(undefined) }, [initialJourney, taskId])
   const [journeyName, setJourneyName] = useState('')
   const [explore, setExplore] = useState(true)
@@ -81,6 +97,7 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
   useEffect(() => setSetup(defaultSetup), [defaultSetup])
   const [mode, setMode] = useState<'advisory' | 'blocking'>('advisory')
   const [progress, setProgress] = useState('')
+  const [scan, setScan] = useState<{sources:ProjectSource[]; current:number}>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -107,11 +124,14 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     setLoading(true)
+    let initial = true
     async function load() {
       try {
         const [value, chat] = await Promise.all([api<TestingTask>(token, `${root}/tasks/${taskId}`, { signal: abort.signal }), api<ChatPage>(token, `${root}/tasks/${taskId}/chat`, { signal: abort.signal })])
         if (abort.signal.aborted) return
-        setTask(value); setTurns(previous => { const merged = new Map(previous.map(turn => [turn.id, turn])); for (const turn of chat.turns) merged.set(turn.id, turn); return [...merged.values()].sort((a, b) => a.sequence - b.sequence) }); setHasOlder(chat.has_older); setError('')
+        setTask(value); setTurns(previous => { const merged = new Map(previous.map(turn => [turn.id, turn])); for (const turn of chat.turns) merged.set(turn.id, turn); return [...merged.values()].sort((a, b) => a.sequence - b.sequence) })
+        if (initial) {setHasOlder(chat.has_older);initial=false}
+        setError('')
         // Also resumes discovery progress and newly completed runs after a reload.
         timer = setTimeout(() => void load(), 5000)
       } catch (err) { if (!abort.signal.aborted) { setError(errorText(err)); timer = setTimeout(() => void load(), 8000) } } finally { if (!abort.signal.aborted) setLoading(false) }
@@ -123,12 +143,16 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
   async function refresh(id: string) {
     const [value, chat] = await Promise.all([api<TestingTask>(token, `${root}/tasks/${id}`), api<ChatPage>(token, `${root}/tasks/${id}/chat`)])
     if (chat.turns.some(turn => turn.id === journeyRetry.current?.id && turn.status === 'error')) journeyRetry.current = null
-    if (currentTask.current === id) { setTask(value); setTurns(chat.turns); setHasOlder(chat.has_older) }
+    if (currentTask.current === id) {
+      setTask(value)
+      const first = chat.turns[0]?.sequence
+      setTurns(previous => [...previous.filter(t=>t.task_id===id && first && t.sequence<first),...chat.turns])
+    }
     setRevision(value => value + 1); onChanged()
   }
-  async function ensureTask(prompt: string, signal?: AbortSignal) {
+  async function ensureTask(prompt: string, signal?: AbortSignal, projectWide=false) {
     if (currentTask.current) return currentTask.current
-    const value = await api<TestingTask>(token, `${root}/tasks`, { method: 'POST', signal, body: JSON.stringify({ request_id: taskRequest.current, prompt, title: journeys.find(item => item.id === journey)?.name || journeyName.trim() || shortTitle(prompt), ...(journey ? { journey_id: journey } : { journey_name: journeyName.trim() || shortTitle(prompt) }) }) })
+    const value = await api<TestingTask>(token, `${root}/tasks`, { method: 'POST', signal, body: JSON.stringify({ request_id: taskRequest.current, prompt, title: journeys.find(item => item.id === journey)?.name || journeyName.trim() || shortTitle(prompt), ...(journey ? { journey_id: journey } : projectWide && !journeyName.trim() ? {project_wide:true} : { journey_name: journeyName.trim() || shortTitle(prompt) }) }) })
     if (!alive.current || signal?.aborted) throw new DOMException('Request interrupted', 'AbortError')
     try { const draft = sessionStorage.getItem(draftKey); if (draft) sessionStorage.setItem(`qa-task-draft:${project.id}:${value.id}`, draft); sessionStorage.removeItem(draftKey) } catch { /* The task is still saved on the server. */ }
     currentTask.current = value.id; setTask(value); onTask(value.id,true); setRevision(value => value + 1); onChanged()
@@ -139,10 +163,10 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
     setProgress('Saving your request…'); setError('')
     let id = ''
     try {
-      id = await ensureTask(prompt, options.signal ?? undefined)
       const input = JSON.parse(String(options.body)) as Record<string, unknown>
-      if (activeFlow && !(input.resolve_and_run as {reference?:string} | undefined)?.reference) input.saved_flow_id = activeFlow.id
-      if (explore && !input.resolve_and_run && !input.whole_app && !input.fixture_id && !input.discovery_id) {
+      id = await ensureTask(prompt, options.signal ?? undefined, Boolean(input.whole_app || input.explain_run))
+      if (activeFlow && !input.explain_run && !(input.resolve_and_run as {reference?:string} | undefined)?.reference) input.saved_flow_id = activeFlow.id
+      if (explore && !input.explain_run && !input.resolve_and_run && !input.whole_app && !input.fixture_id && !input.discovery_id) {
         setProgress('Exploring up to 3 pages to find paths and controls…')
         let discovery = await api<Discovery>(token, `${root}/tasks/${id}/discovery`, { method: 'POST', signal: options.signal, body: JSON.stringify({ start_path: '/', max_pages: 3, ...(setup ? { setup_scenario_id: setup } : {}) }) })
         if (discovery.status === 'error' || discovery.status === 'cancelled') discovery = await api<Discovery>(token, `${root}/tasks/${id}/discovery`, { method: 'POST', signal: options.signal, body: JSON.stringify({ start_path: '/', max_pages: 3, refresh: true, ...(setup ? { setup_scenario_id: setup } : {}) }) })
@@ -175,6 +199,7 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
           sessionStorage.setItem(batchKey, JSON.stringify({ identity, batch }))
         } catch { /* A new request still works if tab storage is unavailable. */ }
         for (const [index, source] of sources.entries()) {
+          setScan({sources,current:index})
           setProgress(`Inspecting repository ${index + 1} of ${sources.length} · ${source.repository}`)
           const endpoint = `${root}/tasks/${id}/source-surveys/${batch}/${source.id}`
           let survey = await api<SourceSurvey>(token, endpoint, options)
@@ -183,24 +208,26 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
             survey = await api<SourceSurvey>(token, endpoint, options)
           }
         }
+        setScan({sources,current:sources.length})
         input.survey_batch = batch
       }
-      setProgress(input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Reading the context and preparing checks…')
+      setProgress(input.explain_run ? 'Reading the recorded result…' : input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Reading the context and preparing checks…')
       const retryKey = JSON.stringify([id, input, initialRunContext])
       const requestID = input.resolve_and_run && journeyRetry.current?.key === retryKey ? journeyRetry.current.id : newRequestID()
       if (input.resolve_and_run) journeyRetry.current = {key:retryKey, id:requestID}
-      const response = await api<ChatTurn>(token, `${root}/tasks/${id}/chat`, { ...options, body: JSON.stringify({ ...input, request_id: requestID, ...(initialRunContext ? { run_context_id: initialRunContext } : {}) }) })
+      const response = await api<ChatTurn>(token, `${root}/tasks/${id}/chat`, { ...options, body: JSON.stringify({ ...input, request_id: requestID, ...(initialRunContext && !input.resolve_and_run ? { run_context_id: initialRunContext } : {}) }) })
+      if (input.explain_run) setJourneyReply(response.id)
       if (input.resolve_and_run) { journeyRetry.current = null; onChanged() }
-      if (activeFlow && response.proposal?.scenarios.length) setPreparing(null)
+      if (activeFlow && (response.proposal?.scenarios.length || response.proposal?.resolution)) setPreparing(null)
       if (batchKey) { try { sessionStorage.removeItem(batchKey) } catch { /* Optional resume cache. */ } }
-      if (initialRunContext) onContextUsed()
-    } finally { setProgress(''); if (id && alive.current) await refresh(id).catch(err => setError(errorText(err))) }
+      if (initialRunContext && !input.explain_run) onContextUsed()
+    } finally { setScan(undefined);setProgress(''); if (id && alive.current) await refresh(id).catch(err => setError(errorText(err))) }
   }
   async function launch(prompt: string, action: string, signal?: AbortSignal, ids?: string[], requestID = newRequestID(), settings?: PlanRunSettings) {
     setProgress('Queuing approved checks…'); setError('')
     let id = ''
     try {
-      id = await ensureTask(prompt, signal)
+      id = await ensureTask(prompt, signal, true)
       const source = initialRunContext || [...turns].reverse().find(turn => turn.run_id)?.run_id
       if (action === 'rerun_failed' && !source) throw new Error('Open an earlier run in Results to recheck its approved checks.')
       const turn = await api<ChatTurn>(token, `${root}/tasks/${id}/runs`, { method: 'POST', signal, body: JSON.stringify({ request_id: requestID, prompt, action, mode: settings?.mode ?? mode, ...(settings && settings.target !== project.base_url ? { base_url: settings.target } : {}), ...(ids ? { scenario_ids: ids } : {}), ...(action === 'rerun_failed' ? { source_run_id: source } : {}) }) })
@@ -213,7 +240,7 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
     setProgress(action === 'run' ? 'Checking saved journey…' : 'Saving journey…')
     setError('')
     try {
-      const id = currentTask.current || await ensureTask(prompt, signal)
+      const id = currentTask.current || await ensureTask(prompt, signal, true)
       const key = JSON.stringify([id, action, prompt, mode, choice?.item])
       const requestID = choice?.requestID ?? (journeyRetry.current?.key === key ? journeyRetry.current.id : newRequestID())
       journeyRetry.current = {key, id:requestID}
@@ -229,6 +256,8 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
         setTurns(previous => [...previous.filter(turn => turn.id !== result.turn.id), result.turn])
         setJourneyReply(result.turn.id)
         onChanged()
+        journeyRetry.current = null
+        return result.turn
       }
       journeyRetry.current = null
     } finally { setProgress('') }
@@ -238,15 +267,97 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
     setPreparing({task:taskId, id, name})
     setPrefill({text:text ?? `Prepare the ${name} journey. Here are the setup details: `, id:Date.now()})
   }
+  async function selectPlanItem(turn:string, item:string, name:string, prepare=false, run=false) {
+    const existing = journeys.find(j=>j.saved_plan?.turn_id===turn && j.saved_plan.item===item)
+    if (existing && (!prepare || existing.saved_state!=='setup')) {
+      location.hash = `/coverage?project=${project.id}&journey=${existing.id}`
+      return
+    }
+    try {
+      const id = existing?.id ?? (await journeyCommand('save', 'Save '+name,'',undefined,{item,turn,requestID:newRequestID()}))?.saved_journey_id
+      if (prepare && id && taskId===currentTask.current) {
+        if(run) {
+          setPreparing({task:taskId,id,name})
+          setPrefill({text:'Resolve the missing setup from the repos and run this journey.',id:Date.now()})
+          return
+        }
+        setPreparing({task:taskId,id,name,reviewOnly:true})
+        setPrefill({text:'Find the missing setup for '+name+' from the connected repositories. Prepare a plan for review.',id:Date.now()})
+      }
+    } catch (err) {setError(errorText(err))}
+  }
   async function older() {
     if (!taskId || !turns.length) return
     try {
       const page = await api<ChatPage>(token, `${root}/tasks/${taskId}/chat?before=${turns[0].sequence}`)
+      if(currentTask.current!==taskId)return
       setTurns(previous => [...page.turns.filter(turn => !previous.some(item => item.id === turn.id)), ...previous]); setHasOlder(page.has_older)
     } catch (err) { setError(errorText(err)) }
   }
   const latest = turns[turns.length-1]
-  const setupQuestion = latest?.proposal?.resolution && latest.proposal.questions.length ? {turn:latest.id, journey:latest.proposal.saved_flow_id, name:journeys.find(j => j.id===latest.proposal?.saved_flow_id)?.name} : undefined
+  const setupQuestion = latest?.proposal?.resolution && latest.proposal.questions.length ? {turn:latest.id, reviewOnly:latest.proposal.resolution.review_only, journey:latest.proposal.saved_flow_id, name:journeys.find(j => j.id===latest.proposal?.saved_flow_id)?.name} : undefined
+  const latestRunID = [...turns].reverse().find(t=>t.run_id)?.run_id
+  const recentRun = runs.find(r=>r.id===latestRunID)
+  const [olderRun,setOlderRun] = useState<Run>()
+  useEffect(()=>{
+    if (!latestRunID || recentRun) return
+    const abort=new AbortController()
+    void api<Run>(token,'/api/runs/'+latestRunID,{signal:abort.signal}).then(r=>{
+      if(!abort.signal.aborted)setOlderRun(r)
+    }).catch(err=>{if(!abort.signal.aborted)setError(errorText(err))})
+    return ()=>abort.abort()
+  },[token,latestRunID,Boolean(recentRun)])
+  const latestRun = recentRun ?? (olderRun?.id===latestRunID ? olderRun : undefined)
+  const latestPlan = [...turns].reverse().find(t=>t.proposal?.scenarios.length || t.proposal?.whole_app?.needs_setup?.length)
+  const activePlan = [...turns].reverse().find(t=>t.proposal?.whole_app)
+  const pendingSetup = activePlan?.proposal?.whole_app?.needs_setup?.filter((_,i)=>
+    !journeys.some(j=>j.saved_plan?.turn_id===activePlan.id && j.saved_plan.item==='setup:'+i && j.saved_state!=='setup')) ?? []
+  const readyForReview = journeys.filter(j=>j.saved_plan?.turn_id===activePlan?.id && j.saved_plan?.item.startsWith('setup:') && j.saved_state==='review')
+  const currentDecision = latest?.proposal?.questions.length || latest?.status==='error' || latest?.status==='pending' ? latest :
+    [...turns].reverse().find(t=>t.run_id || t.proposal?.scenarios.length || t.proposal?.whole_app || t.journey_setup)
+  const selection = currentDecision?.proposal?.scenarios.length ?? 0
+  const decisionLabel = currentDecision?.status==='pending' ? 'Preparing your plan' : currentDecision?.status==='error' ? 'Planning needs attention'
+    : currentDecision?.proposal?.questions.length ? 'Waiting for your answer'
+    : currentDecision?.journey_setup ? 'Setup required' : currentDecision?.run_id ? latestRun ?
+      checkCount(latestRun.scenarios.length)+' · '+latestRun.status : 'Latest result'
+    : selection ? checkCount(selection)+' proposed' : 'Setup required'
+  const summary = useRef<HTMLElement>(null)
+  const [notice,setNotice] = useState(false)
+  useEffect(()=>{
+    setNotice(false)
+  },[taskId,visible,prefill?.id,initialRunContext])
+  function jump(id?:string){
+    const node=id? document.getElementById(id) : summary.current
+    node?.focus({preventScroll:true})
+    node?.scrollIntoView({block:'start'})
+    setNotice(false)
+  }
+  const focused = useRef('')
+  const linkedPlan = useRef('')
+  const linkedItem = focusPlan ? new URLSearchParams(location.hash.split('?')[1]).get('item') ?? undefined : undefined
+  useEffect(()=>{
+    if(!visible || !taskId) {focused.current='';linkedPlan.current='';return}
+    if (!task || loading || task.id!==taskId || !turns.length) return
+    if (!focusPlan) linkedPlan.current=''
+    if (focusPlan && linkedPlan.current!==focusPlan) {
+      if (!turns.some(t=>t.id===focusPlan) && hasOlder) { void older();return }
+      linkedPlan.current=focusPlan
+      focused.current=currentDecision ? currentDecision.id+currentDecision.status : ''
+      if (turns.some(t=>t.id===focusPlan)) jump('journey-reply-'+focusPlan)
+      else setError('This version could not be found in this request.')
+      return
+    }
+    if (!currentDecision || busy || activeFlow || initialRunContext || journeyChoices) return
+    const marker=currentDecision.id+currentDecision.status
+    if (focused.current===marker) return
+    const returning = !focused.current
+    focused.current=marker
+    if (returning) {jump();return}
+    const box=document.querySelector('.testing-main .chat-message-field')
+    const reading = box && box.getBoundingClientRect().top>innerHeight && window.scrollY>50
+    if (reading || document.activeElement?.tagName==='TEXTAREA') {setNotice(true);return}
+    jump(currentDecision.run_id?undefined:'journey-reply-'+currentDecision.id)
+  },[taskId,visible,currentDecision?.id,currentDecision?.status,focusPlan,loading,turns.length,hasOlder,busy,initialRunContext])
   const reviewingPlan = turns.some(turn => Boolean(turn.proposal?.scenarios.length || turn.proposal?.whole_app?.needs_setup?.length))
   useEffect(() => setShowHistory(false), [taskId, reviewingPlan])
   return <div className={`flow-page testing-layout${reviewingPlan ? ' reviewing-plan' : ''}`}>
@@ -256,10 +367,194 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
     </header>
     <div className="testing-main">
     {error && <div className="error-banner" role="alert">{error}</div>}{loading && <p role="status">Loading saved conversation…</p>}
-    <div className="chat-thread">{hasOlder && <button className="link-button" onClick={() => void older()}>Load earlier messages</button>}{turns.map(turn => <article className="chat-exchange" key={turn.id} id={`journey-reply-${turn.id}`} tabIndex={-1}><div className="chat-user-message"><small>You · {formatDate(turn.created_at)}</small>{turn.proposal?.scenarios.length && turn.prompt.length > 450 ? <details className="request-preview"><summary>{turn.prompt.slice(0,150).replace(/\s+\S*$/, '')}… <span>Read full request</span></summary><p>{turn.prompt}</p></details> : <p>{turn.prompt}</p>}</div><div className="chat-agent-message"><div className="chat-agent-label"><Sparkles size={17} /><strong>QA Agent</strong>{turn.proposal && <small>{turn.proposal.model}</small>}</div>{turn.status === 'error' ? <PlanningRecovery turn={turn} disabled={busy} onRetry={text => setPrefill({text, id: Date.now()})} onSettings={onAISettings} /> : <p>{turn.reply || (turn.status === 'pending' ? 'Preparing your test plan…' : '')}</p>}{turn.journey_setup && <section aria-label="Required setup"><ul>{turn.journey_setup.map(item => <li key={item}>{item}</li>)}</ul><button type="button" className="link-button" disabled={busy} onClick={() => prepareFlow(turn.saved_journey_id!)}>Add setup details</button> <button type="button" className="link-button" disabled={busy} onClick={() => prepareFlow(turn.saved_journey_id!, 'Resolve the missing setup from the repos and run this journey.')}>Resolve setup &amp; run</button></section>}{turn.saved_journey_id && <a className="link-button" href={`#/coverage?project=${project.id}&journey=${turn.saved_journey_id}`}>View saved journey in Coverage</a>}{turn.proposal && <>{turn.proposal.resolution && <SetupSources resolution={turn.proposal.resolution} />}<WholeAppReview proposal={turn.proposal} turnId={turn.id}/>{turn.proposal.questions.length > 0 && <div className="chat-questions"><strong>A few details before we test</strong><ol>{turn.proposal.questions.map((question, i) => <li key={i}>{question}</li>)}</ol>{turn.proposal.saved_flow_id && <button className="link-button" onClick={() => prepareFlow(turn.proposal!.saved_flow_id!,turn.proposal?.resolution ? "Resolve setup and run this journey. Additional detail: " : undefined)}>Answer for this journey</button>}</div>}{turn.proposal.assumptions.length > 0 && <details className="chat-assumptions"><summary>Assumptions to review ({turn.proposal.assumptions.length})</summary><ul>{turn.proposal.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}{task && (turn.run_id && turn.proposal.resolution ? <ExecutedSteps steps={turn.proposal.scenarios[0]?.steps ?? []} /> : <ReviewPlan defaultMode={mode} token={token} project={project} task={task} turn={turn} scenarios={scenarios} busy={busy} onApproved={() => refresh(task.id)} onRevise={text => turn.proposal?.saved_flow_id ? prepareFlow(turn.proposal.saved_flow_id, text) : setPrefill({text, id: Date.now()})} onRun={(ids, requestID, settings) => launch('Run the reviewed plan', 'selected', undefined, ids, requestID, settings)} />)}<SetupJourneys proposal={turn.proposal} turnId={turn.id}/>{(turn.proposal.discovery_id || turn.proposal.repository_snapshots?.length) ? <details className="chat-assumptions"><summary>Context used for this plan</summary>{turn.proposal.discovery_id && <p>Observed app pages from discovery {turn.proposal.discovery_id.slice(0, 8)}</p>}{turn.proposal.repository_snapshots?.map(source => <p key={source.id}>{source.repository} · {source.role} · {source.commit_sha.slice(0, 12)}</p>)}</details> : null}</>}{turn.run_id && <RunCard token={token} id={turn.run_id} onOpen={onOpenRun} />}</div></article>)}</div>
+    {currentDecision && <section ref={summary} tabIndex={-1} className="request-summary" aria-label="Current request">
+      <div className="flow-row"><div><span className="eyebrow">CURRENT REQUEST</span>
+        <h2 aria-live="polite">{decisionLabel}</h2></div>
+        {currentDecision.run_id
+          ? <button className="button button-primary" onClick={()=>onOpenRun(currentDecision.run_id!)}>View latest result <ArrowRight size={15}/></button>
+          : <button className="button button-outline" onClick={()=>jump('journey-reply-'+currentDecision.id)}>{selection?'Review plan':'View details'}</button>}
+      </div>
+      {currentDecision.run_id && latestRun && <p>{latestRun.scenarios.slice(0,2).map(s=>s.name).join(' · ')}{latestRun.scenarios.length>2 && ' …'}</p>}
+      {pendingSetup.length>0 && <button className="link-button scope-caption" onClick={()=>jump('setup-'+activePlan!.id)}>{pendingSetup.length} {pendingSetup.length===1?'journey needs':'journeys need'} setup · {pendingSetup[0].name} <ArrowRight size={14}/></button>}
+      {readyForReview.length>0 && <p><a className="link-button" href={`#/coverage?project=${project.id}&journey=${readyForReview[0].id}`}>{readyForReview.length} ready for review · {readyForReview[0].name}</a></p>}
+      {currentDecision.run_id && latestRun && scopeLabel(latestRun) && (!pendingSetup.length || latestRun.plan_scopes?.some(p=>p.omitted?.length || p.turn_id!==activePlan?.id)) && <RunScope run={latestRun} compact/>}
+      <div className="journey-actions">{latestPlan && currentDecision!==latestPlan && <button className="link-button" onClick={()=>jump('journey-reply-'+latestPlan.id)}>See plan</button>}
+      <button className="link-button" onClick={()=>{document.querySelector<HTMLTextAreaElement>('.testing-main .chat-message-field textarea')?.focus();setNotice(false)}}>Continue in chat</button></div>
+    </section>}
+    {!taskId && selectedJourney?.saved_plan && <section className="request-summary">
+      <div className="eyebrow">SAVED JOURNEY</div><h2>{selectedJourney.name}</h2>
+      <p>{selectedJourney.saved_plan.expected_outcome}</p>
+      <div className="journey-actions">
+      {selectedJourney.saved_state==='setup'?
+        <button disabled={busy} className="button button-primary" onClick={()=>{
+          setPreparing({task:'',id:selectedJourney.id,name:selectedJourney.name,reviewOnly:true})
+          setPrefill({text:'Prepare this journey using the connected repositories. Ask for any missing setup.',id:Date.now()})
+        }}>Prepare journey</button> :
+        <button disabled={busy} className="button button-primary" onClick={()=>void journeyCommand('run','Run '+selectedJourney.name,'',undefined,{item:selectedJourney.id,requestID:newRequestID()}).catch(err=>setError(errorText(err)))}>{selectedJourney.saved_state==='approved'?'Run saved checks':'Review checks'}</button>}
+      <a className="link-button" href={`#/test?project=${project.id}&task=${selectedJourney.saved_plan.task_id}&plan=${selectedJourney.saved_plan.turn_id}`}>Original plan</a>
+      <button className="link-button" disabled={busy} onClick={()=>prepareFlow(selectedJourney.id,'Revise the '+selectedJourney.name+' journey. ')}>Revise plan</button></div>
+    </section>}
+    <div className="chat-thread">
+      {hasOlder && (
+        <button className="link-button" onClick={() => void older()}>
+          Load earlier messages
+        </button>
+      )}
+      {turns.map((turn) => (
+        <article className="chat-exchange" key={turn.id} id={`journey-reply-${turn.id}`} tabIndex={-1}>
+          <div className="chat-user-message">
+            <small>You · {formatDate(turn.created_at)}</small>
+            {turn.proposal?.scenarios.length && turn.prompt.length > 450 ? (
+              <details className="request-preview">
+                <summary>
+                  {turn.prompt.slice(0, 150).replace(/\s+\S*$/, '')}… <span>Read full request</span>
+                </summary>
+                <p>{turn.prompt}</p>
+              </details>
+            ) : (
+              <p>{turn.prompt}</p>
+            )}
+          </div>
+          <div className="chat-agent-message">
+            <div className="chat-agent-label">
+              <Sparkles size={17} />
+              <strong>QA Agent</strong>
+              {turn.proposal && <small>{turn.proposal.model}</small>}
+            </div>
+            {turn.status === 'error' ? (
+              <PlanningRecovery
+                turn={turn}
+                disabled={busy}
+                onRetry={(text) => setPrefill({ text, id: Date.now() })}
+                onSettings={onAISettings}
+              />
+            ) : (
+              <p>{turn.reply || (turn.status === 'pending' ? 'Preparing your test plan…' : '')}</p>
+            )}
+            {turn.journey_setup && (
+              <section aria-label="Required setup">
+                <ul>
+                  {turn.journey_setup.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+                <button type="button" className="link-button" disabled={busy} onClick={() => prepareFlow(turn.saved_journey_id!)}>
+                  Add setup details
+                </button>{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={busy}
+                  onClick={() => prepareFlow(turn.saved_journey_id!, 'Resolve the missing setup from the repos and run this journey.')}
+                >
+                  Resolve setup &amp; run
+                </button>
+              </section>
+            )}
+            {turn.saved_journey_id && (
+              <a className="link-button" href={`#/coverage?project=${project.id}&journey=${turn.saved_journey_id}`}>
+                View saved journey in Coverage
+              </a>
+            )}
+            {turn.proposal && (
+              <>
+                {turn.proposal.resolution && <SetupSources resolution={turn.proposal.resolution} />}
+                <WholeAppReview proposal={turn.proposal} turnId={turn.id} />
+                {turn.proposal.questions.length > 0 && (
+                  <div className="chat-questions">
+                    <strong>A few details before we test</strong>
+                    <ol>
+                      {turn.proposal.questions.map((question, i) => (
+                        <li key={i}>{question}</li>
+                      ))}
+                    </ol>
+                    {turn.proposal.saved_flow_id && !turn.proposal.resolution?.review_only && (
+                      <button
+                        className="link-button"
+                        onClick={() =>
+                          prepareFlow(
+                            turn.proposal!.saved_flow_id!,
+                            turn.proposal?.resolution ? 'Resolve setup and run this journey. Additional detail: ' : undefined,
+                          )
+                        }
+                      >
+                        Answer for this journey
+                      </button>
+                    )}
+                  </div>
+                )}
+                {turn.proposal.assumptions.length > 0 && (
+                  <details className="chat-assumptions">
+                    <summary>Assumptions to review ({turn.proposal.assumptions.length})</summary>
+                    <ul>
+                      {turn.proposal.assumptions.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {task &&
+                  (turn.run_id && turn.proposal.resolution ? (
+                    <ExecutedSteps steps={turn.proposal.scenarios[0]?.steps ?? []} />
+                  ) : (
+                    <ReviewPlan
+                      onSave={
+                        turn.proposal.saved_flow_id ? undefined : (index, name) => void selectPlanItem(turn.id, 'ready:' + index, name)
+                      }
+                      defaultMode={mode}
+                      token={token}
+                      project={project}
+                      task={task}
+                      turn={turn}
+                      scenarios={scenarios}
+                      busy={busy}
+                      onApproved={() => refresh(task.id)}
+                      onRevise={(text) =>
+                        turn.proposal?.saved_flow_id
+                          ? prepareFlow(turn.proposal.saved_flow_id, text)
+                          : setPrefill({ text, id: Date.now() })
+                      }
+                      onRun={(ids, requestID, settings) =>
+                        launch('Run the reviewed plan', 'selected', undefined, ids, requestID, settings)
+                      }
+                    />
+                  ))}
+                <SetupJourneys
+                  proposal={turn.proposal}
+                  turnId={turn.id}
+                  saved={journeys}
+                  busy={busy}
+                  linkedItem={visible && focusPlan === turn.id ? linkedItem : undefined}
+                  onSelect={(item, name, prepare, run) => void selectPlanItem(turn.id, item, name, prepare, run)}
+                />
+                {turn.proposal.discovery_id || turn.proposal.repository_snapshots?.length ? (
+                  <details className="chat-assumptions">
+                    <summary>Context used for this plan</summary>
+                    {turn.proposal.discovery_id && <p>Observed app pages from discovery {turn.proposal.discovery_id.slice(0, 8)}</p>}
+                    {turn.proposal.repository_snapshots?.map((source) => (
+                      <p key={source.id}>
+                        {source.repository} · {source.role} · {source.commit_sha.slice(0, 12)}
+                      </p>
+                    ))}
+                  </details>
+                ) : null}
+              </>
+            )}
+            {turn.run_id && <RunCard token={token} id={turn.run_id} onOpen={onOpenRun} />}
+          </div>
+        </article>
+      ))}
+    </div>
+    {scan && <section className="scan-progress flow-card" aria-label="Repository progress">
+      <h3>{scan.current} of {scan.sources.length} repositories processed</h3>
+      <ol>{scan.sources.map((source,i)=><li key={source.id}><span>{source.repository}</span>
+        <strong>{i<scan.current?'Processed':i===scan.current?'Reading':'Queued'}</strong></li>)}</ol>
+      <p>Keep this tab open while scanning. If interrupted, reopen this request and send it again to resume saved batches.</p>
+    </section>}
     {progress && <div className="flow-progress" role="status"><LoaderCircle className="spin" size={18} />{progress}</div>}
 
-    {initialRunContext && <div className="flow-card">Attached run · {attachedRun ? `${attachedRun.scenarios[0]?.name || 'App checks'} · ${attachedRun.status} · ${attachedRun.base_url} · ${formatDate(attachedRun.created_at)}` : initialRunContext}<button className="link-button" onClick={onContextUsed}>Remove run context</button></div>}
+    {notice && !activeFlow && <button className="button button-outline latest-notice" onClick={()=>jump()}>View latest update ↑</button>}
+    {initialRunContext && !activeFlow && <div className="flow-card attached-run"><span>Attached run · {attachedRun ? `${attachedRun.scenarios[0]?.name || 'App checks'} · ${attachedRun.status} · ${attachedRun.base_url} · ${formatDate(attachedRun.created_at)}` : initialRunContext}</span><button className="link-button" onClick={onContextUsed}>Remove run context</button></div>}
     {journeyChoices && journeyChoices.task === taskId && <form className="flow-card" key={journeyChoices.requestID} onSubmit={event => {
       event.preventDefault()
       const item = String(new FormData(event.currentTarget).get('journey'))
@@ -270,15 +565,15 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
       <button type="submit" className="button button-primary" disabled={busy}>{journeyChoices.action === 'run' ? 'Run selected journey' : 'Save selected journey'}</button>
       <button type="button" className="link-button" onClick={() => setJourneyChoices(null)}>Cancel</button>
     </form>}
-    {activeFlow && <div className="flow-row"><strong>Preparing {activeFlow.name}</strong><button className="link-button" onClick={() => setPreparing(null)}>Remove journey</button></div>}
-    <AiProposals targetOrigin={project.base_url} token={token} projectId={project.id} configRevision={configRevision} onReady={onAIReady} onClose={() => {}} onReview={() => {}} conversation={{ prefill, setupQuestion, disabled: busy || loading, draftKey, runContextId: initialRunContext, sourceToReview, initialPrompt: !taskId && selectedJourneyName ? `Test the ${selectedJourneyName}${/journey$/i.test(selectedJourneyName) ? '' : ' journey'}.` : !loading && task && turns.length === 0 ? task.request : undefined, onFindSource: (prompt,connect) => onFindSource(prompt || task?.request || '',connect), onSettings: onAISettings, onAccessSetup: accessVerified ? undefined : async text => {
+    {activeFlow && <div className="flow-row attached-run"><strong>Preparing {activeFlow.name}</strong><button className="link-button" onClick={() => setPreparing(null)}>Remove journey</button></div>}
+    <AiProposals targetOrigin={project.base_url} token={token} projectId={project.id} configRevision={configRevision} onReady={onAIReady} onClose={() => {}} onReview={() => {}} conversation={{ prefill, setupQuestion, reviewOnly:activeFlow?.reviewOnly, currentRun:initialRunContext ? attachedRun : latestRun, resultID:initialRunContext || latestRunID, approvedCount:scenarios.filter(sc=>sc.approved).length, disabled: busy || loading, draftKey, runContextId: initialRunContext, sourceToReview, initialPrompt: !taskId && selectedJourneyName ? `Test the ${selectedJourneyName}${/journey$/i.test(selectedJourneyName) ? '' : ' journey'}.` : !loading && task && turns.length === 0 ? task.request : undefined, onFindSource: (prompt,connect) => onFindSource(prompt || task?.request || '',connect), onSettings: onAISettings, onAccessSetup: accessVerified ? undefined : async text => {
       if (text.trim() && !taskId) {
         setProgress('Saving your request…')
         try {await ensureTask(text.trim())} finally {setProgress('')}
       }
       onSettings()
-    }, taskContext: true, send, preparingJourney: activeFlow?.name, saveJourney: taskId ? (p,r,s) => journeyCommand('save',p,r,s) : undefined, runJourney: (p,r,s) => journeyCommand('run',p,r,s), command: (prompt, action, signal) => launch(prompt, action, signal) }} />
-    <div className="flow-row workspace-footer"><p>Run the app’s existing checks with their approved expectations.</p><button className="link-button" disabled={busy || !scenarios.some(s => s.approved)} onClick={() => void launch('Run all approved checks', 'all_approved').catch(err => setError(errorText(err)))}>Run all approved checks ({scenarios.filter(s => s.approved).length}) <Play size={14} /></button></div>
+    }, taskContext: true, send, preparingJourney: activeFlow?.name, saveJourney: taskId ? async (p,r,s) => {await journeyCommand('save',p,r,s)} : undefined, runJourney: async (p,r,s) => {await journeyCommand('run',p,r,s)}, command: (prompt, action, signal) => launch(prompt, action, signal) }} />
+    {scenarios.some(s=>s.approved) && <div className="flow-row workspace-footer"><p>Run the app’s existing checks with their approved expectations.</p><button className="link-button" disabled={busy || !scenarios.some(s => s.approved)} onClick={() => void launch('Run all approved checks', 'all_approved').catch(err => setError(errorText(err)))}>Run all approved checks ({scenarios.filter(s => s.approved).length}) <Play size={14} /></button></div>}
     {!taskId && <details className="flow-card journey-options"><summary>Journey · {journeys.find(item => item.id === journey)?.name || journeyName || 'New journey'}</summary><div className="task-options"><label>Journey<select value={journey} onChange={event => setJourney(event.target.value)}><option value="">New journey</option>{journeys.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{!journey && <label>Journey name <span className="muted">(optional)</span><input maxLength={200} placeholder="e.g. Checkout" value={journeyName} onChange={event => setJourneyName(event.target.value)} /></label>}</div></details>}
     <details className="flow-card exploration-options"><summary>App access & exploration</summary><label className="inline-check"><input type="checkbox" checked={explore} disabled={busy} onChange={event => setExplore(event.target.checked)} />Explore up to 3 app pages before planning</label><p>Discovery follows same-origin links. Its observations help find controls; your requirements establish the expected outcome.</p><label>Sign-in or access setup<select value={setup} disabled={busy} onChange={event => { setSetup(event.target.value) }}><option value="">No setup (public app)</option>{scenarios.filter(s => s.approved && !journeySummary(s.steps).phases.length && !journeySummary(s.steps).fixture).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><p>Your verified default is reused for new requests. <button className="link-button" onClick={onSettings}>Check access or change setup</button></p><label>Run mode<select value={mode} disabled={busy} onChange={event => setMode(event.target.value as typeof mode)}><option value="advisory">Advisory</option><option value="blocking">Blocking gate</option></select></label><p>Advisory reports outcomes. A blocking run returns a failed gate when a required check fails or cannot complete.</p></details>
 
@@ -287,8 +582,8 @@ export default function TaskWorkspace({ token, project, taskId, draftKey, journe
       if (event.key === 'Escape' && showHistory) {setShowHistory(false); historyToggle.current?.focus()}
     }} className={`task-list ${showHistory ? 'history-open' : ''}`}>
       <h2><History size={17} aria-hidden="true"/>Recent requests</h2>
-      {tasks.length === 0 && <p>Saved test requests will appear here.</p>}
-      <div className="task-links">{tasks.map(item => <button className={`task-link ${taskId === item.id ? 'selected' : ''}`} aria-current={taskId === item.id ? 'true' : undefined} disabled={busy} key={item.id} onClick={() => {onTask(item.id);setShowHistory(false);workspaceHeading.current?.focus()}}><MessageSquareText size={15} aria-hidden="true"/><span>{item.title}</span><small>{formatDate(item.created_at)}</small></button>)}</div>
+      {tasks.length === 0 && <p>Try “Check that a refunded order no longer counts toward revenue.” Your plan and results will stay here.</p>}
+      <div className="task-links">{tasks.map(item => <button className={`task-link ${taskId === item.id ? 'selected' : ''}`} aria-current={taskId === item.id ? 'true' : undefined} disabled={busy} key={item.id} onClick={() => {onTask(item.id);setShowHistory(false);workspaceHeading.current?.focus()}}><MessageSquareText size={15} aria-hidden="true"/><span>{item.title}</span><small>{nextAction(item,runs)} · {formatDate(item.updated_at ?? item.created_at)}</small></button>)}</div>
     </aside>
   </div>
 }

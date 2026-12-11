@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowRight, Check, CircleHelp, ExternalLink, Info, KeyRound, LoaderCircle,
   LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Square, X,
 } from 'lucide-react'
-import { api, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
+import { api, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
 import { noProjectRepositories, requestsWholeApp } from './workspace'
 import { OpenCodeConnection } from './OpenCodeConnection'
 import { SnapshotBrowser } from './SnapshotBrowser'
@@ -30,7 +30,11 @@ type ConversationComposer = {
   onAccessSetup?: (prompt:string) => Promise<void>
   onSettings?: () => void
   runJourney?: (prompt: string, reference: string, signal: AbortSignal) => Promise<void>
-  setupQuestion?: {turn:string; journey?:string; name?:string}
+  reviewOnly?: boolean
+  approvedCount?: number
+  currentRun?: Run | null
+  resultID?: string
+  setupQuestion?: {turn:string; reviewOnly?:boolean; journey?:string; name?:string}
   preparingJourney?: string
   saveJourney?: (prompt: string, reference: string, signal: AbortSignal) => Promise<void>
   taskContext?: boolean
@@ -76,7 +80,11 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const [context, setContext] = useState('')
   const [dismissedQuestion,setDismissedQuestion] = useState('')
   const [scopeOverride,setScopeOverride]=useState<boolean|null>(null)
-  const wholeApp = Boolean(conversation?.taskContext && !conversation.preparingJourney && (scopeOverride ?? requestsWholeApp(prompt)))
+  const [interpretation,setInterpretation]=useState<'new'|'approved'|'draft'|null>(null)
+  const clarify=Boolean(conversation?.taskContext && !conversation.preparingJourney && ambiguousScope(prompt))
+  const undecided=clarify && !interpretation
+  const wholeApp = Boolean(conversation?.taskContext && !conversation.preparingJourney &&
+    (clarify ? interpretation==='new' : scopeOverride ?? requestsWholeApp(prompt)))
   const [journey,setJourney]=useState(false)
   const [fixtureId,setFixtureId]=useState('')
   const [fixtures,setFixtures]=useState<FixtureProfile[]>([])
@@ -107,6 +115,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   useLayoutEffect(() => { setConsent(false) }, [conversation?.draftKey, conversation?.runContextId])
 
   useLayoutEffect(() => {
+    setInterpretation(null)
     const key = conversation?.draftKey
     if (!key) return
     try {
@@ -255,15 +264,47 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const credentialReady = credentialMode === 'opencode' ? Boolean(openCode?.connected && !openCodeBusy) : credentialMode === 'chatgpt' ? Boolean(selectedProfile?.connected && selectedProfile.sharing && selectedProfileId && chatgpt?.active_profile_id === selectedProfileId && !chatgptModelsLoading) : credentialMode === 'managed' ? Boolean(selectedProvider?.managed_available) : Boolean(selectedProvider?.byok_available && providerKey.trim())
   const canDraft = configured && !generating && !chatgptBusy && !openCodeBusy && (credentialMode !== 'chatgpt' || !loginPending) && Boolean(prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId) && chosenModelAvailable && consent && credentialReady)
   useEffect(() => { onReady?.(configured && chosenModelAvailable && credentialMode === 'byok' ? 'per_request' : configured && credentialReady && chosenModelAvailable ? 'ready' : 'unavailable') }, [onReady, configured, credentialMode, credentialReady, chosenModelAvailable])
-  useEffect(() => { if (!conversation?.prefill) return; setPrompt(conversation.prefill.text); if (conversation.preparingJourney) setJourney(true); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
+  useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setPrompt(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
   const reference = conversation?.saveJourney ? saveJourneyReference(prompt) : null
   const setupReference = conversation?.taskContext ? setupRunReference(prompt) : null
   const question = conversation?.setupQuestion
-  const replyingToSetup = Boolean(question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && !reference && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
-  const resolving = setupReference !== null || replyingToSetup
+  const replyingToSetup = Boolean(question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && reference===null && !clarify && !resultQuestion(prompt) && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
+  const reviewOnly=Boolean(conversation?.reviewOnly || (replyingToSetup && question?.reviewOnly))
+  const resolving = reviewOnly || setupReference !== null || replyingToSetup
+  const [sources,setSources]=useState<ProjectSource[]|null>(null)
+  const [sourceError,setSourceError]=useState('')
+  const inspecting=Boolean(conversation?.taskContext && (wholeApp || resolving || clarify))
+  useEffect(()=>{
+    if (!inspecting) {setSources(null);return}
+    setConsent(false)
+    const abort=new AbortController()
+    setSourceError('');setSources(null)
+    void api<ProjectSource[]>(token,`/api/projects/${projectId}/repository-sources`,{signal:abort.signal})
+      .then(value=>{if(!abort.signal.aborted)setSources(value)})
+      .catch(()=>{if(!abort.signal.aborted)setSourceError('Could not check source access. Review your connections.')})
+    return ()=>abort.abort()
+  },[token,projectId,inspecting,configRevision])
   const runReference = conversation?.runJourney && !resolving ? runJourneyReference(prompt) : null
-  const command = resolving ? null : runReference !== null ? 'run_journey' : reference !== null ? 'save_journey' : conversation ? chatRunCommand(prompt) : null
-  const canGenerate = !conversation?.disabled && !generating && Boolean(command || canDraft)
+  const command = resolving || interpretation==='draft' ? null :
+    conversation?.resultID && resultQuestion(prompt) ? 'explain' :
+    clarify ? interpretation==='approved' ? 'all_approved' : null : runReference !== null ? 'run_journey' : reference !== null ? 'save_journey' : conversation ? chatRunCommand(prompt) : null
+  const noSources=Boolean(inspecting && !command && (wholeApp || resolving) && (sources?.length===0 || sourceError))
+  const waitingForSources = Boolean(inspecting && !command && !sources && !sourceError)
+  const emptyRequest = Boolean(conversation?.taskContext && !prompt.trim() && !conversation?.preparingJourney && !replyingToSetup)
+  const noApproved = command==='all_approved' && conversation?.taskContext && !conversation.approvedCount
+  const canGenerate = !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
+  function actionCopy() {
+    if (command==='explain') return ['Explain result', 'Uses the recorded evidence only. No model call or test run.']
+    if (reviewOnly) return ['Prepare for review', 'Review before running. No test data will be created.']
+    if (resolving) return [replyingToSetup ? 'Use answer & run' : 'Resolve setup & run', 'Only this journey will run. I’ll ask about anything still missing.']
+    if (repositorySearch) return ['Find relevant files', 'Review imported files before sharing their contents with AI.']
+    if (command==='save_journey') return ['Save journey', 'Saves a journey from this plan to Coverage.']
+    if (command==='run_journey') return ['Run saved journey', 'Uses this journey’s saved checks and approval for the project target.']
+    if (command) return ['Send and run checks', noApproved ? 'Approve a plan before running checks.' : 'Runs the existing approved checks.']
+    if (conversation) return [conversation.taskContext ? 'Draft test plan' : 'Send message', 'You’ll review the plan before any checks run.']
+    return ['Generate proposals', 'Drafts remain unapproved and unsaved until you review them.']
+  }
+  const [submitLabel,confirmation] = actionCopy()
   const selectedSources = [snapshotIds.length ? `${snapshotIds.length} selected repository ${snapshotIds.length === 1 ? 'snapshot' : 'snapshots'}` : '', discoveryId ? 'one selected discovery' : ''].filter(Boolean).join(' and ')
 
   useEffect(() => { if (repositorySearch) invalidateContext() }, [repositorySearch?.identity])
@@ -391,23 +432,28 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setRequestError('')
-    if (generating) return
+    if (!canGenerate) return
     if (conversation && command) {
       const abort = new AbortController()
       controller.current = abort
       const currentRequest = ++requestNumber.current
       setGenerating(true)
       try {
-        if (command === 'run_journey' && runReference !== null) {
+        if (command==='explain' && conversation.resultID) {
+          await conversation.send(prompt.trim(),{method:'POST',signal:abort.signal,body:JSON.stringify({prompt:prompt.trim(),explain_run:conversation.resultID})})
+        } else if (command === 'run_journey' && runReference !== null) {
           await conversation.runJourney!(prompt.trim(), runReference, abort.signal)
         } else if (command === 'save_journey' && reference !== null) {
           await conversation.saveJourney!(prompt.trim(), reference, abort.signal)
         } else if (command === 'all_approved' || command === 'rerun_failed') {
           await conversation.command(prompt.trim(), command, abort.signal)
         }
-        if (currentRequest === requestNumber.current && !abort.signal.aborted) { setPrompt(''); setScopeOverride(null); setConsent(false) }
+        if (currentRequest === requestNumber.current && !abort.signal.aborted) {
+          setPrompt('');setScopeOverride(null);setInterpretation(null);setConsent(false)
+          if (resolving) setJourney(false)
+        }
       } catch (error) {
-        if (currentRequest === requestNumber.current && !abort.signal.aborted) setRequestError(errorMessage(error, command === 'save_journey' ? 'Could not save the journey.' : 'Could not start checks.'))
+        if (currentRequest === requestNumber.current && !abort.signal.aborted) setRequestError(errorMessage(error, command === 'explain' ? 'Could not read this result.' : command === 'save_journey' ? 'Could not save the journey.' : 'Could not start checks.'))
       } finally {
         if (currentRequest === requestNumber.current) { setGenerating(false); controller.current = null }
       }
@@ -438,14 +484,17 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         method: 'POST',
         signal: abort.signal,
         headers: credentialMode === 'byok' ? { 'X-QA-Provider-Key': transientKey, ...(provider === 'anthropic' && transientWorkspace ? { 'X-QA-Anthropic-Workspace': transientWorkspace } : {}) } : undefined,
-        body: JSON.stringify({ provider, ...(resolving ? {resolve_and_run:{reference:setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), journey: journey && !wholeApp, fixture_id: !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), model, credential_mode: credentialMode, ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}), consent: true, repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
+        body: JSON.stringify({ provider, ...(resolving ? {resolve_and_run:{review_only:reviewOnly,reference:conversation?.reviewOnly ? '' : setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), journey: journey && !wholeApp, fixture_id: !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), model, credential_mode: credentialMode, ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}), consent: true, repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
       }
       if (repositorySearch) {
         await repositorySearch.send(options)
         if (currentRequest === requestNumber.current && !abort.signal.aborted) setConsent(false)
       } else if (conversation) {
         await conversation.send(prompt.trim(), options)
-        if (currentRequest === requestNumber.current && !abort.signal.aborted) { setPrompt(''); setScopeOverride(null); setConsent(false) }
+        if (currentRequest === requestNumber.current && !abort.signal.aborted) {
+          setPrompt('');setScopeOverride(null);setInterpretation(null);setConsent(false)
+          if (resolving) setJourney(false)
+        }
       } else {
         const result = await api<AiProposalResponse>(token, `/api/projects/${encodeURIComponent(projectId)}/proposals`, options)
         if (currentRequest === requestNumber.current && !abort.signal.aborted) setResponse(result)
@@ -520,18 +569,44 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         : (!config || !configured) && !conversation ? <div className="ai-unavailable"><LockKeyhole size={22} /><div><strong>Proposal generation is unavailable</strong><p>No model access is configured on this server. Ask the operator to configure access, then reopen this panel.</p></div></div>
           : <form onSubmit={event => void generate(event)}>
             {replyingToSetup && <div className="flow-row"><span>Replying about {question?.name || 'the missing setup'}</span><button type="button" className="link-button" onClick={() => {setDismissedQuestion(question!.turn); invalidateContext()}}>Ask something else</button></div>}
-            {conversation && <div className="chat-message-field"><label className="field-label" htmlFor={fieldID("ai-chat-message")}>Your message</label><textarea id={fieldID("ai-chat-message")} maxLength={4000} rows={3} placeholder="Test the whole app end to end, or ask about a specific journey." value={prompt} disabled={generating || conversation.disabled} onChange={event => { setPrompt(event.target.value); invalidateContext() }} /><small>{conversation.saveJourney ? 'Try “save the [name] journey” or “run the [name] journey”.' : 'Try “run the [name] journey” or “run all approved checks”.'}</small></div>}
+            {conversation && <div className="chat-message-field"><label className="field-label" htmlFor={fieldID("ai-chat-message")}>Your message</label><textarea id={fieldID("ai-chat-message")} maxLength={4000} rows={3} placeholder="Test the whole app end to end, or ask about a specific journey." value={prompt} disabled={generating || conversation.disabled} onChange={event => { setPrompt(event.target.value); setInterpretation(null); if(clarify || !event.target.value.trim())setScopeOverride(null); invalidateContext() }} />{!emptyRequest && <small>{conversation.saveJourney ? 'Try “save the [name] journey” or “run the [name] journey”.' : 'Try “run the [name] journey” or “run all approved checks”.'}</small>}</div>}
+            {emptyRequest && conversation && <div className="suggestions">
+              {['Test the whole app end to end',...(conversation.resultID ? ['What did we test?', ...(conversation.currentRun?.status==='failed' ? ['Why did this fail?'] : [])] : ['Test a specific feature']), ...(conversation.approvedCount ? ['Run all approved checks'] : [])].map(example=>
+                <button type="button" disabled={generating||conversation.disabled} key={example} onClick={()=>{
+                  setPrompt(example==='Test a specific feature'?'Test the ':example)
+                  setScopeOverride(null);setInterpretation(null);invalidateContext()
+                  document.getElementById(fieldID('ai-chat-message'))?.focus()
+                }}>{example}</button>)}
+            </div>}
+            {clarify && <section className="action-preview"><strong>What should the full check include?</strong>
+              <div className="journey-actions">
+                <button type="button" className="button button-outline" aria-pressed={interpretation==='new'} disabled={generating} onClick={()=>{setInterpretation('new');setScopeOverride(true);invalidateContext()}}>Discover a new plan</button>
+                <button type="button" className="button button-outline" aria-pressed={interpretation==='approved'} disabled={generating || !conversation?.approvedCount} onClick={()=>{setInterpretation('approved');setScopeOverride(false);invalidateContext()}}>Use approved checks ({conversation?.approvedCount})</button>
+              </div><p>Discovery reads connected repositories for a new plan. Repeating approved checks uses the existing expectations.</p></section>}
+            {inspecting && !command && !undecided && <section className="action-preview" aria-live="polite">
+              <strong>{reviewOnly?'Prepare for review':resolving?'Prepare and run':'Discover journeys'} · {targetOrigin}</strong>
+              {noSources ? <p>{sourceError || noProjectRepositories} <button type="button" className="link-button" onClick={()=>conversation?.onFindSource?.(prompt,true)}>Connect a repository</button></p> :
+                sources ? <details><summary>{sources.length} {sources.length===1?'repository':'repositories'} · Review sources</summary>{sources.map(s=><p key={s.id}>{s.repository} · {s.ref} · {s.has_saved_access?'Saved read access':'No saved token'}</p>)}</details> : <p>Checking project repositories…</p>}
+            </section>}
+            {conversation?.taskContext && command && <div className="action-preview"><strong>{command==='explain'?'Explain recorded results':command==='save_journey'?'Save to Coverage':command==='run_journey'?'Use a saved journey':command==='rerun_failed'?'Repeat failed checks':'Run '+conversation.approvedCount+' approved checks'}</strong>
+              <p>{command==='save_journey'?'No checks will run.':command==='explain' || command==='rerun_failed' ? conversation.currentRun?.base_url ?? 'Selected result' : targetOrigin}</p>
+              {!clarify && <button className="link-button" type="button" disabled={generating} onClick={()=>{setInterpretation('draft');invalidateContext()}}>Draft a new plan instead</button>}</div>}
             {!conversation && modelSettings}
-            {conversation?.taskContext && !conversation.preparingJourney && !resolving && !command && <div className="journey-controls"><label className="inline-check">
+            {!emptyRequest && conversation?.taskContext && !clarify && !conversation.preparingJourney && !resolving && !command && <div className="journey-controls"><label className="inline-check">
               <input type="checkbox" checked={wholeApp} disabled={generating||conversation.disabled} onChange={event=>{setScopeOverride(event.target.checked);invalidateContext()}}/>Discover journeys across all project repositories
             </label>{wholeApp && <p>QA Agent examines each repository, then proposes one plan. You choose which journeys to run.</p>}</div>}
-            {conversation && !resolving && !command && <div className="journey-controls">{!wholeApp && <label className="inline-check"><input type="checkbox" checked={journey} disabled={generating||conversation.disabled} onChange={event=>{setJourney(event.target.checked);invalidateContext()}} />Plan a complete journey</label>}{(wholeApp || journey)&&<>{!wholeApp && <p>Review one ordered plan for all participants. A failed required step stops later stages.</p>}<label htmlFor={fieldID('fixture')}>Test data</label><select id={fieldID('fixture')} value={fixtureId} disabled={generating||conversation.disabled} onChange={event=>{setFixtureId(event.target.value);invalidateContext()}}><option value="">Use existing app data</option>{fixtures.filter(f=>!targetOrigin||f.origins.includes(targetOrigin)).map(f=><option key={f.id} value={f.id}>{f.name} · fresh data each run</option>)}</select>{fixtureId?<p>{fixtures.find(f=>f.id===fixtureId)?.description} Preparation starts after approval. Cleanup is attempted after success, failure, or cancellation; its outcome appears in results. App exploration is skipped for this fresh-data plan, so attach source context or existing observations.</p>:<p>Browser sessions start fresh. Existing application records are reused; an engineer can configure a fresh-data routine for repeatable write tests.</p>}{fixtureError&&<p role="alert">{fixtureError}</p>}</>}</div>}
-            {!settingsOnly && !command && configured && <label className="ai-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>{resolving ? `Share relevant code from connected repositories and available setup details with ${recipient}. Run this journey on ${targetOrigin} if its setup is ready.` : repositorySearch ? `I agree to send my testing request and repository file names and sizes to ${recipient} to find relevant files. File contents and repository credentials are excluded from this AI request.` : wholeApp ? `I agree to send this request, project repository file lists, and relevant source contents to ${recipient} to discover journeys and draft a plan.` : conversation ? `I agree to send this message and its testing context to ${recipient}.` : selectedSources ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.` : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}</span></label>}
-            {conversation && !command && configured && <details className="sharing-details"><summary>What will be shared?</summary><p>{wholeApp && <>Each project repository’s file inventory and relevant source files are shared for journey discovery. The planner also uses the project target and any saved browser access verification. </>}Your message, up to eight recent drafting exchanges, saved journey requirements, application context, browser observations, approved access steps, run results, and any selected reviewed sources go to {recipient}. Messages and proposals are saved in this app. Connection keys are excluded.</p></details>}
+            {!emptyRequest && !noSources && conversation && !undecided && !resolving && !command && <div className="journey-controls">{!wholeApp && <label className="inline-check"><input type="checkbox" checked={journey} disabled={generating||conversation.disabled} onChange={event=>{setJourney(event.target.checked);invalidateContext()}} />Plan a complete journey</label>}{(wholeApp || journey)&&<>{!wholeApp && <p>Review one ordered plan for all participants. A failed required step stops later stages.</p>}<label htmlFor={fieldID('fixture')}>Test data</label><select id={fieldID('fixture')} value={fixtureId} disabled={generating||conversation.disabled} onChange={event=>{setFixtureId(event.target.value);invalidateContext()}}><option value="">Use existing app data</option>{fixtures.filter(f=>!targetOrigin||f.origins.includes(targetOrigin)).map(f=><option key={f.id} value={f.id}>{f.name} · fresh data each run</option>)}</select>{fixtureId?<p>{fixtures.find(f=>f.id===fixtureId)?.description} Preparation starts after approval. Cleanup is attempted after success, failure, or cancellation; its outcome appears in results. App exploration is skipped for this fresh-data plan, so attach source context or existing observations.</p>:<p>Browser sessions start fresh. Existing application records are reused; an engineer can configure a fresh-data routine for repeatable write tests.</p>}{fixtureError&&<p role="alert">{fixtureError}</p>}</>}</div>}
+            {!emptyRequest && !waitingForSources && !settingsOnly && !command && !undecided && !noSources && configured && <label className="ai-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>{reviewOnly ? `Share relevant code and setup details with ${recipient} to prepare a plan. No checks will run.` : resolving ? `Share relevant code from connected repositories and available setup details with ${recipient}. Run this journey on ${targetOrigin} if its setup is ready.` : repositorySearch ? `I agree to send my testing request and repository file names and sizes to ${recipient} to find relevant files. File contents and repository credentials are excluded from this AI request.` : wholeApp ? `I agree to send this request, project repository file lists, and relevant source contents to ${recipient} to discover journeys and draft a plan.` : conversation ? `I agree to send this message and its testing context to ${recipient}.` : selectedSources ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.` : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}</span></label>}
+            {!emptyRequest && !undecided && !noSources && conversation && !command && configured && <details className="sharing-details"><summary>What will be shared?</summary><p>{wholeApp && <>Each project repository’s file inventory and relevant source files are shared for journey discovery. The planner also uses the project target and any saved browser access verification. </>}Your message, up to eight recent drafting exchanges, saved journey requirements, application context, browser observations, approved access steps, run results, and any selected reviewed sources go to {recipient}. Messages and proposals are saved in this app. Connection keys are excluded.</p></details>}
             {conversation && !command && !configLoading && !configured && <div className="connection-notice"><LockKeyhole size={16} aria-hidden="true"/><div><strong>AI drafting is unavailable</strong><p>{configError || 'An operator can enable a model for this workspace. Existing approved checks can still run.'}</p>{conversation.onSettings && <button type="button" className="link-button" onClick={conversation.onSettings}>View AI connections</button>}</div></div>}
             {conversation && !command && configured && !configLoading && (!credentialReady || !chosenModelAvailable) && <p className="field-help">{credentialMode === 'byok' && chosenModelAvailable ? 'This request needs a one-time key.' : 'Choose a connection and model to draft a plan.'} <button type="button" className="link-button" onClick={e => {const panel=e.currentTarget.form?.querySelector<HTMLDetailsElement>('.chat-model-settings');if(panel){panel.open=true;const field = credentialMode === 'byok' && chosenModelAvailable ? panel.querySelector<HTMLElement>('input[type=password]') : null;(field || panel.querySelector<HTMLElement>('select'))?.focus()}}}>{credentialMode === 'byok' && chosenModelAvailable ? 'Enter one-time key' : 'Choose a model'}</button>{conversation.onSettings && <> · <button type="button" className="link-button" onClick={conversation.onSettings}>Manage connections</button></>}</p>}{requestError && <div className="error-banner"><AlertCircle size={17} /><span>{requestError}{requestError===noProjectRepositories && conversation?.onFindSource && <> <button type="button" className="link-button" onClick={()=>conversation.onFindSource!(prompt,true)}>Connect a repository</button></>}</span></div>}
-            {!settingsOnly && <div className="ai-actions"><span><ShieldCheck size={16} />{resolving ? 'Only this journey will run. I’ll ask about anything still missing.' : repositorySearch ? 'Review imported files before sharing their contents with AI.' : conversation ? command === 'save_journey' ? 'Saves a journey from this plan to Coverage.' : command === 'run_journey' ? 'Uses this journey’s saved checks and approval for the project target.' : command ? 'Runs the existing approved checks.' : 'You’ll review the plan before any checks run.' : 'Drafts remain unapproved and unsaved until you review them.'}</span>{generating ? <button className="button button-danger" type="button" onClick={cancel}><Square size={14} />Cancel request</button> : <button className="button button-primary" type="submit" disabled={!canGenerate}><Sparkles size={16} />{replyingToSetup ? 'Use answer & run' : resolving ? 'Resolve setup & run' : repositorySearch ? 'Find relevant files' : conversation ? command === 'save_journey' ? 'Save journey' : command === 'run_journey' ? 'Run saved journey' : command ? 'Send and run checks' : conversation.taskContext ? 'Draft test plan' : 'Send message' : 'Generate proposals'}</button>}</div>}
-            {conversation?.onAccessSetup && <p className="request-setup-note">Browser access needs verification. <button type="button" className="link-button" disabled={generating || conversation.disabled} onClick={() => {void conversation.onAccessSetup!(prompt).catch(err=>setRequestError(errorMessage(err,'Could not save the request.')))}}>{prompt.trim() ? 'Save request & open setup' : 'Finish setup'}</button></p>}
+            {!settingsOnly && <div className="ai-actions">
+              <span><ShieldCheck size={16} />{confirmation}</span>
+              {generating
+                ? <button className="button button-danger" type="button" onClick={cancel}><Square size={14} />Cancel request</button>
+                : <button className="button button-primary" type="submit" disabled={!canGenerate}><Sparkles size={16} />{submitLabel}</button>}
+            </div>}
+            {conversation?.onAccessSetup && !command && !wholeApp && !reviewOnly && !undecided && <p className="request-setup-note">Browser access needs verification. <button type="button" className="link-button" disabled={generating || conversation.disabled} onClick={() => {void conversation.onAccessSetup!(prompt).catch(err=>setRequestError(errorMessage(err,'Could not save the request.')))}}>{prompt.trim() ? 'Save request & open setup' : 'Finish setup'}</button></p>}
             {conversation && modelSettings}
           </form>}
     {!repositorySearch && !settingsOnly && <details className="chat-source-settings" open={conversation?.sourceToReview || !conversation ? true : undefined}><summary><span>Review source context</span>{snapshotIds.length > 0 && <span className="source-selection-count"> · {snapshotIds.length} {snapshotIds.length === 1 ? 'snapshot' : 'snapshots'} selected</span>}</summary>

@@ -111,7 +111,9 @@ bin/qa discover --project PROJECT_ID --start-path /dashboard \
 
 ## Testing chat
 
-Open **Test** and type **“test the whole app end to end”** to discover journeys across all connected frontend and backend repositories and review one plan. Connect your GitHub or Azure repositories under **Settings → Repositories**. You can also describe a feature, answer follow-up questions, review proposed checks and follow browser results in one conversation. Run all approved checks or rerun failed assertions directly from chat. New model-generated checks still require review and approval. Conversation history survives reload; model sharing requires explicit consent. See [the chat workflow, limits and verification](docs/chat.md).
+Open **Test** and type **“test the whole app end to end”**. Connect GitHub or Azure repositories under **Settings → Repositories**. Review the proposed checks together, prepare blocked journeys separately and see the exact scope in **Results**. **Coverage** remembers open items even before you save a journey.
+
+Use **Run all approved checks** to repeat the existing suite. Ask **“What did we test?”** for a summary from recorded evidence. **Save & prepare** stops for review. **Prepare & run…** lets you explicitly authorize execution once the selected journey’s setup is ready. See [the chat workflow, limits and verification](docs/chat.md).
 
 ## AI proposals
 

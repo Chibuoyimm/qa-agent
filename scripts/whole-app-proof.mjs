@@ -15,6 +15,28 @@ const worker = spawn(process.execPath, ['--import','tsx','src/index.ts'], {cwd:w
 const exited = once(worker,'exit');
 const page = await browser.newPage();
 page.setDefaultTimeout(15000);
+async function checkLayout(name) {
+  await page.evaluate(() => document.fonts.ready);
+  const original = page.viewportSize();
+  for (const size of [original,{width:390,height:844}]) {
+    await page.setViewportSize(size);
+    if (name==='answer') {
+      await page.getByText(/Only the recorded checks are covered/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    } else if (name==='prepare') {
+      await page.getByLabel(/Share relevant code and setup details/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    } else if (name==='setup') {
+      await page.locator('.setup-journeys h3').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+    } else if (name==='plan') {
+      await page.getByRole('region',{name:'Current request'}).evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+    }
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    assert.ok(width <= size.width + 1, name+' overflows at '+size.width+'px ('+width+'px)');
+    if (process.env.QA_UX_EVIDENCE) {
+      await page.screenshot({path:process.env.QA_UX_EVIDENCE+'/'+name+'-'+size.width+'.png'});
+    }
+  }
+  await page.setViewportSize(original);
+}
 const errors = [];
 page.on('pageerror', err=>errors.push(err.message));
 try {
@@ -28,11 +50,20 @@ try {
   const message = page.getByRole('textbox',{name:'Your message',exact:true});
   const consent = page.getByRole('checkbox',{name:/I agree to send this request, project repository file lists/});
   const draft = page.getByRole('button',{name:'Draft test plan',exact:true});
+  await message.waitFor();
+  await checkLayout('start');
+  await message.fill('run a full check');
+  await page.getByText('What should the full check include?').waitFor();
+  await checkLayout('scope-choice');
+  assert.ok(await page.getByRole('button',{name:'Use approved checks (0)'}).isDisabled());
+  assert.ok(await draft.isDisabled());
   await message.fill(prompt);
   assert.ok(await page.getByLabel('Discover journeys across all project repositories').isChecked());
-  await consent.check();
-  await draft.click();
-  await page.getByRole('button',{name:'Connect a repository',exact:true}).click();
+  const connectFirst = page.getByRole('button',{name:'Connect a repository',exact:true});
+  await connectFirst.waitFor();
+  assert.equal(await consent.count(),0,'Missing repositories surface before consent');
+  assert.ok(await draft.isDisabled());
+  await connectFirst.click();
   const connect = page.getByRole('button',{name:'Connect repository',exact:true});
   await page.getByLabel('GitHub repository').fill('shop/backend');
   await page.getByLabel('Role',{exact:false}).selectOption('backend');
@@ -44,19 +75,43 @@ try {
   await page.getByLabel('Save read access for future scans').check();
   await connect.click();
   await page.getByRole('button',{name:'Forget saved access for shop/frontend'}).waitFor();
+  await checkLayout('settings');
+  const frontend = page.locator('.repository-explainer li').filter({hasText:'shop/frontend'});
+  await frontend.getByRole('button',{name:'Pin commit'}).click();
+  await frontend.getByRole('button',{name:'Verify & save'}).click();
+  await frontend.getByText('Pinned commit',{exact:true}).waitFor();
+  await frontend.getByRole('button',{name:'Change revision'}).click();
+  await frontend.getByLabel('Branch, tag or full commit').fill('main');
+  await frontend.getByRole('button',{name:'Verify & save'}).click();
+  await frontend.getByText('Following',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Return to test request'}).click();
   assert.equal(await message.inputValue(),prompt);
+  await consent.waitFor();
+  await page.locator('.action-preview').scrollIntoViewIfNeeded();
+  await checkLayout('request');
   await consent.check();
   await draft.click();
   const review = page.getByRole('region',{name:'Whole-app coverage'});
   await review.getByText(/2 project repositories · 2 ready for review/).waitFor();
+  await checkLayout('plan');
   await review.getByRole('button', {name:'1 needs setup'}).click();
   const setup = page.getByRole('region', {name:'Needs setup (1)'});
   await setup.getByText('Cancel a guest order', {exact:true}).waitFor();
   await setup.getByText('Provide a pending guest order and its cancellation reference.').waitFor();
   assert.equal(await setup.getByRole('checkbox').count(),0);
+  await setup.getByRole('button',{name:'Save & prepare'}).waitFor();
+  await checkLayout('setup');
+  await setup.getByRole('button',{name:'Prepare & run…'}).waitFor();
   await setup.getByText('Source evidence',{exact:true}).click();
   assert.ok(await setup.getByRole('link',{name:'checkout.tsx'}).isVisible());
+  const planURL=page.url();
+  await btnCoverage();
+  await page.goto(planURL);
+  await setup.waitFor();
+  async function btnCoverage(){
+    await page.getByRole('button',{name:'Coverage',exact:true}).click();
+    await page.getByRole('region',{name:'From this plan'}).getByText(/Cancel a guest order/).waitFor();
+  }
   await message.fill('save the order journey');
   await page.getByRole('button',{name:'Save journey',exact:true}).click();
   await page.getByRole('combobox',{name:/Which journey did you mean/}).selectOption({label:'Cancel a guest order'});
@@ -64,6 +119,8 @@ try {
   await page.getByRole('link',{name:'View saved journey in Coverage'}).click();
   const tracked = page.locator('.journey-card').filter({has:page.getByText('Cancel a guest order',{exact:true})});
   await tracked.getByText('Provide a pending guest order and its cancellation reference.').waitFor();
+  assert.equal(await page.locator('.journey-card').count(),1,'Request title is not a tracked journey');
+  await checkLayout('coverage');
   await tracked.getByRole('link',{name:'Open source plan'}).click();
   await review.getByText('Repository evidence',{exact:true}).click();
   assert.ok((await review.innerText()).includes('shop/frontend · Order confirmation · checkout.tsx'));
@@ -95,6 +152,8 @@ try {
   const replayRun = await (await fetch(`${base}/api/runs/${replayID}`,{headers:{authorization:'Bearer operator'}})).json();
   assert.deepEqual(replayRun.scenarios.map(s=>s.name), ['Track delivery']);
   assert.equal(replayRun.results[0].step_results.length,3);
+  assert.deepEqual(replayRun.plan_scopes[0].needs_setup,['Cancel a guest order']);
+  assert.equal(replayRun.plan_scopes[0].omitted.length,1);
   await page.goBack();
   assert.equal(page.url(),conversationURL);
   await page.getByRole('button',{name:'Approve & run 2 checks',exact:true}).click();
@@ -104,11 +163,38 @@ try {
   const runID = new URLSearchParams(page.url().split('?')[1]).get('run');
   const run = await (await fetch(`${base}/api/runs/${runID}`,{headers:{authorization:'Bearer operator'}})).json();
   assert.equal(run.status,'passed');
+  assert.deepEqual(run.plan_scopes[0].needs_setup,['Cancel a guest order']);
+  await page.getByRole('region',{name:'Outside this run'}).getByText(/Cancel a guest order/).waitFor();
+  await checkLayout('results');
+  await page.getByRole('button',{name:'Discuss these results in Test'}).click();
+  await message.fill('What did we test?');
+  await page.getByRole('button',{name:'Explain result'}).click();
+  const answer=page.getByText(/Only the recorded checks are covered/);
+  await answer.waitFor();
+  assert.match(await answer.innerText(),/WAT/);
+  await checkLayout('answer');
+  assert.equal((await (await fetch(base+'/api/projects/'+project+'/runs',{headers:{authorization:'Bearer operator'}})).json()).length,3);
   assert.equal(run.results.length,2);
   for (const result of run.results) {
     assert.equal(result.step_results.length,3);
     assert.ok(result.step_results.every(step=>step.status==='passed'));
   }
+  // Preparing a saved journey must stop for approval, even if the model has everything.
+  await setup.getByRole('button',{name:'Prepare & run…'}).click();
+  await page.locator('form').getByRole('button',{name:'Resolve setup & run',exact:true}).waitFor();
+  await setup.getByRole('button',{name:'Prepare journey',exact:true}).click();
+  const prepare = page.getByRole('button',{name:'Prepare for review',exact:true});
+  await prepare.waitFor();
+  assert.equal(await page.locator('form').getByRole('button',{name:'Resolve setup & run',exact:true}).count(),0);
+  await page.getByLabel(/Share relevant code and setup details/).check();
+  await checkLayout('prepare');
+  await prepare.click();
+  await page.getByText(/Setup is ready for review. No checks have run./).waitFor();
+  assert.equal((await (await fetch(base+'/api/projects/'+project+'/runs',{headers:{authorization:'Bearer operator'}})).json()).length,3);
+  await page.getByRole('button',{name:'Coverage',exact:true}).click();
+  await tracked.getByRole('button',{name:'Review checks'}).waitFor();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await checkLayout('tracked');
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));

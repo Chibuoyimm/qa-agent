@@ -13,13 +13,14 @@ type Props = {
   turn: ChatTurn
   scenarios: Scenario[]
   busy: boolean
+  onSave?: (index:number,name:string)=>void
   defaultMode: Run['mode']
   onApproved: () => Promise<void>
   onRun: (ids: string[], requestID: string, settings: PlanRunSettings) => Promise<void>
   onRevise: (prompt: string) => void
 }
 
-export default function ReviewPlan({ token, project, task, turn, scenarios, onApproved, onRun, onRevise, busy, defaultMode }: Props) {
+export default function ReviewPlan({ token, project, task, turn, scenarios, onApproved, onRun, onRevise, busy, defaultMode, onSave }: Props) {
   const reviewKey = `qa-review:${project.id}:${turn.id}`
   const [drafts, setDrafts] = useState(() => {
     try { const saved = JSON.parse(sessionStorage.getItem(reviewKey) || 'null'); const items = Array.isArray(saved) ? saved : saved?.drafts; if (Array.isArray(items) && items.length === turn.proposal?.scenarios.length) return items.map(validateScenario) } catch { /* Restore the original proposal if a draft is unavailable. */ }
@@ -126,6 +127,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
         {saving ? 'Starting…' : actionLabel}
       </button>
     </header>
+    {!approval && selected.length < drafts.length && <p className="scope-caption">{drafts.length-selected.length} left out · {drafts.filter((_,i)=>!selected.includes(i)).map(d=>d.name).join(' · ')}</p>}
     <div className="plan-context">
       <span>Target <bdi>{settings.target}</bdi></span><span className="plan-policy">{policyLabel}</span>
       <button type="button" className="link-button" aria-label={settingsOpen ? 'Done changing run settings' : 'Change run settings'} aria-expanded={settingsOpen} aria-controls={`settings-${turn.id}`} onClick={() => setSettingsOpen(!settingsOpen)}>
@@ -176,6 +178,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
             {!open && <p className="plan-outcome" data-long={draft.expected_outcome.length > 240}>{draft.expected_outcome || 'Enter an expected outcome'}</p>}
             {journey.phases.length > 0 && <small className="plan-stage-count">{journey.phases.length} stages · {journey.assertions} assertions{journey.fixture && ' · Fresh data and cleanup'}</small>}
           </div>
+          {onSave && !open && !edited && <button type="button" className="link-button plan-save" disabled={locked} onClick={()=>onSave(index,draft.name)}>Save as journey</button>}
           {changedRequirement && !open && <p className="plan-revision" role="status">Edit this check to review its changed requirement.</p>}
           {open && <div className="plan-editor" id={editorId}>
             <label className="field-label" htmlFor={`outcome-${turn.id}-${index}`}>Expected outcome</label>
