@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { Bookmark, Copy, Ellipsis, Play } from 'lucide-react'
 import { matchesJourney, setupAreas } from './workspace'
 import type { Journey, SetupJourney, AiProposalResponse, SourceSurvey } from './api'
 
@@ -47,11 +48,154 @@ type SetupProps = PlanProps & {
   onSelect: (item: string, name: string, prepare: boolean, run?: boolean) => void
 }
 
+type SetupActionsProps = Pick<SetupProps, 'busy' | 'onSelect' | 'turnId'> & {
+  item: string
+  journey: SetupJourney
+  flow?: Journey
+}
+
+function SetupActions({ turnId, item, journey, flow, busy, onSelect }: SetupActionsProps) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [above, setAbove] = useState(false)
+  const [copy, setCopy] = useState('')
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target) && !trigger.current?.contains(event.target)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [open])
+
+  function closeMenu() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  async function handoff() {
+    const url = new URL(location.href)
+    const [path, query] = url.hash.split('?')
+    const request = new URLSearchParams(query)
+    const params = new URLSearchParams({ project: request.get('project') ?? '', task: request.get('task') ?? '' })
+    params.set('plan', turnId)
+    params.set('item', item)
+    url.hash = path + '?' + params
+    try {
+      await navigator.clipboard.writeText(
+        [
+          journey.name,
+          journey.expected_outcome,
+          ...journey.missing_setup.map((line) => '• ' + line),
+          'Please configure test access in Settings. Keep credentials out of chat.',
+          url.href,
+        ].join('\n'),
+      )
+      setCopy('copied')
+    } catch {
+      setCopy('failed')
+    }
+  }
+  return (
+    <>
+      <div
+        className="setup-actions"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (open && event.key === 'Escape') {
+            event.preventDefault()
+            closeMenu()
+          }
+        }}
+      >
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={busy}
+          onClick={() => {
+            setOpen(false)
+            onSelect(item, journey.name, true)
+          }}
+        >
+          {flow?.saved_state === 'approved'
+            ? 'Open saved journey'
+            : flow?.saved_state === 'review'
+              ? 'Review saved checks'
+              : flow
+                ? 'Prepare journey'
+                : 'Save & prepare'}
+        </button>
+        <button
+          type="button"
+          ref={trigger}
+          className="button button-outline setup-more"
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={'More actions for ' + journey.name}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            setAbove(window.innerHeight - rect.bottom < 170 && rect.top > 230)
+            setCopy('')
+            setOpen(!open)
+          }}
+        >
+          <Ellipsis size={18} />
+        </button>
+        <div ref={menu} id={id} hidden={!open} className={above ? 'setup-menu above' : 'setup-menu'}>
+          {(!flow || flow.saved_state === 'setup') && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                closeMenu()
+                onSelect(item, journey.name, true, true)
+              }}
+            >
+              <Play size={15} />
+              Prepare &amp; run…
+            </button>
+          )}
+          {!flow && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                closeMenu()
+                onSelect(item, journey.name, false)
+              }}
+            >
+              <Bookmark size={15} />
+              Save for later
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu()
+              void handoff()
+            }}
+          >
+            <Copy size={15} />
+            Copy setup request
+          </button>
+        </div>
+      </div>
+      {copy === 'copied' && <p role="status">Setup request copied.</p>}
+      {copy === 'failed' && <p role="alert">Copy unavailable. Select the requirements below to share them.</p>}
+    </>
+  )
+}
+
 export function SetupJourneys({ proposal, turnId, saved, busy, linkedItem, onSelect }: SetupProps) {
   const [filter, setFilter] = useState('')
   const [area, setArea] = useState('')
   const [all, setAll] = useState(false)
-  const [copy, setCopy] = useState('')
   useEffect(() => {
     if (!linkedItem) return
     setFilter('')
@@ -89,29 +233,6 @@ export function SetupJourneys({ proposal, turnId, saved, busy, linkedItem, onSel
       matchesJourney(filter, [journey.name, journey.expected_outcome, ...aliases, ...journey.missing_setup]),
   )
   const visible = all ? journeys : journeys.slice(0, 6)
-  async function handoff(item: string, journey: SetupJourney) {
-    const url = new URL(location.href)
-    const [path, query] = url.hash.split('?')
-    const request = new URLSearchParams(query)
-    const params = new URLSearchParams({ project: request.get('project') ?? '', task: request.get('task') ?? '' })
-    params.set('plan', turnId)
-    params.set('item', item)
-    url.hash = path + '?' + params
-    try {
-      await navigator.clipboard.writeText(
-        [
-          journey.name,
-          journey.expected_outcome,
-          ...journey.missing_setup.map((line) => '• ' + line),
-          'Please configure test access in Settings. Keep credentials out of chat.',
-          url.href,
-        ].join('\n'),
-      )
-      setCopy(item)
-    } catch {
-      setCopy('failed')
-    }
-  }
   return (
     <section className="setup-journeys" aria-labelledby={`setup-${turnId}`}>
       <h3 id={`setup-${turnId}`} tabIndex={-1}>
@@ -158,31 +279,7 @@ export function SetupJourneys({ proposal, turnId, saved, busy, linkedItem, onSel
         <details className="setup-journey" id={turnId + '-' + item} key={item} open={linkedItem ? linkedItem === item : i === 0}>
           <summary>{journey.name}</summary>
           <p>{journey.expected_outcome}</p>
-          <div className="journey-actions">
-            <button className="button button-outline" disabled={busy} onClick={() => onSelect(item, journey.name, true)}>
-              {flow?.saved_state === 'approved'
-                ? 'Open saved journey'
-                : flow?.saved_state === 'review'
-                  ? 'Review saved checks'
-                  : flow
-                    ? 'Prepare journey'
-                    : 'Save & prepare'}
-            </button>
-            {(!flow || flow.saved_state === 'setup') && (
-              <button className="link-button" disabled={busy} onClick={() => onSelect(item, journey.name, true, true)}>
-                Prepare &amp; run…
-              </button>
-            )}
-            {!flow && (
-              <button className="link-button" disabled={busy} onClick={() => onSelect(item, journey.name, false)}>
-                Save for later
-              </button>
-            )}
-            <button className="link-button" onClick={() => void handoff(item, journey)}>
-              {copy === item ? 'Copied' : 'Copy setup request'}
-            </button>
-          </div>
-          {copy === 'failed' && <p role="alert">Copy unavailable. Select the requirements below to share them.</p>}
+          <SetupActions {...{ turnId, item, journey, flow, busy, onSelect }} />
           <strong>{flow?.saved_state && flow.saved_state !== 'setup' ? 'Original requirements' : 'What’s missing'}</strong>
           <span className="setup-types">{categories.join(' · ')}</span>
           <ul>
@@ -237,8 +334,8 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
     <section className="whole-app-review" aria-label="Whole-app coverage">
       <h3>Whole-app coverage</h3>
       <p>
-        {plan.sources.length} project {plan.sources.length === 1 ? 'repository' : 'repositories'} · {proposal.scenarios.length} ready
-        for review
+        {plan.sources.length} project {plan.sources.length === 1 ? 'repository' : 'repositories'} · {proposal.scenarios.length}{' '}
+        ready for review
         {setup.length > 0 && (
           <>
             {' '}

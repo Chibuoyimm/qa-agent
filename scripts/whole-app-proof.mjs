@@ -18,12 +18,18 @@ page.setDefaultTimeout(15000);
 async function checkLayout(name) {
   await page.evaluate(() => document.fonts.ready);
   const original = page.viewportSize();
-  for (const size of [original,{width:390,height:844}]) {
+  for (const size of [original,{width:390,height:844},...(name==='menu' ? [{width:320,height:640}] : [])]) {
     await page.setViewportSize(size);
     if (name==='answer') {
       await page.getByText(/Only the recorded checks are covered/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name==='prepare') {
       await page.getByLabel(/Share relevant code and setup details/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    } else if (name==='options' || name==='request') {
+      await page.locator('.chat-message-field').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+    } else if (name==='menu') {
+      await page.locator('.setup-actions').first().evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      const box = await page.locator('.setup-menu:visible').boundingBox();
+      assert.ok(box.x >= 0 && box.x+box.width <= size.width, 'Journey menu fits the viewport');
     } else if (name==='setup') {
       await page.locator('.setup-journeys h3').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
     } else if (name==='plan') {
@@ -52,13 +58,21 @@ try {
   const draft = page.getByRole('button',{name:'Draft test plan',exact:true});
   await message.waitFor();
   await checkLayout('start');
+  await page.getByRole('button',{name:'Coverage',exact:true}).click();
+  await page.getByRole('heading',{name:'Track your first journey'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Untested',exact:true}).count(),0);
+  await page.getByRole('button',{name:'Test',exact:true}).click();
   await message.fill('run a full check');
   await page.getByText('What should the full check include?').waitFor();
   await checkLayout('scope-choice');
   assert.ok(await page.getByRole('button',{name:'Use approved checks (0)'}).isDisabled());
   assert.ok(await draft.isDisabled());
   await message.fill(prompt);
-  assert.ok(await page.getByLabel('Discover journeys across all project repositories').isChecked());
+  const options = page.locator('.plan-options > summary');
+  const scope = page.getByRole('combobox',{name:'Test scope'});
+  const data = page.getByRole('combobox',{name:'Test data'});
+  await options.filter({hasText:'Whole app'}).waitFor();
+  assert.equal(await scope.count(),0);
   const connectFirst = page.getByRole('button',{name:'Connect a repository',exact:true});
   await connectFirst.waitFor();
   assert.equal(await consent.count(),0,'Missing repositories surface before consent');
@@ -90,6 +104,20 @@ try {
   await page.locator('.action-preview').scrollIntoViewIfNeeded();
   await checkLayout('request');
   await consent.check();
+  await options.click();
+  assert.equal(await scope.inputValue(),'Whole app');
+  assert.equal(await data.inputValue(),'');
+  await checkLayout('options');
+  await scope.selectOption({label:'Focused checks'});
+  assert.equal(await data.count(),0);
+  assert.equal(await page.locator('.ai-consent input').isChecked(),false,'Scope changes reset consent');
+  await scope.selectOption({label:'Complete journey'});
+  await data.waitFor();
+  await scope.selectOption({label:'Whole app'});
+  await options.click();
+  await consent.waitFor();
+  assert.equal(await consent.isChecked(),false);
+  await consent.check();
   await draft.click();
   const review = page.getByRole('region',{name:'Whole-app coverage'});
   await review.getByText(/2 project repositories · 2 ready for review/).waitFor();
@@ -101,7 +129,31 @@ try {
   assert.equal(await setup.getByRole('checkbox').count(),0);
   await setup.getByRole('button',{name:'Save & prepare'}).waitFor();
   await checkLayout('setup');
-  await setup.getByRole('button',{name:'Prepare & run…'}).waitFor();
+  const more = setup.getByRole('button',{name:'More actions for Cancel a guest order'});
+  const saveLater = setup.getByRole('button',{name:'Save for later'});
+  const runOption = setup.getByRole('button',{name:'Prepare & run…'});
+  assert.equal(await runOption.count(),0);
+  await more.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.ok(await runOption.evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.ok(await more.evaluate(el=>el===document.activeElement));
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  await saveLater.waitFor();
+  await checkLayout('menu');
+  await setup.getByRole('heading').click();
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin});
+  await more.click();
+  await setup.getByRole('button',{name:'Copy setup request'}).click();
+  await setup.getByText('Setup request copied.').waitFor();
+  const handoff = await page.evaluate(()=>navigator.clipboard.readText());
+  assert.ok(handoff.includes('Provide a pending guest order and its cancellation reference.'));
+  const params = new URLSearchParams(handoff.split('?').at(-1));
+  assert.equal(params.get('project'),project);
+  assert.equal(params.get('item'),'setup:0');
+  assert.ok(params.get('plan') && params.get('task'));
   await setup.getByText('Source evidence',{exact:true}).click();
   assert.ok(await setup.getByRole('link',{name:'checkout.tsx'}).isVisible());
   const planURL=page.url();
@@ -181,9 +233,13 @@ try {
     assert.ok(result.step_results.every(step=>step.status==='passed'));
   }
   // Preparing a saved journey must stop for approval, even if the model has everything.
-  await setup.getByRole('button',{name:'Prepare & run…'}).click();
+  await more.click();
+  assert.equal(await saveLater.count(),0);
+  await runOption.click();
   await page.locator('form').getByRole('button',{name:'Resolve setup & run',exact:true}).waitFor();
+  await more.click();
   await setup.getByRole('button',{name:'Prepare journey',exact:true}).click();
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
   const prepare = page.getByRole('button',{name:'Prepare for review',exact:true});
   await prepare.waitFor();
   assert.equal(await page.locator('form').getByRole('button',{name:'Resolve setup & run',exact:true}).count(),0);

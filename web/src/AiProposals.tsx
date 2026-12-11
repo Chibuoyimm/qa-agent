@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle, ArrowRight, Check, CircleHelp, ExternalLink, Info, KeyRound, LoaderCircle,
-  LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Square, X,
+  LockKeyhole, RefreshCw, ShieldCheck, SlidersHorizontal, ChevronDown, Sparkles, Square, X,
 } from 'lucide-react'
 import { api, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
 import { noProjectRepositories, requestsWholeApp } from './workspace'
@@ -292,7 +292,12 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const waitingForSources = Boolean(inspecting && !command && !sources && !sourceError)
   const emptyRequest = Boolean(conversation?.taskContext && !prompt.trim() && !conversation?.preparingJourney && !replyingToSetup)
   const noApproved = command==='all_approved' && conversation?.taskContext && !conversation.approvedCount
-  const canGenerate = !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
+  const scope = wholeApp ? 'Whole app' : journey ? 'Complete journey' : 'Focused checks'
+  const availableFixtures = fixtures.filter(f => !targetOrigin || f.origins.includes(targetOrigin))
+  const fixture = availableFixtures.find(f => f.id === fixtureId)
+  const usesData = !command && !resolving && (wholeApp || journey)
+  const missingFixture = !emptyRequest && usesData && Boolean(fixtureId) && !fixture
+  const canGenerate = !missingFixture && !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
   function actionCopy() {
     if (command==='explain') return ['Explain result', 'Uses the recorded evidence only. No model call or test run.']
     if (reviewOnly) return ['Prepare for review', 'Review before running. No test data will be created.']
@@ -569,7 +574,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         : (!config || !configured) && !conversation ? <div className="ai-unavailable"><LockKeyhole size={22} /><div><strong>Proposal generation is unavailable</strong><p>No model access is configured on this server. Ask the operator to configure access, then reopen this panel.</p></div></div>
           : <form onSubmit={event => void generate(event)}>
             {replyingToSetup && <div className="flow-row"><span>Replying about {question?.name || 'the missing setup'}</span><button type="button" className="link-button" onClick={() => {setDismissedQuestion(question!.turn); invalidateContext()}}>Ask something else</button></div>}
-            {conversation && <div className="chat-message-field"><label className="field-label" htmlFor={fieldID("ai-chat-message")}>Your message</label><textarea id={fieldID("ai-chat-message")} maxLength={4000} rows={3} placeholder="Test the whole app end to end, or ask about a specific journey." value={prompt} disabled={generating || conversation.disabled} onChange={event => { setPrompt(event.target.value); setInterpretation(null); if(clarify || !event.target.value.trim())setScopeOverride(null); invalidateContext() }} />{!emptyRequest && <small>{conversation.saveJourney ? 'Try “save the [name] journey” or “run the [name] journey”.' : 'Try “run the [name] journey” or “run all approved checks”.'}</small>}</div>}
+            {conversation && <div className="chat-message-field"><label className="field-label" htmlFor={fieldID("ai-chat-message")}>Your message</label><textarea id={fieldID("ai-chat-message")} maxLength={4000} rows={3} placeholder="Test the whole app end to end, or ask about a specific journey." value={prompt} disabled={generating || conversation.disabled} onChange={event => { setPrompt(event.target.value); setInterpretation(null); if(clarify || !event.target.value.trim())setScopeOverride(null); invalidateContext() }} />{!conversation.taskContext && <small>{conversation.saveJourney ? 'Try “save the [name] journey” or “run the [name] journey”.' : 'Try “run the [name] journey” or “run all approved checks”.'}</small>}</div>}
             {emptyRequest && conversation && <div className="suggestions">
               {['Test the whole app end to end',...(conversation.resultID ? ['What did we test?', ...(conversation.currentRun?.status==='failed' ? ['Why did this fail?'] : [])] : ['Test a specific feature']), ...(conversation.approvedCount ? ['Run all approved checks'] : [])].map(example=>
                 <button type="button" disabled={generating||conversation.disabled} key={example} onClick={()=>{
@@ -592,10 +597,46 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               <p>{command==='save_journey'?'No checks will run.':command==='explain' || command==='rerun_failed' ? conversation.currentRun?.base_url ?? 'Selected result' : targetOrigin}</p>
               {!clarify && <button className="link-button" type="button" disabled={generating} onClick={()=>{setInterpretation('draft');invalidateContext()}}>Draft a new plan instead</button>}</div>}
             {!conversation && modelSettings}
-            {!emptyRequest && conversation?.taskContext && !clarify && !conversation.preparingJourney && !resolving && !command && <div className="journey-controls"><label className="inline-check">
-              <input type="checkbox" checked={wholeApp} disabled={generating||conversation.disabled} onChange={event=>{setScopeOverride(event.target.checked);invalidateContext()}}/>Discover journeys across all project repositories
-            </label>{wholeApp && <p>QA Agent examines each repository, then proposes one plan. You choose which journeys to run.</p>}</div>}
-            {!emptyRequest && !noSources && conversation && !undecided && !resolving && !command && <div className="journey-controls">{!wholeApp && <label className="inline-check"><input type="checkbox" checked={journey} disabled={generating||conversation.disabled} onChange={event=>{setJourney(event.target.checked);invalidateContext()}} />Plan a complete journey</label>}{(wholeApp || journey)&&<>{!wholeApp && <p>Review one ordered plan for all participants. A failed required step stops later stages.</p>}<label htmlFor={fieldID('fixture')}>Test data</label><select id={fieldID('fixture')} value={fixtureId} disabled={generating||conversation.disabled} onChange={event=>{setFixtureId(event.target.value);invalidateContext()}}><option value="">Use existing app data</option>{fixtures.filter(f=>!targetOrigin||f.origins.includes(targetOrigin)).map(f=><option key={f.id} value={f.id}>{f.name} · fresh data each run</option>)}</select>{fixtureId?<p>{fixtures.find(f=>f.id===fixtureId)?.description} Preparation starts after approval. Cleanup is attempted after success, failure, or cancellation; its outcome appears in results. App exploration is skipped for this fresh-data plan, so attach source context or existing observations.</p>:<p>Browser sessions start fresh. Existing application records are reused; an engineer can configure a fresh-data routine for repeatable write tests.</p>}{fixtureError&&<p role="alert">{fixtureError}</p>}</>}</div>}
+            {conversation && !emptyRequest && !undecided && !resolving && !command && (!clarify || !noSources) &&
+              <details className="plan-options">
+                <summary>
+                  <SlidersHorizontal size={15} aria-hidden="true" />Plan options
+                  <span>{scope}{usesData && !noSources && (' · ' + (fixtureId ? fixture?.name || 'Check test data' : 'Existing data'))}</span>
+                  <ChevronDown size={15} aria-hidden="true" />
+                </summary>
+                <div className="journey-controls">
+                  {!clarify && <>
+                    <label htmlFor={fieldID('scope')}>Test scope</label>
+                    <select id={fieldID('scope')} value={scope} disabled={generating || conversation.disabled} onChange={event => {
+                      const value = event.target.value
+                      setScopeOverride(value === 'Whole app')
+                      setJourney(value === 'Complete journey')
+                      invalidateContext()
+                    }}>
+                      <option>Focused checks</option>
+                      <option>Complete journey</option>
+                      {conversation.taskContext && !conversation.preparingJourney && <option>Whole app</option>}
+                    </select>
+                    <p>{wholeApp ? 'Find journeys across all project repositories and propose one plan.' :
+                      journey ? 'Test all participants in order. A failed required step stops later stages.' :
+                      'Draft individual checks for the feature you describe.'}</p>
+                  </>}
+                  {usesData && !noSources && <>
+                    <label htmlFor={fieldID('fixture')}>Test data</label>
+                    <select id={fieldID('fixture')} value={fixtureId} disabled={generating || conversation.disabled}
+                      onChange={event => { setFixtureId(event.target.value); invalidateContext() }}>
+                      <option value="">Use existing app data</option>
+                      {missingFixture && <option disabled value={fixtureId}>Unavailable for this target</option>}
+                      {availableFixtures.map(f => <option key={f.id} value={f.id}>{f.name} · fresh data each run</option>)}
+                    </select>
+                    {!missingFixture && (fixture ? <p>{fixture.description} Data is prepared after approval. Results show whether cleanup succeeded.
+                      This skips app exploration. Attach source context or existing observations.</p> :
+                      <p>Browser sessions start fresh. App records are reused unless you choose a fresh data routine.</p>)}
+                    {fixtureError && <p role="alert">{fixtureError}</p>}
+                  </>}
+                </div>
+              </details>}
+            {missingFixture && !noSources && !undecided && <p role="alert">Choose available test data in Plan options before drafting.</p>}
             {!emptyRequest && !waitingForSources && !settingsOnly && !command && !undecided && !noSources && configured && <label className="ai-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>{reviewOnly ? `Share relevant code and setup details with ${recipient} to prepare a plan. No checks will run.` : resolving ? `Share relevant code from connected repositories and available setup details with ${recipient}. Run this journey on ${targetOrigin} if its setup is ready.` : repositorySearch ? `I agree to send my testing request and repository file names and sizes to ${recipient} to find relevant files. File contents and repository credentials are excluded from this AI request.` : wholeApp ? `I agree to send this request, project repository file lists, and relevant source contents to ${recipient} to discover journeys and draft a plan.` : conversation ? `I agree to send this message and its testing context to ${recipient}.` : selectedSources ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.` : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}</span></label>}
             {!emptyRequest && !undecided && !noSources && conversation && !command && configured && <details className="sharing-details"><summary>What will be shared?</summary><p>{wholeApp && <>Each project repository’s file inventory and relevant source files are shared for journey discovery. The planner also uses the project target and any saved browser access verification. </>}Your message, up to eight recent drafting exchanges, saved journey requirements, application context, browser observations, approved access steps, run results, and any selected reviewed sources go to {recipient}. Messages and proposals are saved in this app. Connection keys are excluded.</p></details>}
             {conversation && !command && !configLoading && !configured && <div className="connection-notice"><LockKeyhole size={16} aria-hidden="true"/><div><strong>AI drafting is unavailable</strong><p>{configError || 'An operator can enable a model for this workspace. Existing approved checks can still run.'}</p>{conversation.onSettings && <button type="button" className="link-button" onClick={conversation.onSettings}>View AI connections</button>}</div></div>}
