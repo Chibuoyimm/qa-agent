@@ -440,7 +440,11 @@ try {
     assert.equal(await page.getByRole('checkbox',{name:/I agree to send this message/}).isChecked(),false);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button',{name:'Repositories',exact:true}).click();
-    await page.getByLabel('File selection', { exact: true }).filter({ visible: true }).selectOption('manual');
+    const selection = page.getByLabel('File selection', { exact: true }).filter({ visible: true });
+    const addSource = page.getByRole('button',{name:'Add repository',exact:true});
+    await selection.or(addSource).waitFor();
+    if(await addSource.isVisible()) await addSource.click();
+    await selection.selectOption('manual');
     await page.getByLabel('Exact file paths', { exact: false }).filter({ visible: true }).waitFor();
     await page.unroute('**/repositories/search');
     await page.unroute('**/repositories/synthetic-file-search');

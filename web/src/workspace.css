@@ -421,7 +421,7 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
   .workspace-bar .workspace-location { display: none; }
   .workspace-target { font-size: 12px; }
   .workspace-content:not(:has(.workspace-target)) { padding-top: 20px; }
-  .settings-page .repository-layout .repository-explainer, .settings-page .discovery-layout .repository-explainer { order: 1; }
+  .settings-page .discovery-layout .repository-explainer { order: 1; }
   .page-heading { gap: 11px; margin-bottom: 16px; }
   .page-heading h1 { font-size: 26px; }
   .page-heading p { font-size: 13px; }
@@ -575,10 +575,46 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .setup-journey[open] { padding-block: 17px; }
 .setup-journey[open] li { line-height: 1.55; }
 .plan-save { margin-left: 26px; margin-bottom: 12px; }
-.repository-explainer :is(ul,li) { padding-left: 0; list-style: none; min-width: 0; }
-.repository-explainer li { border-top: 1px solid var(--line); padding: 16px 0; overflow-wrap: anywhere; }
-.repository-explainer > div { min-width: 0; width: 100%; }
-.source-revision { margin-bottom: 10px; }
+.source-heading { flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 18px; }
+.source-heading > div:first-child { flex: 1 1 390px; }
+.source-heading > .flow-row { justify-content: flex-start; }
+.source-heading h2, .repository-sync h2 { scroll-margin-top: 130px; }
+.source-heading h2:focus, .repository-sync h2:focus { outline: 0; }
+.repository-sync { margin: 0 0 20px; }
+.repository-sync .flow-row h2 { flex: 1; font-size: 19px; }
+.settings-page > .repository-success { margin: 0 0 16px; overflow-wrap: anywhere; }
+.connected-sources { margin: 18px 0 30px; }
+.connected-sources ul { margin: 0; padding: 0; list-style: none; }
+.connected-sources > p { font-size: 13px; color: var(--secondary); }
+.source-revision { padding-block: 18px; }
+.source-revision header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.source-revision header h3 { margin: 0; font-size: 17px; color: var(--ink); }
+.source-revision header .pill::before { display: none; }
+.source-revision header > span:last-child { margin-left: auto; color: var(--secondary); font-size: 13px; }
+.source-facts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; margin: 16px 0; }
+.source-facts > div { display: grid; align-content: start; gap: 4px; }
+.source-facts strong { font-size: 12px; color: var(--secondary); font-weight: 570; }
+.source-facts span { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink); font-size: 14px; }
+.source-facts time { color: var(--secondary); font-size: 12px; }
+.source-facts code { font-size: 13px; color: var(--ink); background: transparent; padding: 0; white-space: normal; }
+.source-actions { border-top: 1px solid var(--line); padding-top: 12px; margin: 12px 0 0; gap: 10px 20px; }
+.source-actions .link-button, .source-actions summary { font-size: 13px; }
+.source-actions details { margin-left: auto; }
+.source-actions details[open] { flex-basis: 100%; }
+.source-actions details .journey-actions { margin-bottom: 0; }
+.source-actions .remove-source { color: #a02e28; }
+.source-revision .error-banner { padding: 10px; margin-top: 12px; color: #a02e28; }
+@media(max-width:740px){
+  .source-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .source-facts > div:first-child { grid-column: 1/-1; }
+  .source-revision header > span:last-child { flex-basis: 100%; }
+  .source-heading .button { flex-shrink: 1; }
+  .source-actions { gap: 4px 14px; }
+  .source-actions summary { padding-block: 10px; }
+}
+@media(max-width:360px) {
+  .source-facts { grid-template-columns: minmax(0,1fr); }
+}
 .source-revision form { display: grid; margin-top: 10px; }
 .source-revision input { width: 100%; }
 .source-revision [role=status] { font-size: 13px; color: var(--secondary); }
@@ -612,9 +648,6 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 @media (max-width:760px) { .setup-journey { scroll-margin-top:174px; } }
 
 .return-to-request { margin-bottom: 24px; }
-.repository-explainer .source-revision time { display: block; margin-top: 2px; }
-.repository-explainer li > .link-button { color: #893d46; margin: 2px 12px 2px 0; }
-.repository-explainer li > .link-button:hover { text-decoration: underline; }
 .saved-journey-plan > .link-button { margin-top: 6px; }
 .setup-journey .setup-types { display: block; font-size: 13px; color: var(--secondary); margin-top: 3px; }
 

@@ -182,7 +182,7 @@ export default function App() {
         {setting === 'App & access' && standaloneAI && <AiProposals token={token} projectId={project.id} onClose={() => setStandaloneAI(false)} onReview={input => setEditor({ initial: input, source: 'proposal' })} />}
         {setting === 'Earlier conversations' && <ChatWorkspace token={token} project={project} scenarios={scenarios} savedScenario={savedScenario} onReview={input => setEditor({ initial: input, source: 'proposal' })} onOpenRun={openRun} onRunQueued={changed} />}
         {setting === 'AI connections' && <AiProposals key={`settings-${project.id}`} token={token} projectId={project.id} settingsOnly onReady={setAIReady} onClose={() => {}} onReview={() => {}} />}
-        {setting === 'Repositories' && <RepositorySnapshots token={token} projectId={project.id} focusSnapshotId={route.snapshot} requestPrompt={currentSearch?.prompt} connect={currentSearch?.connect} onReturn={!currentSearch ? undefined : id => {setReturnedSource({id,scope:currentSearch.scope});setSourceRequest(null);navigate({page:'test'})}} />}
+        {setting === 'Repositories' && <RepositorySnapshots key={project.id} token={token} projectId={project.id} focusSnapshotId={route.snapshot} requestPrompt={currentSearch?.prompt} connect={currentSearch?.connect} onReturn={!currentSearch ? undefined : id => {setReturnedSource({id,scope:currentSearch.scope});setSourceRequest(null);navigate({page:'test'})}} />}
         {setting === 'App exploration' && <Discoveries token={token} projectId={project.id} approvedScenarios={scenarios.filter(s => s.approved)} />}
         {setting === 'Releases' && <Releases token={token} projectId={project.id} snapshotHref={snapshotHref} />}
       </div>}
