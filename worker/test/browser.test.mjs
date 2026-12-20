@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { createSampleServer } from '../../sample/server.js';
 import { executeScenario } from '../src/execute.ts';
 
 let browser;
@@ -33,6 +32,8 @@ async function listen(server) {
 before(async () => {
   process.env.QA_TEST_EMAIL = 'demo@example.test';
   process.env.QA_TEST_PASSWORD = 'pass1234';
+  // The sample reads its test account when the module loads.
+  const { createSampleServer } = await import('../../sample/server.js');
   artifacts = await mkdtemp(join(tmpdir(), 'qa-worker-test-'));
   healthy = createSampleServer({ defect: false });
   faulty = createSampleServer({ defect: true });
