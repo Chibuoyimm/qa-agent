@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Globe2, LockKeyhole } from 'lucide-react'
-import { api, formatDate, type Scenario, type ScenarioInput } from './api'
+import { ArrowRight, CheckCircle2, Globe2, LoaderCircle, LockKeyhole, PencilLine, RefreshCw } from 'lucide-react'
+import { api, formatDate, type Discovery, type Scenario } from './api'
+import SignInSetup, { type SignIn } from './SignInSetup'
 import { errorText, stepLabel } from './workspace'
 
 export type VerifiedAccess = {
   discovery_id: string
   setup_scenario_id: string
   verified_at?: string
+  verification_id?: string
   verification_status?: string
   verification_error?: string
   requested_setup?: string
+  sign_ins?: Scenario[]
 }
 export type AIReadiness = 'ready' | 'per_request' | 'unavailable'
 type Props = {
@@ -24,7 +27,10 @@ type Props = {
   onVerificationStarted: () => void
   onAI: () => void
   onTest: () => void
+  onRepos: () => void
+  resumeSignIn: boolean
 }
+
 export default function AppReadiness({
   token,
   projectId,
@@ -37,50 +43,84 @@ export default function AppReadiness({
   onVerificationStarted,
   onAI,
   onTest,
+  onRepos,
+  resumeSignIn,
 }: Props) {
-  const savedSetup = (access?.verification_status ? access.requested_setup : access?.setup_scenario_id) || ''
-  const [selection, setSelection] = useState<string | null>(null)
-  const setup = selection ?? savedSetup
-  const editing = setup === 'new'
-  const isPrivate = setup !== ''
+  const [selection, setSelection] = useState<string | null>(resumeSignIn ? 'new' : null)
+  const [revising, setRevising] = useState<Scenario>()
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
-  const [reviewSignIn, setReviewSignIn] = useState(false)
-  const [savingSignIn, setSavingSignIn] = useState(false)
-  const [savedSignIn, setSavedSignIn] = useState<Scenario | null>(null)
+  const [finding, setFinding] = useState(false)
+  const [created, setCreated] = useState<Discovery>()
   const [copied, setCopied] = useState(false)
-  const [path, setPath] = useState('/login')
-  const [email, setEmail] = useState('Email')
-  const [password, setPassword] = useState('Password')
-  const [submit, setSubmit] = useState('Sign in')
-  const [heading, setHeading] = useState('')
   useEffect(onVerificationStarted, [onVerificationStarted])
-  const pending = starting || ['queued', 'running'].includes(access?.verification_status || '')
-  const choices = savedSignIn && !scenarios.some((s) => s.id === savedSignIn.id) ? [...scenarios, savedSignIn] : scenarios
-  const approved = choices.filter(
+  useEffect(() => {
+    if (!created) return
+    if (access?.verification_id === created.id) {
+      setCreated(undefined)
+      return
+    }
+    // A newer verification in another tab can supersede our request.
+    const timeout = window.setTimeout(() => {
+      setCreated(undefined)
+      setSelection(null)
+      onVerificationStarted()
+    }, 10000)
+    return () => window.clearTimeout(timeout)
+  }, [created, access?.verification_id, onVerificationStarted])
+  const pending = starting || Boolean(created) || ['queued', 'running'].includes(access?.verification_status || '')
+  const disabled = pending || finding || !access
+  async function cancelVerification() {
+    if (!access?.verification_id || starting) return
+    setStarting(true)
+    try {
+      await api(token, '/api/discoveries/' + access.verification_id + '/cancel', { method: 'POST' })
+    } catch {
+      setError('The verification may have just finished. Check the latest result below.')
+    } finally {
+      setStarting(false)
+      onVerificationStarted()
+    }
+  }
+  const active = access?.setup_scenario_id ?? ''
+  const saved = access?.verification_status ? access.requested_setup || '' : active
+  const setup = selection ?? saved
+  const editing = setup === 'new'
+  const isPrivate = setup !== ''
+  const approved = scenarios.filter(
     (s) =>
       s.approved && s.steps.every((step) => ['navigate', 'fill', 'click', 'assert_text', 'assert_visible'].includes(step.action)),
   )
-  const selected = approved.find((s) => s.id === setup)
-  const active = access?.setup_scenario_id
+  const signIns = access?.sign_ins ?? []
+  const choices = [...signIns, ...approved]
+  if (created?.setup_scenario && !choices.some((s) => s.id === created.setup_scenario?.id))
+    choices.unshift(created.setup_scenario)
+  const selected = choices.find((s) => s.id === setup)
   const activeName = active ? choices.find((s) => s.id === active)?.name || 'Saved sign-in check' : 'Public access'
-  const matches = Boolean(access?.discovery_id && setup === active && !access.verification_error && !pending)
-  const disabled = pending || savingSignIn || !access
-  function choose(value: string) {
+  const failed = !pending && !editing && saved === setup && ['error', 'cancelled'].includes(access?.verification_status || '')
+  const matches = Boolean(access?.discovery_id && setup === active && !failed && !pending)
+  const handoff = `Please set up browser sign-in for ${projectName} at ${target}. Set QA_TEST_EMAIL and QA_TEST_PASSWORD for a test account on the browser worker. Review and verify the sign-in steps here: ${handoffURL}`
+  function choose(value: string, base?: Scenario) {
     setSelection(value)
-    setReviewSignIn(false)
+    setRevising(base)
     setError('')
   }
-  const handoff = `Please set up private browser sign-in for ${projectName} at ${target}. Configure the worker's QA_TEST_EMAIL and QA_TEST_PASSWORD for a test account, review the sign-in steps and verify access here: ${handoffURL}`
-  async function verify() {
-    if (disabled || (isPrivate && !selected)) return
+  async function verify(draft?: SignIn) {
+    if (disabled || (!draft && isPrivate && !selected)) return
     setStarting(true)
     setError('')
     try {
-      await api(token, `/api/projects/${projectId}/discoveries`, {
+      const path = draft ? 'access/verify-sign-in' : 'discoveries'
+      const job = await api<Discovery>(token, `/api/projects/${projectId}/${path}`, {
         method: 'POST',
-        body: JSON.stringify({ start_path: '/', max_pages: 1, setup_scenario_id: setup, save_access_default: true }),
+        body: JSON.stringify(
+          draft
+            ? { ...draft, target, approved: true }
+            : { start_path: '/', max_pages: 1, setup_scenario_id: setup, save_access_default: true },
+        ),
       })
+      setCreated(job)
+      choose(job.setup_scenario?.id ?? '')
       onVerificationStarted()
     } catch (err) {
       setError(errorText(err))
@@ -88,45 +128,21 @@ export default function AppReadiness({
       setStarting(false)
     }
   }
-  function signInDraft(): ScenarioInput {
-    return {
-      name: `Sign in to ${projectName}`,
-      description: 'Open the private app with the configured test account.',
-      expected_outcome: `After sign-in, the heading “${heading}” is visible.`,
-      approved: false,
-      steps: [
-        { action: 'navigate', path },
-        { action: 'fill', locator: { label: email }, secret_env: 'QA_TEST_EMAIL' },
-        { action: 'fill', locator: { label: password }, secret_env: 'QA_TEST_PASSWORD' },
-        { action: 'click', locator: { role: 'button', name: submit } },
-        { action: 'assert_visible', locator: { role: 'heading', name: heading } },
-      ],
-    }
-  }
-  async function saveSignIn() {
-    if (!editing || !reviewSignIn || disabled) return
-    setSavingSignIn(true)
-    setError('')
-    try {
-      const saved = await api<Scenario>(token, `/api/projects/${projectId}/scenarios`, {
-        method: 'POST',
-        body: JSON.stringify({ ...signInDraft(), approved: true }),
-      })
-      setSavedSignIn(saved)
-      choose(saved.id)
-      onVerificationStarted()
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setSavingSignIn(false)
-    }
-  }
   return (
     <section className="flow-card app-readiness">
-      <h2>{matches ? 'Browser access verified' : 'Connect the test browser'}</h2>
-      <p>
-        {projectName} · {target}
-      </p>
+      <div className="access-header">
+        <div>
+          <h2>{matches ? 'Browser access verified' : 'Connect the test browser'}</h2>
+          <p>
+            {projectName} · {target}
+          </p>
+        </div>
+        {matches && (
+          <button className="button button-primary" onClick={onTest}>
+            Return to test request <ArrowRight size={16} />
+          </button>
+        )}
+      </div>
       {access?.discovery_id && (
         <div className="access-default">
           <CheckCircle2 size={17} aria-hidden="true" />
@@ -140,7 +156,7 @@ export default function AppReadiness({
         <legend>How should the browser access this app?</legend>
         <label>
           <input type="radio" name="access-method" checked={!isPrivate} onChange={() => choose('')} />
-          <Globe2 size={17} aria-hidden="true" />
+          <Globe2 size={18} aria-hidden="true" />
           <span>
             Public app<small>Open the app without signing in.</small>
           </span>
@@ -150,136 +166,148 @@ export default function AppReadiness({
             type="radio"
             name="access-method"
             checked={isPrivate}
-            onChange={() => choose(savedSignIn?.id || savedSetup || active || 'new')}
+            onChange={() => choose(saved || active || signIns[0]?.id || 'new')}
           />
-          <LockKeyhole size={17} aria-hidden="true" />
+          <LockKeyhole size={18} aria-hidden="true" />
           <span>
-            Sign-in required<small>Use a test account before checking pages.</small>
+            Sign-in required<small>Use a test account to open private pages.</small>
           </span>
         </label>
       </fieldset>
-      {isPrivate && (approved.length > 0 || !editing) && (
+      {isPrivate && (choices.length > 0 || !editing) && (
         <label className="access-select">
           Sign-in check
-          <select value={setup} disabled={disabled} onChange={(event) => choose(event.target.value)}>
+          <select value={setup} disabled={disabled} onChange={(e) => choose(e.target.value)}>
             {!editing && !selected && (
               <option value={setup} disabled>
                 Unavailable check
               </option>
             )}
-            {approved.map((s) => (
+            <option value="new">Create a sign-in check</option>
+            {choices.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
             ))}
-            <option value="new">Create a sign-in check</option>
           </select>
         </label>
       )}
-      {editing && (
-        <section className="access-guide">
-          <h3>Set up sign-in</h3>
-          <p>Use the labels shown on the sign-in page. An engineer can supply the test account on the worker.</p>
-          <fieldset disabled={disabled} onChange={() => setReviewSignIn(false)}>
-            <label>
-              Sign-in page path
-              <input value={path} onChange={(e) => setPath(e.target.value)} />
-            </label>
-            <label>
-              Email field label
-              <input value={email} onChange={(e) => setEmail(e.target.value)} />
-            </label>
-            <label>
-              Password field label
-              <input value={password} onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            <label>
-              Sign-in button name
-              <input value={submit} onChange={(e) => setSubmit(e.target.value)} />
-            </label>
-            <label>
-              Heading visible after sign-in
-              <input value={heading} placeholder="e.g. Your dashboard" onChange={(e) => setHeading(e.target.value)} />
-            </label>
-          </fieldset>
-          {!reviewSignIn && (
-            <button
-              className="button button-primary"
-              disabled={disabled || ![path, email, password, submit, heading].every((v) => v.trim())}
-              onClick={() => setReviewSignIn(true)}
-            >
-              Review sign-in check
-            </button>
-          )}
-          {reviewSignIn && (
-            <div className="sign-in-review">
-              <h4>What the browser will do</h4>
-              <ol>
-                {signInDraft().steps.map((step, i) => (
-                  <li key={i}>{stepLabel(step)}</li>
-                ))}
-              </ol>
-              <button className="button button-primary" disabled={disabled} onClick={() => void saveSignIn()}>
-                {savingSignIn ? 'Saving…' : 'Approve & select sign-in check'}
-              </button>
-            </div>
-          )}
-          <details>
-            <summary>Share setup with an engineer</summary>
-            <p>{handoff}</p>
-            <button
-              className="link-button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(handoff)
-                  setCopied(true)
-                } catch {
-                  setError('Select and copy the setup request above.')
-                }
-              }}
-            >
-              {copied ? 'Copied' : 'Copy setup request'}
-            </button>
-          </details>
-        </section>
-      )}
-      {!editing && (
+      {editing ? (
+        <SignInSetup
+          key={revising?.id || 'new'}
+          token={token}
+          projectId={projectId}
+          target={target}
+          initial={revising}
+          busy={disabled}
+          onRepos={onRepos}
+          onFinding={setFinding}
+          onVerify={verify}
+        />
+      ) : (
         <div className="access-confirm">
           {pending ? (
-            <p role="status">
-              The browser is verifying {isPrivate ? 'sign-in' : 'public access'}. You can leave and return to the result.
-            </p>
+            <div className="access-wait">
+              <p role="status">
+                <LoaderCircle size={16} className="spin" />{' '}
+                {access?.verification_status === 'queued'
+                  ? 'Waiting for the test browser…'
+                  : 'Verifying ' + (isPrivate ? 'sign-in' : 'public access') + '…'}{' '}
+                You can leave and return to the result.
+              </p>
+              {access?.verification_id && !starting && (
+                <button className="link-button" onClick={() => void cancelVerification()}>
+                  Cancel verification
+                </button>
+              )}
+            </div>
+          ) : failed ? (
+            <div className="error-banner" role="alert">
+              <strong>{isPrivate ? 'Sign-in' : 'Public access'} could not be verified.</strong>
+              <p>{access?.verification_error || 'Verification was cancelled. Try again when the app is available.'}</p>
+              {access?.discovery_id && <p>Your previous default is still in use.</p>}
+            </div>
           ) : isPrivate && !selected ? (
-            <p role="alert">Choose an available check or create a new one to verify sign-in.</p>
+            <p role="alert">Choose a check or create one to verify sign-in.</p>
           ) : (
-            <p>
-              {isPrivate ? 'The browser will run the selected check.' : 'The browser will open the app without using an account.'}{' '}
+            <p role="status">
               {matches
-                ? 'You can verify this default again.'
-                : 'This becomes the default for new requests only after verification succeeds.'}
+                ? 'New requests will use this access automatically.'
+                : isPrivate
+                  ? 'The browser will run this check and save it as the default if it succeeds.'
+                  : 'The browser will open the app and save public access only if it succeeds.'}
             </p>
           )}
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={disabled || (isPrivate && !selected)}
-            onClick={() => void verify()}
-          >
-            {pending ? 'Verifying access…' : isPrivate ? 'Verify sign-in & save default' : 'Verify public access & save default'}
-          </button>
+          {selected && (
+            <details className="access-steps">
+              <summary>Review sign-in steps</summary>
+              <ol>
+                {selected.steps.map((s, i) => (
+                  <li key={i}>{stepLabel(s)}</li>
+                ))}
+              </ol>
+            </details>
+          )}
+          {!pending && (
+            <div className="access-buttons">
+              <button
+                className={matches ? 'button button-outline' : 'button button-primary'}
+                disabled={disabled || (isPrivate && !selected)}
+                onClick={() => void verify()}
+              >
+                {matches ? (
+                  <>
+                    <RefreshCw size={15} />
+                    Verify again
+                  </>
+                ) : failed ? (
+                  'Try again'
+                ) : isPrivate ? (
+                  'Verify sign-in & save default'
+                ) : (
+                  'Verify public access & save default'
+                )}
+              </button>
+              {selected && signIns.some((s) => s.id === selected.id) && (
+                <button type="button" className="link-button" disabled={disabled} onClick={() => choose('new', selected)}>
+                  <PencilLine size={15} />
+                  Edit sign-in
+                </button>
+              )}
+              {isPrivate && (
+                <button className="link-button" disabled={disabled} onClick={() => choose('new')}>
+                  Find a new sign-in
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {savedSignIn?.id === setup && !matches && !pending && (
-        <p role="status">Sign-in check selected. Verify access to finish setup.</p>
+      {isPrivate && (
+        <details
+          className="access-handoff"
+          open={(failed && access?.verification_error?.includes('secret is unavailable')) || undefined}
+        >
+          <summary>Share setup with an engineer</summary>
+          <p>{handoff}</p>
+          <button
+            className="link-button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(handoff)
+                setCopied(true)
+              } catch {
+                setError('Select and copy the setup request above.')
+              }
+            }}
+          >
+            {copied ? 'Copied' : 'Copy setup request'}
+          </button>
+        </details>
       )}
       {error && (
         <p className="error-banner" role="alert">
           {error}
-        </p>
-      )}
-      {!pending && access?.verification_error && (
-        <p className="error-banner" role="alert">
-          Last {access.requested_setup ? 'sign-in' : 'public access'} verification failed. {access.verification_error}
         </p>
       )}
       <div className="readiness-next">
@@ -290,13 +318,15 @@ export default function AppReadiness({
               ? 'AI ready'
               : 'Choose an AI connection'}
         </strong>
-        <button className="link-button" onClick={onAI}>
+        <button className="link-button" disabled={finding} onClick={onAI}>
           Manage AI connection
         </button>
       </div>
-      <button className="button button-outline" onClick={onTest}>
-        Return to test request
-      </button>
+      {!matches && (
+        <button className="button button-outline" onClick={onTest}>
+          Return to test request
+        </button>
+      )}
     </section>
   )
 }

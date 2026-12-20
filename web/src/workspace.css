@@ -683,3 +683,33 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
   .access-method label { padding: 12px; }
   .app-readiness .button { width: 100%; }
 }
+
+/* Review and verify the browser account */
+.access-header, .access-buttons, .access-wait, .access-restart { display: flex; gap: 10px 18px; align-items: center; flex-wrap: wrap; }
+.access-header, .access-wait { justify-content: space-between; }
+.access-header > div { min-width: 0; }
+.access-header p, .access-wait p { margin: 0; }
+.access-guide:focus, .access-guide h3:focus { outline: none; }
+.access-guide .access-fields label:last-child { grid-column: auto; }
+.access-guide select { margin-top: 6px; }
+.access-guide .access-sources, .access-handoff, .access-steps { margin-block: 16px; overflow-wrap: anywhere; }
+.access-guide .access-sources summary svg, .access-wait svg { vertical-align: -.18em; margin-right: 7px; }
+.access-sources > div, .access-handoff > p { margin: 10px 0; font-size: 14px; }
+.access-sources ul { margin: 5px 0; padding-inline-start: 18px; }
+.settings-page .app-readiness .access-search { padding: 0; border: 0; box-shadow: none; margin: 10px 0 16px; background: transparent; }
+.access-search .chat-model-settings { margin: 0 0 16px; }
+.access-search .chat-model-settings > summary span { color: var(--secondary); margin-left: 6px; font-size: 13px; }
+.access-search [role=status], .access-privacy { display: flex; align-items: flex-start; gap: 8px; }
+.access-privacy svg { flex: none; margin-top: 2px; }
+.access-guide .access-search fieldset { display: block; }
+.access-guide .manual-entry { display: flex; margin: 16px 0; }
+.access-restart { margin: 18px 0 0; }
+.sign-in-review h4 { font-size: 15px; }
+.sign-in-review ol { list-style: none; padding: 0; margin: 6px 0 14px; counter-reset: access; }
+.sign-in-review li { position: relative; padding: 4px 0 12px 34px; font-size: 14px; counter-increment: access; }
+.sign-in-review li::before { content: counter(access); position: absolute; top: 3px; left: 0; width: 23px; height: 23px; background: var(--tint); color: var(--accent); border-radius: 50%; text-align: center; line-height: 23px; font-weight: 650; font-size: 12px; }
+.sign-in-review strong { color: var(--ink); }
+.access-confirm .error-banner { display: block; }
+.access-confirm .error-banner p { margin: 4px 0; color: inherit; }
+.return-to-setup { margin-bottom: 18px; }
+.return-to-setup p { margin: 0; }

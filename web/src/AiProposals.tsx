@@ -43,7 +43,7 @@ type ConversationComposer = {
   command: (prompt: string, action: ChatRunAction, signal: AbortSignal) => Promise<void>
 }
 
-export default function AiProposals({ token, projectId, onClose, onReview, conversation, repositorySearch, settingsOnly = false, configRevision = 0, onReady, targetOrigin }: {
+export default function AiProposals({ token, projectId, onClose, onReview, conversation, repositorySearch, signInSearch, settingsOnly = false, configRevision = 0, onReady, targetOrigin }: {
   targetOrigin?: string
   onReady?: (ready: 'ready' | 'per_request' | 'unavailable') => void
   settingsOnly?: boolean
@@ -53,6 +53,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   onClose: () => void
   onReview: (scenario: ScenarioInput) => void
   conversation?: ConversationComposer
+  signInSearch?: { sources: ProjectSource[]; send: (options: RequestInit) => Promise<void>; onBusy: (busy: boolean) => void }
   repositorySearch?: { prompt?: string; identity: string; ready: boolean; send: (options: RequestInit) => Promise<void>; onBusy: (busy: boolean) => void }
 }) {
   const idPrefix = useId()
@@ -183,7 +184,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       const choices = value.providers ?? [value]
       const first = choices.find(item => item.models.length && (item.managed_available || item.byok_available))
       const initial = first ?? choices.find(item => item.provider === 'openai')
-      const useChatGpt = Boolean((conversation || repositorySearch) && value.chatgpt?.profiles.some(profile => profile.id === value.chatgpt?.active_profile_id && profile.connected && profile.sharing))
+      const useChatGpt = Boolean((conversation || repositorySearch || signInSearch) && value.chatgpt?.profiles.some(profile => profile.id === value.chatgpt?.active_profile_id && profile.connected && profile.sharing))
       const useOpenCode = !first && !value.chatgpt?.enabled && value.opencode_enabled
       setProvider(useChatGpt ? 'openai' : useOpenCode ? 'opencode-go' : initial?.provider ?? 'openai')
       const mode = useChatGpt ? 'chatgpt' : useOpenCode ? 'opencode' : initial?.managed_available ? 'managed' : initial?.byok_available ? 'byok' : value.chatgpt?.enabled ? 'chatgpt' : 'managed'
@@ -262,7 +263,8 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const configured = Boolean(config && ((providers.some(item => item.models.length > 0 && (item.managed_available || item.byok_available))) || config.chatgpt?.enabled || config.opencode_enabled))
   const chosenModelAvailable = credentialMode === 'opencode' ? Boolean(openCode?.models.some(item => item.id === model)) : credentialMode === 'chatgpt' ? chatgptModels.some(item => item.slug === model) : Boolean(selectedProvider?.models.includes(model))
   const credentialReady = credentialMode === 'opencode' ? Boolean(openCode?.connected && !openCodeBusy) : credentialMode === 'chatgpt' ? Boolean(selectedProfile?.connected && selectedProfile.sharing && selectedProfileId && chatgpt?.active_profile_id === selectedProfileId && !chatgptModelsLoading) : credentialMode === 'managed' ? Boolean(selectedProvider?.managed_available) : Boolean(selectedProvider?.byok_available && providerKey.trim())
-  const canDraft = configured && !generating && !chatgptBusy && !openCodeBusy && (credentialMode !== 'chatgpt' || !loginPending) && Boolean(prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId) && chosenModelAvailable && consent && credentialReady)
+  const modelReady = configured && !chatgptBusy && !openCodeBusy && (credentialMode !== 'chatgpt' || !loginPending) && chosenModelAvailable && credentialReady
+  const canDraft = modelReady && !generating && Boolean(signInSearch?.sources.length || (prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId) && consent))
   useEffect(() => { onReady?.(configured && chosenModelAvailable && credentialMode === 'byok' ? 'per_request' : configured && credentialReady && chosenModelAvailable ? 'ready' : 'unavailable') }, [onReady, configured, credentialMode, credentialReady, chosenModelAvailable])
   useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setPrompt(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
   const reference = conversation?.saveJourney ? saveJourneyReference(prompt) : null
@@ -313,7 +315,8 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const selectedSources = [snapshotIds.length ? `${snapshotIds.length} selected repository ${snapshotIds.length === 1 ? 'snapshot' : 'snapshots'}` : '', discoveryId ? 'one selected discovery' : ''].filter(Boolean).join(' and ')
 
   useEffect(() => { if (repositorySearch) invalidateContext() }, [repositorySearch?.identity])
-  useEffect(() => { repositorySearch?.onBusy(generating); return () => repositorySearch?.onBusy(false) }, [generating, repositorySearch?.onBusy])
+  const onBusy = repositorySearch?.onBusy ?? signInSearch?.onBusy
+  useEffect(() => { onBusy?.(generating); return () => onBusy?.(false) }, [generating, onBusy])
 
   function invalidateContext() {
     requestNumber.current += 1
@@ -467,9 +470,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     if (!config || !configured) { setRequestError('AI proposal generation is not configured on this server.'); return }
     if (credentialMode === 'chatgpt' && loginPending) { setRequestError('Finish or cancel ChatGPT connection before generating.'); return }
     if (!chosenModelAvailable) { setRequestError('Choose an available model.'); return }
-    if (!prompt.trim() || prompt.length > 4000) { setRequestError('Testing request must be 1–4000 characters.'); return }
-    if ((!repositorySearch && !conversation && !context.trim() && snapshotIds.length === 0 && !discoveryId) || context.length > 60000) { setRequestError('Add application context, a reviewed repository snapshot, or reviewed discovery observations.'); return }
-    if (!consent) { setRequestError(`Confirm consent to send these fields to ${recipient}.`); return }
+    if (!signInSearch && (!prompt.trim() || prompt.length > 4000)) { setRequestError('Testing request must be 1–4000 characters.'); return }
+    if ((!signInSearch && !repositorySearch && !conversation && !context.trim() && snapshotIds.length === 0 && !discoveryId) || context.length > 60000) { setRequestError('Add application context, a reviewed repository snapshot, or reviewed discovery observations.'); return }
+    if (!consent && !signInSearch) { setRequestError(`Confirm consent to send these fields to ${recipient}.`); return }
     if (credentialMode === 'managed' && !selectedProvider?.managed_available) { setRequestError('Managed access is unavailable on this server.'); return }
     if (credentialMode === 'byok' && (!selectedProvider?.byok_available || !providerKey.trim())) { setRequestError('Enter a provider key to use BYOK.'); return }
     if (credentialMode === 'chatgpt' && (!chatgpt?.enabled || !selectedProfile?.connected || !selectedProfile.sharing || chatgpt.active_profile_id !== selectedProfileId)) { setRequestError('Connect and select a ChatGPT account that can share requests.'); return }
@@ -485,13 +488,16 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     setGenerating(true)
     setResponse(null)
     try {
+      const connection = { provider, model, credential_mode: credentialMode, ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}), consent: true }
       const options: RequestInit = {
         method: 'POST',
         signal: abort.signal,
         headers: credentialMode === 'byok' ? { 'X-QA-Provider-Key': transientKey, ...(provider === 'anthropic' && transientWorkspace ? { 'X-QA-Anthropic-Workspace': transientWorkspace } : {}) } : undefined,
-        body: JSON.stringify({ provider, ...(resolving ? {resolve_and_run:{review_only:reviewOnly,reference:conversation?.reviewOnly ? '' : setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), journey: journey && !wholeApp, fixture_id: !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), model, credential_mode: credentialMode, ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}), consent: true, repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
+        body: JSON.stringify(signInSearch ? { ...connection, refs: Object.fromEntries(signInSearch.sources.map(s => [s.id, s.ref])) } : { ...connection, ...(resolving ? {resolve_and_run:{review_only:reviewOnly,reference:conversation?.reviewOnly ? '' : setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), journey: journey && !wholeApp, fixture_id: !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
       }
-      if (repositorySearch) {
+      if (signInSearch) {
+        await signInSearch.send(options)
+      } else if (repositorySearch) {
         await repositorySearch.send(options)
         if (currentRequest === requestNumber.current && !abort.signal.aborted) setConsent(false)
       } else if (conversation) {
@@ -518,13 +524,13 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     controller.current = null
     setGenerating(false)
     setProviderKey('')
-    setRequestError(conversation ? command === 'save_journey' ? 'Stopped waiting. Check this conversation for the save confirmation.' : command ? 'Stopped waiting. Refresh chat to check whether the run was queued.' : 'Draft request cancelled. No checks were run.' : repositorySearch ? 'Search cancelled. Refresh saved snapshots to check whether an import completed.' : 'Request cancelled. No proposals were saved.')
+    setRequestError(signInSearch ? 'Search stopped. No sign-in was saved.' : conversation ? command === 'save_journey' ? 'Stopped waiting. Check this conversation for the save confirmation.' : command ? 'Stopped waiting. Refresh chat to check whether the run was queued.' : 'Draft request cancelled. No checks were run.' : repositorySearch ? 'Search cancelled. Refresh saved snapshots to check whether an import completed.' : 'Request cancelled. No proposals were saved.')
   }
 
   const modelFields = (<>
             {configError && <div className="error-banner">{configError}</div>}
             {!configured && <p>Connect an AI provider to draft new checks. You can still run approved checks.</p>}
-            <div className="ai-form-grid"><div className="ai-main-fields">{!conversation && !settingsOnly && <><label className="field-label" htmlFor={fieldID("ai-request")}>Testing request <span>*</span></label><textarea id={fieldID("ai-request")} maxLength={4000} rows={4} placeholder="What business behaviour should be checked? What could go wrong?" value={prompt} onChange={event => { setPrompt(event.target.value); invalidateContext() }} /><div className="input-count">{prompt.length} / 4,000</div></>}{!repositorySearch && !settingsOnly && <><label className="field-label" htmlFor={fieldID("ai-context")}>Application context <span className={selectedSources ? 'optional' : undefined}>{conversation ? 'optional' : selectedSources ? 'optional with reviewed context' : '*'}</span></label><textarea id={fieldID("ai-context")} maxLength={60000} rows={9} placeholder={'Paste requirements, known paths, fixture rules, and independent expected values. Observed app text and repository code alone may not reveal the intended business outcome.'} value={context} onChange={event => { setContext(event.target.value); invalidateContext() }} /><div className="input-count">{context.length.toLocaleString()} / 60,000</div></>}</div>
+            <div className="ai-form-grid"><div className="ai-main-fields">{!conversation && !signInSearch && !settingsOnly && <><label className="field-label" htmlFor={fieldID("ai-request")}>Testing request <span>*</span></label><textarea id={fieldID("ai-request")} maxLength={4000} rows={4} placeholder="What business behaviour should be checked? What could go wrong?" value={prompt} onChange={event => { setPrompt(event.target.value); invalidateContext() }} /><div className="input-count">{prompt.length} / 4,000</div></>}{!repositorySearch && !signInSearch && !settingsOnly && <><label className="field-label" htmlFor={fieldID("ai-context")}>Application context <span className={selectedSources ? 'optional' : undefined}>{conversation ? 'optional' : selectedSources ? 'optional with reviewed context' : '*'}</span></label><textarea id={fieldID("ai-context")} maxLength={60000} rows={9} placeholder={'Paste requirements, known paths, fixture rules, and independent expected values. Observed app text and repository code alone may not reveal the intended business outcome.'} value={context} onChange={event => { setContext(event.target.value); invalidateContext() }} /><div className="input-count">{context.length.toLocaleString()} / 60,000</div></>}</div>
               <div className="ai-settings">
                 <div className="ai-settings-heading"><KeyRound size={17} /><strong>Generation settings</strong></div>
                 <label className="field-label" htmlFor={fieldID("ai-provider")}>Provider</label>
@@ -561,6 +567,23 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 {credentialMode === 'byok' && !settingsOnly && <><label className="field-label" htmlFor={fieldID("ai-provider-key")}>{recipient} API key</label><input id={fieldID("ai-provider-key")} type="password" autoComplete="off" placeholder="Enter key for this request" value={providerKey} onChange={event => { setProviderKey(event.target.value); invalidateContext() }} />{provider === 'anthropic' && <><label className="field-label" htmlFor={fieldID("ai-workspace")}>Anthropic workspace ID <span className="optional">optional</span></label><input id={fieldID("ai-workspace")} type="text" autoComplete="off" placeholder="wrkspc_…" value={workspaceId} onChange={event => { setWorkspaceId(event.target.value); invalidateContext() }} /><p className="ai-workspace-note">Required for a key that is not scoped to one workspace.</p></>}<p className="ai-key-note"><LockKeyhole size={13} />Cleared on submit. Never stored in browser storage.</p></>}
               </div></div></>
   )
+  if (signInSearch) {
+    if (configLoading) return <p role="status">Checking your AI connection…</p>
+    if (!configured) return <p role="status">{configError || 'Connect an AI model to find sign-in automatically.'}</p>
+    const loadingModel = chatgptModelsLoading || openCodeBusy
+    return <form className="ai-panel access-search" onSubmit={generate}>
+      <details className="chat-model-settings" open={(!modelReady && !loadingModel && !generating) || undefined}>
+        <summary>AI connection <span>{recipient}{model && ' · '+model}</span></summary>
+        <fieldset disabled={generating}>{modelFields}</fieldset>
+      </details>
+      <p id={fieldID('share-info')}>Share file lists and relevant code with {recipient} to find the sign-in steps. Your test account stays on the browser worker.</p>
+      {requestError && <p className="error-banner" role="alert">{requestError}</p>}
+      {generating ? <div className="flow-row"><span role="status"><LoaderCircle className="spin" size={16}/> Looking through the code…</span><button type="button" className="link-button" onClick={cancel}>Stop search</button></div> :
+        <button type="submit" className="button button-primary" aria-describedby={fieldID('share-info')} disabled={!canGenerate}>
+          <Sparkles size={16} aria-hidden="true"/>{loadingModel ? 'Loading models…' : 'Share & find sign-in'}
+        </button>}
+    </form>
+  }
   const modelSettings = conversation ? (
     <details className="chat-model-settings"><summary>AI connection <span>{configured ? recipient + (model ? ' · ' + model : '') : 'Unavailable'}</span></summary>
       {modelFields}

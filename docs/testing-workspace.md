@@ -4,13 +4,23 @@ The main navigation is **Test, Coverage, Results, Settings**. Conversations, app
 
 ## Test a journey
 
-1. In Settings → App & access, choose public access or set up a private sign-in check. The guided form uses the labels on the sign-in page and a heading that confirms success. You can copy the setup request and its workspace link for an engineer who can configure the worker’s test account. Choose **Verify access & save default**. You can leave while the worker checks access. If a replacement verification fails, the previous verified default stays available.
+1. In **Settings → App & access**, choose public access or **Sign-in required** and verify the browser. You can leave while the worker checks access. A failed verification keeps the previous verified default in place.
 2. In Test, describe the business behavior. A draft can be saved while setup is pending. Choose a journey if useful. **Find relevant source** carries your request into the repository search. Review the imported revision and select the reviewed snapshot to share when you return. Bounded browser exploration can supply observed paths and controls. In one-time key mode, enter the key on the request that uses it.
 3. Answer any missing business questions. Known access paths, controls and worker-local secret references follow the discovery automatically. Literal access fill values are excluded from model context.
 4. Review the target, release policy and proposed outcomes. Complete journeys summarize the participants and test data, with exact assertions grouped by stage. Editing prose alone blocks approval until the plan is revised. Use “Revise plan in chat” for a new requirement, or edit an exact checked value directly; this updates its executable assertion and expectation summary. Revised checks require a fresh review before approval, including after reload. Deselect checks as needed, then approve and run the selected plan. Batch approval is atomic and idempotent, so a network retry reuses the saved checks.
 5. Follow the run in the conversation or open its full report. Blocked checks, execution errors and unfinished checks remain separate from assertion failures.
 
 “Run all approved checks” shows how many existing approved checks it will run. It does not discover or certify every possible feature. Advisory is the default; blocking mode remains available under App access & exploration. Existing project-level conversations and the standalone proposal/editor tools are available in Settings → App & access.
+
+## Find sign-in from your repositories
+
+Connect the repositories containing the login screen and authentication code in **Settings → Repositories**. In **App & access**, choose **Sign-in required**. Check the connected repositories and AI connection, then choose **Share & find sign-in**. This authorizes sharing file inventories and relevant source contents with the selected provider for this lookup. Each live source is read at a single commit. Expand the file list to see the revisions, fallback snapshots and gaps.
+
+Review the local page, account and password labels, submit button and the heading, link or button that appears after sign-in. QA Agent asks for missing details. If it finds several screens, choose one. Use **Edit steps** to correct a suggestion or **Set up manually** to skip the model. A one-time code, external single sign-on or a multi-page login requires a compatible test login or a separate approved setup.
+
+Use a dedicated test account. The worker reads `QA_TEST_EMAIL` and `QA_TEST_PASSWORD` locally. Keep the actual credentials out of the UI, repository and prompts. **Share setup with an engineer** prepares a handoff without credentials.
+
+**Approve & verify sign-in** opens the app in a fresh browser. The browser checks the field types and rejects a confirmation that was already visible before submission. A successful check becomes the default for new requests. These setup checks are separate from Coverage and “Run all approved checks”. Previously created regular scenarios keep their existing behavior.
 
 ## Evidence, review and recheck
 

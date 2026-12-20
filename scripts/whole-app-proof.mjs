@@ -9,7 +9,7 @@ const [base, target, artifactDir] = process.argv.slice(2);
 const workerDir = fileURLToPath(new URL('../worker/', import.meta.url));
 const browser = await chromium.launch();
 const worker = spawn(process.execPath, ['--import','tsx','src/index.ts'], {cwd:workerDir,
-  env:{...process.env, QA_API_BASE_URL:base, QA_WORKER_TOKEN:'worker', QA_ALLOWED_ORIGINS:target, QA_ARTIFACT_DIR:artifactDir, QA_FIXTURE_CONFIG:''},
+  env:{...process.env, QA_API_BASE_URL:base, QA_WORKER_TOKEN:'worker', QA_TEST_EMAIL:'buyer@example.test', QA_TEST_PASSWORD:'sample-only', QA_ALLOWED_ORIGINS:target, QA_ARTIFACT_DIR:artifactDir, QA_FIXTURE_CONFIG:''},
   stdio:['ignore','inherit','inherit'],
 });
 const exited = once(worker,'exit');
@@ -18,9 +18,9 @@ page.setDefaultTimeout(15000);
 async function checkLayout(name) {
   await page.evaluate(() => document.fonts.ready);
   const original = page.viewportSize();
-  for (const size of [original,{width:390,height:844},...(['menu','history','repositories','settings','sign-in','access','repo-form'].includes(name) ? [{width:320,height:640}] : [])]) {
+  for (const size of [original,{width:390,height:844},...(['menu','history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name) ? [{width:320,height:640}] : [])]) {
     await page.setViewportSize(size);
-    if (['history','repositories','settings','sign-in','access','repo-form'].includes(name)) {
+    if (['history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name)) {
       await page.evaluate(()=>window.scrollTo(0,0));
     } else if (name==='answer') {
       await page.getByText(/Only the recorded checks are covered/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
@@ -297,6 +297,44 @@ try {
   assert.equal(await page.getByLabel('GitHub token').inputValue(),'');
   assert.equal(await page.getByLabel('File selection').inputValue(),'agent');
   await page.getByRole('button',{name:'Close repository form'}).click();
+  await page.getByRole('button',{name:'App & access',exact:true}).click();
+  const privateMode = page.getByRole('radio',{name:/Sign-in required/});
+  await privateMode.check();
+  const findSignIn = page.getByRole('button',{name:'Share & find sign-in'});
+  await findSignIn.waitFor();
+  await checkLayout('sign-in-source');
+  const approval = page.getByRole('button',{name:'Approve & verify sign-in'});
+  const signInPath = '**/access/sign-in';
+  let writes = 0;
+  page.on('request', r=>{if (r.url().endsWith('/access/verify-sign-in')) writes++});
+  // Exercise missing evidence independently of the provider fixture.
+  await page.route(signInPath, async route => {
+    const response=await route.fetch();
+    const body=await response.json();
+    body.options[0].success_role='';
+    body.options[0].success_name='';
+    await route.fulfill({response,json:body});
+  },{times:1});
+  await findSignIn.click();
+  await page.getByText('1 detail is missing').waitFor();
+  assert.equal(await page.locator('.access-fields input').count(),1);
+  assert.equal(await approval.count(),0);
+  await checkLayout('sign-in-question');
+  await page.getByRole('textbox',{name:'Heading visible after sign-in'}).fill('My orders');
+  await page.getByRole('button',{name:'Review sign-in check'}).click();
+  await approval.waitFor();
+  await page.getByRole('button',{name:'Start over',exact:true}).click();
+  await findSignIn.click();
+  await approval.waitFor();
+  await page.getByText('Account email',{exact:true}).waitFor();
+  assert.equal(await page.locator('.access-fields input').count(),0);
+  assert.equal(writes,0);
+  await checkLayout('sign-in-review');
+  await approval.click();
+  await page.getByRole('heading',{name:'Browser access verified'}).waitFor({timeout:30000});
+  assert.equal(writes,1);
+  await checkLayout('sign-in-verified');
+  await page.getByRole('button',{name:'Repositories',exact:true}).click();
   await frontend.getByText('More actions').click();
   await frontend.getByRole('button',{name:'Forget saved access for shop/frontend'}).click();
   await frontend.getByText('GitHub · No saved token').waitFor();
@@ -308,10 +346,11 @@ try {
   await connect.waitFor();
   assert.equal(await page.getByLabel('GitHub repository').inputValue(),'','The empty project starts with a clean form');
   await page.getByRole('button',{name:'App & access',exact:true}).click();
-  const privateMode = page.getByRole('radio',{name:/Sign-in required/});
   await privateMode.waitFor();
   await checkLayout('access');
-  await privateMode.check();
+  await page.getByRole('button',{name:'Find a new sign-in'}).click();
+  await page.locator('.access-guide').getByRole('button',{name:'Connect a repository'}).waitFor();
+  await page.getByRole('button',{name:'Set up manually'}).click();
   await page.getByRole('textbox',{name:'Heading visible after sign-in'}).waitFor();
   assert.equal(await page.getByRole('button',{name:/Verify .*save default/}).count(),0);
   await checkLayout('sign-in');
