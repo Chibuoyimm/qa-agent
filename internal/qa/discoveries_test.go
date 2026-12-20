@@ -259,3 +259,85 @@ func TestVerificationFinishesWithoutTheClientAndHonorsLatestIntent(t *testing.T)
 		t.Fatalf("last verified access: %+v %v", access, err)
 	}
 }
+
+func TestReviewedSignInOnlyChangesAccessAfterSuccessfulVerification(t *testing.T) {
+	store, _ := testStore(t)
+	ctx := context.Background()
+	project, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Sign in", BaseURL: "http://localhost:4174"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := qa.SignInInput{Target: project.BaseURL, Path: "/login", Identifier: "Account email", Password: "Password", Submit: "Continue", SuccessRole: "link", SuccessName: "View orders"}
+	if _, err = store.VerifySignIn(ctx, project.ID, in); !errors.Is(err, qa.ErrInvalid) {
+		t.Fatal("unapproved setup", err)
+	}
+	in.Approved = true
+	for _, change := range []func(*qa.SignInInput){
+		func(d *qa.SignInInput) { d.Path = "//offsite" },
+		func(d *qa.SignInInput) { d.Password = d.Identifier },
+		func(d *qa.SignInInput) { d.SuccessRole = "textbox" },
+		func(d *qa.SignInInput) { d.SuccessRole = "button"; d.SuccessName = d.Submit },
+		func(d *qa.SignInInput) { d.SuccessName = "" },
+	} {
+		bad := in
+		change(&bad)
+		if _, err = store.VerifySignIn(ctx, project.ID, bad); !errors.Is(err, qa.ErrInvalid) {
+			t.Fatalf("invalid setup accepted: %v", err)
+		}
+	}
+	wrong := in
+	wrong.Target = "http://localhost:4175"
+	if _, err = store.VerifySignIn(ctx, project.ID, wrong); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal(err)
+	}
+	start := func() (qa.Discovery, string) {
+		t.Helper()
+		job, err := store.VerifySignIn(ctx, project.ID, in)
+		if err != nil || job.SetupScenario == nil {
+			t.Fatal(err)
+		}
+		claimed, lease, _, ok, err := store.ClaimDiscovery(ctx, "sign-in")
+		if err != nil || !ok || claimed.ID != job.ID {
+			t.Fatal(err)
+		}
+		steps := claimed.SetupScenario.Steps
+		if len(steps) != 5 || *steps[1].SecretEnv != "QA_TEST_EMAIL" || *steps[2].SecretEnv != "QA_TEST_PASSWORD" || steps[1].Value != nil || steps[2].Value != nil || steps[4].Locator.Name != in.SuccessName {
+			t.Fatalf("unexpected template: %+v", steps)
+		}
+		return job, lease
+	}
+	first, lease := start()
+	access, err := store.GetVerifiedAccess(ctx, project.ID)
+	if err != nil || access.DiscoveryID != "" || access.RequestedSetup != first.SetupScenario.ID {
+		t.Fatal(access, err)
+	}
+	if _, err = store.CompleteDiscovery(ctx, first.ID, qa.CompleteDiscoveryInput{LeaseToken: lease, Result: discoveryResult()}); err != nil {
+		t.Fatal(err)
+	}
+	in.SuccessName = "Other page"
+	second, lease := start()
+	if _, err = store.CompleteDiscovery(ctx, second.ID, qa.CompleteDiscoveryInput{LeaseToken: lease, Error: "Control unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	access, err = store.GetVerifiedAccess(ctx, project.ID)
+	if err != nil || access.DiscoveryID != first.ID || access.RequestedSetup != second.SetupScenario.ID || access.SetupScenarioID != first.SetupScenario.ID {
+		t.Fatal(access, err)
+	}
+	choices, err := store.SignIns(ctx, project.ID, access.RequestedSetup)
+	if err != nil || len(choices) != 2 {
+		t.Fatal(choices, err)
+	}
+	retry, lease := start()
+	if retry.SetupScenario.ID != second.SetupScenario.ID {
+		t.Fatal("retry duplicated sign-in")
+	}
+	if _, err = store.CompleteDiscovery(ctx, retry.ID, qa.CompleteDiscoveryInput{LeaseToken: lease, Error: "Control unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	if checks, err := store.ListScenarios(ctx, project.ID); err != nil || len(checks) != 0 {
+		t.Fatal("access leaked into product checks", checks, err)
+	}
+	if _, err := store.CreateRun(ctx, project.ID, qa.RunInput{Mode: "advisory", ScenarioIDs: []string{first.SetupScenario.ID}}); err == nil {
+		t.Fatal("setup used as a release check")
+	}
+}

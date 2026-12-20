@@ -54,6 +54,8 @@ func (a *API) Handler() http.Handler {
 		}{Status: "ok"})
 	})
 
+	mux.Handle("POST /api/projects/{id}/access/verify-sign-in", a.authorize(a.apiToken, a.verifySignIn))
+	mux.Handle("POST /api/projects/{id}/access/sign-in", a.authorize(a.apiToken, a.findSignIn))
 	mux.Handle("GET /api/projects/{id}/access", a.authorize(a.apiToken, a.getVerifiedAccess))
 	mux.Handle("POST /api/projects/{id}/access", a.authorize(a.apiToken, a.saveVerifiedAccess))
 	mux.Handle("GET /api/projects/{id}/journeys", a.authorize(a.apiToken, a.listJourneys))
@@ -122,7 +124,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/worker/discoveries/{id}/complete", a.authorize(a.workerToken, a.completeDiscovery))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deadline := 25 * time.Second
-		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/proposals") || strings.HasSuffix(r.URL.Path, "/chat") || strings.Contains(r.URL.Path, "/source-surveys/")) {
+		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/proposals") || strings.HasSuffix(r.URL.Path, "/access/sign-in") || strings.HasSuffix(r.URL.Path, "/chat") || strings.Contains(r.URL.Path, "/source-surveys/")) {
 			deadline = 370 * time.Second
 			if strings.Contains(r.URL.Path, "/tasks/") && strings.HasSuffix(r.URL.Path, "/chat") {
 				deadline = qa.SetupResolutionTimeout + 5*time.Second

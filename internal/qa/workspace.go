@@ -570,7 +570,7 @@ func (s *Store) CoverageForTarget(ctx context.Context, projectID, target string)
 
 // Assigning a journey changes organization, never a frozen run definition.
 func (s *Store) AssignJourney(ctx context.Context, projectID, scenarioID, journeyID string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE scenarios SET journey_id=$3 WHERE id=$1 AND project_id=$2 AND EXISTS(SELECT 1 FROM journeys WHERE id=$3 AND project_id=$2)`, scenarioID, projectID, journeyID)
+	tag, err := s.db.Exec(ctx, `UPDATE scenarios SET journey_id=$3 WHERE id=$1 AND project_id=$2 AND NOT access_only AND EXISTS(SELECT 1 FROM journeys WHERE id=$3 AND project_id=$2)`, scenarioID, projectID, journeyID)
 	if err != nil {
 		return err
 	}

@@ -304,9 +304,6 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 		source.Commit = inventory.CommitSHA
 		repo.Ref = source.Commit
 
-		if len(inventory.Files) == 0 {
-			return source, "", nil
-		}
 		in.Prompt = goal
 		if len(in.Prompt) > 4000 {
 			in.Prompt = strings.ToValidUTF8(in.Prompt[:4000], "")
@@ -319,13 +316,16 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 			ranked = append(ranked, f.Path)
 			cost += f.Size + len(f.Path) + 20
 		}
-		if cost > budget || focused {
+		if cost > budget || focused || in.SignIn {
 			selected, err := a.planner.SelectFiles(ctx, in, key, inventory)
 			if err != nil && !errors.Is(err, planner.ErrFileSelection) {
 				return source, "", err
 			}
 			if len(selected.Paths) > 0 {
 				ranked = selected.Paths
+			} else if in.SignIn && err == nil {
+				source.Note = "No sign-in files identified."
+				return source, "", nil
 			} else {
 				// Even an invalid AI selection can be recovered using actual inventory paths.
 				ranks := map[string]int{}
@@ -359,12 +359,21 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 		if err != nil {
 			return source, "", err
 		}
+		skipped := len(paths) < len(ranked)
 		for _, b := range batches {
-			part, _, err := a.repositories.ReadSurveyBatch(ctx, repo, token, b)
+			part, excluded, err := a.repositories.ReadSurveyBatch(ctx, repo, token, b)
 			if err != nil {
+				if in.SignIn && ctx.Err() == nil && !errors.Is(err, repository.ErrBusy) {
+					skipped = true
+					continue
+				}
 				return source, "", err
 			}
+			skipped = skipped || excluded > 0
 			files = append(files, part...)
+		}
+		if skipped && in.SignIn {
+			source.Note = "Some selected files were unavailable, excluded or too large to read."
 		}
 	}
 	var body strings.Builder
@@ -375,7 +384,7 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 		}
 	}
 	text := body.String()
-	if len(text) > 24_000 && !focused {
+	if len(text) > 24_000 && !focused && !in.SignIn {
 		evidence, err := a.planner.SetupEvidence(ctx, in, key, root.Repository, goal, text)
 		if err != nil {
 			return source, "", err

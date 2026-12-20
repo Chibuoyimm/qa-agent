@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
-import { discover } from '../src/discover.ts';
+import { AccessSetupError, discover } from '../src/discover.ts';
 
 let browser, server, origin;
 let writes = 0, logoutVisits = 0;
@@ -12,6 +12,7 @@ before(async () => {
   server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html');
     if (req.method === 'POST') { writes++; res.end('saved'); return; }
+    if (req.url === '/login') { res.end('<label>Email<input type="email"></label><label>Password<input type="password"></label><h1>Always here</h1><button onclick="document.querySelector(\'h1\').innerText=\'Signed in\'">Continue</button>'); return; }
     if (req.url === '/logout') { logoutVisits++; res.end('signed out'); return; }
     if (req.url === '/write') { res.end('<h1>Write</h1><script>fetch("/mutate", {method:"POST"})</script>'); return; }
     if (req.url === '/next') { res.end('<h1>Orders</h1><div data-testid="revenue">230000</div><a href="/third">Third</a>'); return; }
@@ -81,4 +82,27 @@ test('short setup secrets do not corrupt structured discovery output', async () 
     assert.ok(Array.isArray(result.pages[0].elements));
     assert.equal(browser.contexts().length, 0);
   } finally { delete process.env.QA_TEST_DISCOVERY_CODE; }
+});
+
+test('sign-in rejects false confirmation, checks field types, and keeps browser errors private', async () => {
+  const old = [process.env.QA_TEST_EMAIL, process.env.QA_TEST_PASSWORD];
+  process.env.QA_TEST_EMAIL = 'private-user@example.test';
+  process.env.QA_TEST_PASSWORD = 'private-test-password';
+  const verify = (marker, passwordLabel = 'Password') => run({max_pages:1,setup_scenario:{id:'access',steps:[
+    {action:'navigate',path:'/login'},
+    {action:'fill',locator:{label:'Email'},secret_env:'QA_TEST_EMAIL'},
+    {action:'fill',locator:{label:passwordLabel},secret_env:'QA_TEST_PASSWORD'},
+    {action:'click',locator:{role:'button',name:'Continue'}},
+    {action:'assert_visible',locator:{role:'heading',name:marker}},
+  ]}});
+  try {
+    await assert.rejects(verify('Always here'), err=>err instanceof AccessSetupError && /already visible/.test(err.message));
+    await assert.rejects(verify('Signed in','Email'), err=>err instanceof AccessSetupError && /password field/.test(err.message) && !err.message.includes('private-'));
+    assert.equal((await verify('Signed in')).pages.length,1);
+    assert.equal(browser.contexts().length,0);
+  } finally {
+    for (const [i,key] of ['QA_TEST_EMAIL','QA_TEST_PASSWORD'].entries()) {
+      if (old[i] === undefined) delete process.env[key]; else process.env[key]=old[i];
+    }
+  }
 });

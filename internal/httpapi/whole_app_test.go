@@ -27,12 +27,15 @@ func TestWholeApp(t *testing.T) {
 	// Serve the same checkout journey the fixture repositories describe.
 	const checkout = `<a data-testid="checkout" href="/receipt">Place order</a><a data-testid="track" href="/shipment">Track shipment</a>`
 	const receipt = `<strong data-testid="status">Order confirmed</strong>`
+	const login = `<label>Account email<input type="email"></label><label>Password<input type="password"></label><button onclick="document.body.innerHTML='<h1>My orders</h1>'">Continue</button>`
 	const shipment = `<strong data-testid="shipping">Delivered</strong>`
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
 		case "/":
 			fmt.Fprint(w, checkout)
+		case "/login":
+			fmt.Fprint(w, login)
 		case "/shipment":
 			fmt.Fprint(w, shipment)
 		case "/receipt":
@@ -66,7 +69,7 @@ func TestWholeApp(t *testing.T) {
 		}
 		file, contents := "orders.ts", "Orders must show Order confirmed on /receipt. Track shipment shows Delivered on /shipment."+strings.Repeat(" ", 25000)
 		if private {
-			file, contents = "checkout.tsx", checkout+receipt+shipment
+			file, contents = "checkout.tsx", checkout+receipt+shipment+"/login"+login
 		}
 		blob := blobID(contents)
 		const extraFile = "src/shipping.ts"
@@ -119,6 +122,11 @@ func TestWholeApp(t *testing.T) {
 		}
 		var output any
 		switch payload.Text.Format.Name {
+		case "qa_sign_in":
+			if !strings.Contains(payload.Input, "My orders") || !strings.Contains(payload.Input, "orders.ts") || !strings.Contains(payload.Input, "Source index 1") {
+				t.Error("missing sign-in evidence from both repositories")
+			}
+			output = map[string]any{"options": []planner.SignInOption{{Source: 1, Method: "password", Path: "/login", Identifier: "Account email", Password: "Password", Submit: "Continue", SuccessRole: "heading", SuccessName: "My orders"}}}
 		case "qa_journey_setup_evidence":
 			output = map[string]any{"facts": []string{"orders.ts describes guest cancellation"}}
 		case "qa_resolved_journey":
@@ -224,6 +232,23 @@ func TestWholeApp(t *testing.T) {
 	if err != nil || len(roots) != 2 || !roots[1].HasSavedAccess || bytes.Contains(roots[1].Credential, []byte(secret)) {
 		t.Fatal("expected two connections with private read access encrypted")
 	}
+	refs := map[string]string{roots[0].ID: "main", roots[1].ID: "stale"}
+	signIn := map[string]any{"refs": refs, "model": "fixture", "credential_mode": "managed", "consent": false}
+	call("POST", root+"/access/sign-in", "", signIn, 409)
+	refs[roots[1].ID] = "main"
+	call("POST", root+"/access/sign-in", "", signIn, 400)
+	signIn["consent"] = true
+	signIn["context"] = "arbitrary contents"
+	call("POST", root+"/access/sign-in", "", signIn, 400)
+	delete(signIn, "context")
+	lookup := call("POST", root+"/access/sign-in", "", signIn, 200)
+	if !bytes.Contains(lookup, []byte("My orders")) || bytes.Contains(lookup, []byte("Order confirmed")) {
+		t.Fatal("expected sign-in fields without source text")
+	}
+	if jobs, err := store.ListDiscoveries(ctx, project.ID); err != nil || len(jobs) > 0 {
+		t.Fatal("proposing sign-in created a browser job", err)
+	}
+	call("POST", root+"/access/verify-sign-in", "", map[string]any{"approved": true, "target": target.URL, "steps": []string{"click"}}, 400)
 	revisionPath := root + "/repository-sources/" + roots[1].ID + "/revision"
 	call("POST", revisionPath, "", map[string]string{"previous_ref": "main", "ref": strings.Repeat("7", 40)}, 502)
 	call("POST", revisionPath, "", map[string]string{"previous_ref": "main", "ref": sha}, 200)

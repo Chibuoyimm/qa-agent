@@ -122,7 +122,7 @@ func (s *Store) ListScenarios(ctx context.Context, projectID string) ([]Scenario
 		return nil, ErrNotFound
 	}
 	rows, err := s.db.Query(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at,COALESCE(journey_id,''),COALESCE(task_id,'')
-		FROM scenarios WHERE project_id=$1 ORDER BY created_at,id`, projectID)
+		FROM scenarios WHERE project_id=$1 AND NOT access_only ORDER BY created_at,id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func createRunTx(ctx context.Context, tx pgx.Tx, id, projectID, baseURL string, 
 
 func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids []string) ([]Scenario, error) {
 	rows, err := tx.Query(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at,COALESCE(journey_id,''),COALESCE(task_id,'')
-		FROM scenarios WHERE project_id=$1 AND id=ANY($2) FOR SHARE`, projectID, ids)
+		FROM scenarios WHERE project_id=$1 AND NOT access_only AND id=ANY($2) FOR SHARE`, projectID, ids)
 	if err != nil {
 		return nil, err
 	}

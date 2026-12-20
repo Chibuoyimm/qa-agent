@@ -314,7 +314,7 @@ func (s *Store) CreateChatRun(ctx context.Context, projectID string, in ChatRunI
 	}
 	ids := in.ScenarioIDs
 	if in.Action == "all_approved" {
-		rows, err := tx.Query(ctx, `SELECT id FROM scenarios WHERE project_id=$1 AND approved ORDER BY created_at,id LIMIT 51`, projectID)
+		rows, err := tx.Query(ctx, `SELECT id FROM scenarios WHERE project_id=$1 AND approved AND NOT access_only ORDER BY created_at,id LIMIT 51`, projectID)
 		if err != nil {
 			return ChatTurn{}, err
 		}

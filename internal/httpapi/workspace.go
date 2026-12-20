@@ -246,7 +246,15 @@ func (a *API) getVerifiedAccess(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, 200, value)
+	signIns, err := a.store.SignIns(r.Context(), r.PathValue("id"), value.RequestedSetup)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, struct {
+		qa.VerifiedAccess
+		SignIns []qa.Scenario `json:"sign_ins,omitempty"`
+	}{value, signIns})
 }
 func (a *API) saveVerifiedAccess(w http.ResponseWriter, r *http.Request) {
 	var in struct {

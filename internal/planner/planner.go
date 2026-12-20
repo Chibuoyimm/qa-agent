@@ -47,6 +47,7 @@ var schemaFile embed.FS
 var setupSchema json.RawMessage
 
 type Input struct {
+	SignIn                bool                `json:"-"`
 	ResolveSetup          bool                `json:"-"`
 	SetupProfiles         []qa.FixtureProfile `json:"-"`
 	AccessRefs            []string            `json:"-"`
@@ -241,7 +242,7 @@ func (p *Planner) Validate(in Input, byokKey string) error {
 	if in.WholeApp && in.SurveyContext {
 		contextLimit = qa.MaxSurveyContextBytes
 	}
-	if in.ResolveSetup {
+	if in.ResolveSetup || in.SignIn {
 		contextLimit = 360_000
 	}
 	if len(strings.TrimSpace(in.Prompt)) == 0 || len(in.Prompt) > 4000 ||
@@ -530,7 +531,7 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 		return "", ErrBusy
 	}
 	deadline := p.deadline
-	if in.Journey || in.WholeApp {
+	if in.Journey || in.WholeApp || in.SignIn {
 		deadline *= 4
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, deadline)

@@ -1,4 +1,4 @@
-import type { Browser } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { openGuardedPage } from './browser-context.js';
 import { executeSteps } from './execute.js';
 import { parseScenario, parseLocator, validateBaseUrl, type Scenario, type ElementLocator } from './contract.js';
@@ -15,6 +15,45 @@ export type PageObservation = {
 };
 export type DiscoveryResult = { pages: PageObservation[]; limited: boolean; warnings: string[] };
 
+// Only fixed descriptions may leave the worker. Playwright errors can contain
+// account values, HTML, and private URLs.
+export class AccessSetupError extends Error {}
+
+async function runSetup(page: Page, setup: Scenario, base: URL, signal: AbortSignal) {
+  const [screen, identifier, password, submit, success] = setup.steps;
+  if (setup.steps.length !== 5 || screen.action !== 'navigate' || identifier.secret_env !== 'QA_TEST_EMAIL' ||
+      password.secret_env !== 'QA_TEST_PASSWORD' || submit.action !== 'click' || success.action !== 'assert_visible') {
+    await executeSteps(page, setup, base, signal);
+    return;
+  }
+  const instructions = [
+    'The sign-in page could not open. Check the page path and whether the test app is running.',
+    'The account field could not be filled. Check its label on the sign-in page.',
+    'The password field could not be filled. Check its label and input type.',
+    'The sign-in button could not be clicked. Check its name and whether the form is ready.',
+    'The signed-in page did not appear. Check the test account and the control used to confirm sign-in.',
+  ];
+  for (const [index, step] of setup.steps.entries()) {
+    try {
+      if (step === identifier || step === password) {
+        if (new URL(page.url()).origin !== base.origin) throw new AccessSetupError('The sign-in form opened on a different site. Use a same-site test login.');
+        const field = stepLocator(page, step);
+        const type = await field.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: 8000 });
+        if (step === password ? type !== 'password' : !['email','text','tel'].includes(type)) {
+          throw new AccessSetupError(instructions[index]);
+        }
+      }
+      if (step === submit && await stepLocator(page, success).isVisible()) {
+        throw new AccessSetupError('The confirmation is already visible before sign-in. Choose a heading, link or button only visible after signing in.');
+      }
+      await executeSteps(page, { id: setup.id, steps: [step] }, base, signal);
+    } catch (error) {
+      if (error instanceof AccessSetupError) throw error;
+      throw new AccessSetupError(instructions[index]);
+    }
+  }
+}
+
 export function safeDiscoveryPath(path: string): boolean {
   return path.startsWith('/') && !path.startsWith('//') && path.length <= 2048 && !/[?#\\\u0000-\u0020]/.test(path) && !path.includes('..');
 }
@@ -27,7 +66,7 @@ export async function discover(browser: Browser, input: DiscoveryInput, origins:
   const setup = input.setup_scenario ? parseScenario(input.setup_scenario) : undefined;
   if(setup?.steps.some(step=>!['navigate','fill','click','assert_text','assert_visible'].includes(step.action))) throw new Error('Choose a dedicated browser sign-in check instead of a complete journey');
   const secrets = [...new Set(setup?.steps.flatMap(step => step.secret_env ? [process.env[step.secret_env]] : []) ?? [])];
-  if (secrets.some(secret => !secret)) throw new Error('A referenced QA_TEST_ secret is unavailable');
+  if (secrets.some(secret => !secret)) throw new AccessSetupError('A required test account secret is unavailable. Ask an engineer to configure the test account on the browser worker.');
   signal.throwIfAborted();
   const guarded = await openGuardedPage(browser, origins, { viewport: { width: 1280, height: 720 } });
   const { page, context } = guarded;
@@ -37,7 +76,7 @@ export async function discover(browser: Browser, input: DiscoveryInput, origins:
   combined.addEventListener('abort', stop, { once: true });
   try {
     combined.throwIfAborted();
-    if (setup) await executeSteps(page, setup, base, combined);
+    if (setup) await runSetup(page, setup, base, combined);
     if (guarded.violation()) throw new Error(guarded.violation());
     guarded.restrictToReads();
     const queue = [input.start_path];

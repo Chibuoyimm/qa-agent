@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { parseAllowedOrigins, parseClaim, safePart, validateBaseUrl, type Claim, type ScenarioResult } from './contract.js';
 import { loadFixtures } from './fixtures.js';
-import { discover, parseDiscoveryClaim, type DiscoveryClaim, type DiscoveryResult } from './discover.js';
+import { AccessSetupError, discover, parseDiscoveryClaim, type DiscoveryClaim, type DiscoveryResult } from './discover.js';
 import { errorResult, executeScenario } from './execute.js';
 
 const POLL_MS = 2000;
@@ -143,9 +143,11 @@ async function processDiscovery(claimed: DiscoveryClaim): Promise<void> {
     validateBaseUrl(job.base_url, allowedOrigins);
     browser = await chromium.launch({ headless: true });
     result = await discover(browser, job, allowedOrigins, signal);
-  } catch {
-    // Browser exceptions may include page text, URLs, or credentials. Never forward them.
-    error = signal.aborted ? 'Discovery was interrupted or exceeded its time limit' : 'Browser discovery could not complete; check target availability, setup credentials, and permitted browser features';
+  } catch (reason) {
+    // Never forward raw browser exceptions, page text, URLs, or credentials.
+    error = signal.aborted ? 'Discovery was interrupted or exceeded its time limit'
+      : reason instanceof AccessSetupError ? reason.message
+      : 'The browser could not explore the app. Check the test URL and permitted browser features.';
   } finally {
     clearInterval(timer);
     if (heartbeat) await heartbeat;
