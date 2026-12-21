@@ -120,6 +120,7 @@ func TestWholeApp(t *testing.T) {
 	scenario := qa.ScenarioInput{Name: "Place an order and see its confirmation", ExpectedOutcome: "The receipt says Order confirmed.", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "click", TestID: "checkout"}, {Action: "assert_text", TestID: "status", Value: &value}}}
 	delivery := "Delivered"
 	tracking := qa.ScenarioInput{Name: "Track delivery", ExpectedOutcome: "The shipment is Delivered.", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "click", TestID: "track"}, {Action: "assert_text", TestID: "shipping", Value: &delivery}}}
+	var screenReviews atomic.Int32
 	model, err := planner.New("fixture", "managed", transportFunc(func(r *http.Request) (*http.Response, error) {
 		var payload struct {
 			Input json.RawMessage
@@ -146,6 +147,15 @@ func TestWholeApp(t *testing.T) {
 		case "qa_screen_review":
 			if bytes.Count(payload.Input, []byte("data:image/png;base64,")) != 1 || bytes.Contains(payload.Input, []byte("checkout.tsx")) {
 				return nil, fmt.Errorf("expected only one selected preview")
+			}
+			if screenReviews.Add(1) > 1 {
+				output = qa.ScreenAssessment{
+					ScreenLabels: []string{"City validation"},
+					Findings: []qa.ScreenFinding{{Screen: 1, Category: "feedback", Priority: "low",
+						Title: "The city error appears below Save", Observation: "The message comes after the action.",
+						Impact: "Readers may miss which field needs attention.", Suggestion: "Move the message beside City."}},
+				}
+				break
 			}
 			output = qa.ScreenAssessment{
 				ScreenLabels: []string{"Order confirmation"},
@@ -440,9 +450,13 @@ func TestWholeApp(t *testing.T) {
 	delete(input, "context")
 	if os.Getenv("QA_VERIFY_WHOLE_APP_BROWSER") == "1" {
 		t.Run("browser approval and worker execution", func(t *testing.T) {
+			startScreenReviewer(t, service)
 			cmd := exec.CommandContext(t.Context(), "node", "../../scripts/whole-app-proof.mjs", server.URL, target.URL, service.ArtifactDirectory)
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("browser verification: %v\n%s", err, output)
+			}
+			if got := screenReviews.Load(); got != 3 {
+				t.Fatalf("expected one manual review and two automatic reviews, got %d", got)
 			}
 		})
 	}

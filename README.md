@@ -44,7 +44,7 @@ Set `QA_ARTIFACT_DIR` to the same absolute directory for API and worker so brows
 
 **Results** also shows [UX notes](docs/chat.md#ux-notes-on-error-messages) when the browser spots developer-facing error messages. A check can pass and still suggest clearer wording. These local observations leave the release decision unchanged.
 
-For a broader [visual UX review](docs/testing-workspace.md#visual-ux-review), open a finished report and choose **Choose screens**. Inspect the masked previews, remove sensitive images and pick a model that accepts images. Sending the selection uses that connection. Each suggestion links to the screen and browser step that prompted it. Browser checks never send screens to a model on their own.
+[Visual UX reviews](docs/testing-workspace.md#visual-ux-review) are manual by default. Open **Results → Choose screens** to inspect masked previews and send a selection. To review each new run automatically, open **Settings → AI connections → Set up automatic reviews** for the project. Pick an image-capable model and confirm. Each review uses the selected connection and can send up to 12 masked screenshots. Names and other sensitive page content can remain visible. Use a test environment with safe data.
 
 ## Release pipelines
 

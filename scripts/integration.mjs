@@ -98,6 +98,7 @@ try {
   });
   observations.push({name:'Empty project to connected frontend and backend, source discovery, one reviewed plan and two passing browser journeys',status:'passed'});
   observations.push({name:'Selected masked screen reviewed with a model fixture, linked to the correct browser step and included in the saved explanation without changing the gate',status:'passed'});
+  observations.push({name:'Automatic UX review opted in for a project, saved for an unattended browser run and recheck, then disabled without altering previous reports',status:'passed'});
   observations.push({name:'Technical error copy produces a UX note without blocking a pass. Clearer copy removes it on recheck and preserves the original evidence.',status:'passed'});
   let server = await start('api', resolve(evidence, 'server'), [], env);
   const good = await start('sample-healthy', process.execPath, ['sample/server.js'], { ...env, PORT: String(goodPort), QA_SAMPLE_DEFECT: '0' });
@@ -329,6 +330,8 @@ try {
     const releaseDetails = page.getByRole('region', { name: 'Release details', exact: true });
     await releaseDetails.getByRole('heading', { name: 'faulty-deployment', exact: true }).waitFor();
     await releaseDetails.getByRole('link', { name: badURL, exact: true }).waitFor();
+    assert.equal(await releaseDetails.getByRole('link', {name:'Open results and UX review'}).getAttribute('href'),
+      `#/results?project=${badRelease.project_id}&run=${badRelease.run.id}`);
     assert.equal(await releaseDetails.getByText(sourceRevision, { exact: true }).count(), 2, 'Both full source revisions are visible');
     await releaseDetails.locator('details').first().locator('summary').click();
     await releaseDetails.getByText(badRelease.run.results[0].message, { exact: true }).waitFor();

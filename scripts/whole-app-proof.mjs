@@ -18,10 +18,12 @@ page.setDefaultTimeout(15000);
 async function checkLayout(name) {
   await page.evaluate(() => document.fonts.ready);
   const original = page.viewportSize();
-  for (const size of [original,{width:390,height:844},...(['menu','history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name) ? [{width:320,height:640}] : [])]) {
+  for (const size of [original,{width:390,height:844},...(name.startsWith('automatic-') || ['menu','history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name) ? [{width:320,height:640}] : [])]) {
     await page.setViewportSize(size);
     if (['history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name)) {
       await page.evaluate(()=>window.scrollTo(0,0));
+    } else if (name.startsWith('automatic-')) {
+      await page.getByRole('region',{name:'Automatic UX reviews'}).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name==='answer') {
       await page.getByText(/Only the recorded checks are covered/).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name==='prepare') {
@@ -40,7 +42,7 @@ async function checkLayout(name) {
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(width <= size.width + 1, name+' overflows at '+size.width+'px ('+width+'px)');
     if (process.env.QA_UX_EVIDENCE) {
-      await page.screenshot({fullPage:['repositories','history','sign-in','access','settings','repo-form'].includes(name),path:process.env.QA_UX_EVIDENCE+'/'+name+'-'+size.width+'.png'});
+      await page.screenshot({animations:'disabled',fullPage:['repositories','history','sign-in','access','settings','repo-form'].includes(name),path:process.env.QA_UX_EVIDENCE+'/'+name+'-'+size.width+'.png'});
     }
   }
   await page.setViewportSize(original);
@@ -401,6 +403,65 @@ try {
   await notes.getByRole('button',{name:'Open final screenshot'}).click();
   await notes.locator('img').evaluate(img=>img.decode());
   await checkLayout('ux-note');
+  const automatic = page.getByRole('region',{name:'Automatic UX reviews'});
+  const setUp = automatic.getByRole('button',{name:'Set up automatic reviews'});
+  const enable = automatic.getByRole('button',{name:'Turn on automatic reviews'});
+  const disable = automatic.getByRole('button',{name:'Turn off automatic reviews'});
+  const getRun = async id => {
+    const response = await fetch(`${base}/api/runs/${id}`,{headers:{authorization:'Bearer operator'}});
+    assert.ok(response.ok);
+    return response.json();
+  };
+  const finished = async id => {
+    const until = Date.now()+30000;
+    while (Date.now()<until) {
+      const run = await getRun(id);
+      if (!['queued','running'].includes(run.status) && run.screen_reviews?.[0]?.status !== 'pending') return run;
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.fail('Run did not finish');
+  };
+  await setUp.click();
+  await automatic.getByText(/Names and other page text/).waitFor();
+  await checkLayout('automatic-inline');
+  await automatic.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('navigation').getByRole('button',{name:'Settings'}).click();
+  await page.getByRole('button',{name:'AI connections',exact:true}).click();
+  await setUp.click();
+  await automatic.getByText(/up to 12 masked screenshots/).waitFor();
+  assert.equal(await automatic.getByRole('combobox',{name:'Connection',exact:true}).locator('option').count(),1);
+  assert.equal(await automatic.getByRole('combobox',{name:'Review model',exact:true}).inputValue(),'fixture');
+  assert.ok(await enable.isEnabled());
+  await checkLayout('automatic-setup');
+  // Simulate losing the reply after saving. The UI should read the real
+  // state back, without a second write or an incorrect "Off" indicator.
+  let settingsWrites = 0;
+  const policyURL = `**/api/projects/${project}/screen-review-settings`;
+  await page.route(policyURL,async route=>{
+    if (route.request().method()!=='PUT') return route.continue();
+    settingsWrites++;
+    const response = await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+  });
+  await enable.click();
+  await disable.waitFor();
+  await page.unroute(policyURL);
+  assert.equal(settingsWrites,1);
+  await checkLayout('automatic-on');
+  // The operator can leave before the next run even starts.
+  await page.getByRole('navigation').getByRole('button',{name:'Test',exact:true}).click();
+  const unattended = await create('runs',{scenario_ids:[address.id],mode:'blocking'});
+  const withReview = await finished(unattended.id);
+  assert.equal(withReview.gate,'pass');
+  assert.equal(withReview.screen_reviews.length,1);
+  const savedReview = withReview.screen_reviews[0];
+  assert.ok(savedReview.automatic);
+  assert.equal(savedReview.status,'completed');
+  assert.deepEqual(savedReview.screen_ids,withReview.results[0].review_screens.map(s=>s.sha256));
+  assert.equal((await getRun(check.id)).screen_reviews,undefined,'no retroactive upload');
+  await page.goto(`${base}/#/results?project=${project}&run=${check.id}`);
+  await disable.waitFor();
   // Change only the test target's wording. Recheck the original frozen steps.
   assert.equal((await fetch(target+'/address',{method:'POST'})).status,204);
   await page.getByRole('button',{name:'Recheck a deployment'}).click();
@@ -408,8 +469,21 @@ try {
   await page.getByRole('button',{name:'View original run'}).waitFor();
   await page.getByText(/Gate passed/).waitFor({timeout:30000});
   assert.equal(await notes.count(),0);
+  await visual.getByText('The city error appears below Save').waitFor();
+  await visual.getByText(/Automatic · 1 finding · 1 screen/).waitFor();
+  await checkLayout('automatic-result');
+  await automatic.getByRole('button',{name:'Change model'}).click();
+  await automatic.getByRole('button',{name:'Cancel'}).click();
+  await disable.click();
+  await setUp.waitFor();
+  const afterOff = await create('runs',{scenario_ids:[address.id],mode:'blocking'});
+  const manual = await finished(afterOff.id);
+  assert.equal(manual.gate,'pass');
+  assert.equal(manual.screen_reviews,undefined);
+  assert.deepEqual((await getRun(unattended.id)).screen_reviews,[savedReview],'turning off keeps previous findings');
   await page.getByRole('button',{name:'View original run'}).click();
   await notes.getByRole('heading',{name:'1 UX note'}).waitFor();
+  await setUp.waitFor();
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));
