@@ -31,6 +31,11 @@ type PriorCheck struct {
 	Steps     []Step `json:"steps,omitempty"`
 	Excerpt   bool   `json:"excerpt,omitempty"`
 	FixtureID string `json:"-"`
+	// Only the redacted excerpt is sent to the provider. The complete
+	// definition stays local so a selected check keeps its exact assertions.
+	Draft     *ScenarioInput `json:"-"`
+	ReuseRef  string         `json:"reuse_ref,omitempty"`
+	StepCount int            `json:"step_count,omitempty"`
 }
 
 func planningTerms(request string) []string {
@@ -69,7 +74,16 @@ func planningTerms(request string) []string {
 // Match the request against approved checks, including their routes and control
 // names. An individual check may have passed even when its overall run failed.
 func (s *Store) PlanningChecks(ctx context.Context, project Project, request string) ([]PriorCheck, error) {
-	terms := planningTerms(request)
+	return s.planningChecks(ctx, project, planningTerms(request), false)
+}
+
+// A whole-app request has no keyword filter, even when the prompt mentions
+// particular features. Prefer the latest revision of each named check.
+func (s *Store) WholeAppChecks(ctx context.Context, project Project) ([]PriorCheck, error) {
+	return s.planningChecks(ctx, project, []string{}, true)
+}
+
+func (s *Store) planningChecks(ctx context.Context, project Project, terms []string, whole bool) ([]PriorCheck, error) {
 	rows, err := s.db.Query(ctx, `WITH recent AS (
 		SELECT results,created_at,id FROM runs
 		WHERE project_id=$1 AND base_url=$2 AND status IN ('passed','failed','blocked','error')
@@ -78,19 +92,28 @@ func (s *Store) PlanningChecks(ctx context.Context, project Project, request str
 		SELECT DISTINCT ON (r.scenario_id) r.scenario_id,r.status
 		FROM recent CROSS JOIN LATERAL jsonb_to_recordset(results) AS r(scenario_id text,status text)
 		ORDER BY r.scenario_id,created_at DESC,id DESC
+	), eligible AS (
+		SELECT DISTINCT ON (CASE WHEN $4 THEN lower(s.name) ELSE s.id END)
+			s.id,s.name,s.description,s.expected_outcome,s.steps,s.created_at,latest.status
+		FROM scenarios s LEFT JOIN latest ON latest.scenario_id=s.id
+		WHERE s.project_id=$1 AND s.approved AND NOT s.access_only
+			AND (NOT $4 OR s.task_id IS NULL OR EXISTS (
+				SELECT FROM task_approvals a WHERE a.task_id=s.task_id AND a.scenario_ids ? s.id
+					AND (a.base_url=$2 OR (a.base_url IS NULL AND latest.scenario_id IS NOT NULL))
+			))
+		ORDER BY CASE WHEN $4 THEN lower(s.name) ELSE s.id END,s.created_at DESC,s.id
 	)
-	SELECT s.name, s.expected_outcome, s.steps, COALESCE(latest.status,'')
-	FROM scenarios s LEFT JOIN latest ON latest.scenario_id=s.id
+	SELECT s.name, s.description, s.expected_outcome, s.steps, COALESCE(s.status,'')
+	FROM eligible s
 	CROSS JOIN LATERAL (
 		SELECT count(*) AS matches FROM unnest($3::text[]) w
 		WHERE strpos(lower(s.name || ' ' || s.expected_outcome),w)>0
 			OR EXISTS (SELECT FROM jsonb_array_elements(s.steps) step
 				WHERE strpos(lower(concat_ws(' ',step->>'path',step->>'test_id',step->'locator'->>'name',step->'locator'->>'label')),w)>0)
 	) score
-	WHERE s.project_id=$1 AND s.approved AND NOT s.access_only
-		AND (matches>0 OR cardinality($3::text[])=0)
-	ORDER BY matches DESC, (latest.status='passed') DESC NULLS LAST, s.created_at DESC, s.id
-	LIMIT 12`, project.ID, project.BaseURL, terms)
+	WHERE matches>0 OR cardinality($3::text[])=0
+	ORDER BY matches DESC, (s.status='passed') DESC NULLS LAST, s.created_at DESC, s.id
+	LIMIT CASE WHEN $4 THEN 50 ELSE 12 END`, project.ID, project.BaseURL, terms, whole)
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +121,13 @@ func (s *Store) PlanningChecks(ctx context.Context, project Project, request str
 	var checks []PriorCheck
 	for rows.Next() {
 		var check PriorCheck
-		if err := rows.Scan(&check.Name, &check.Outcome, &check.Steps, &check.Status); err != nil {
+		var description string
+		if err := rows.Scan(&check.Name, &description, &check.Outcome, &check.Steps, &check.Status); err != nil {
 			return nil, err
+		}
+		if whole {
+			check.StepCount = len(check.Steps)
+			check.Draft = &ScenarioInput{Name: check.Name, Description: description, ExpectedOutcome: check.Outcome, Steps: slices.Clone(check.Steps)}
 		}
 		if len(check.Steps) > 0 && check.Steps[0].Action == "prepare_fixture" && check.Steps[0].Value != nil {
 			check.FixtureID = *check.Steps[0].Value

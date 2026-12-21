@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -250,7 +251,6 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	var journeyRefs map[string]bool
 	in.Evidence.BrowserUnavailable = browserUnavailable
 	if err := a.addProjectEvidence(r.Context(), projectID, &in, focus); err != nil {
 		planningErr = err
@@ -258,8 +258,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.WholeApp {
-		in.Context, journeyRefs, err = wholeAppContext(in.Context, surveys)
-		in.SurveyContext = true
+		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys)
 		if err != nil {
 			planningErr = err
 			a.fail(w, err)
@@ -272,7 +271,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result qa.Proposal
-	if in.WholeApp && len(journeyRefs) == 0 {
+	if in.WholeApp && len(in.SurveyRefs) == 0 {
 		hash := sha256.Sum256([]byte(in.Context))
 		result = qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: []qa.ScenarioInput{}, Questions: []string{}, SetupActions: []string{"source"}, Assumptions: []string{}, WholeApp: &qa.WholeAppPlan{Coverage: [][]string{}}}
 	} else if in.WholeApp {
@@ -286,11 +285,6 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.WholeApp {
-		if err := validateWholeAppCoverage(result.WholeApp, journeyRefs); err != nil {
-			planningErr = err
-			a.fail(w, err)
-			return
-		}
 		result.WholeApp.Sources = surveys
 		separateSetup(&result)
 	}
@@ -401,8 +395,20 @@ func chatContext(appContext string, turns []qa.ChatTurn) (string, error) {
 			continue
 		}
 		entry := historyTurn{Request: turn.Prompt, Scenarios: turn.Proposal.Scenarios, Questions: turn.Proposal.Questions, Assumptions: turn.Proposal.Assumptions}
+		reused := 0
 		if turn.Proposal.WholeApp != nil {
 			entry.NeedsSetup = turn.Proposal.WholeApp.NeedsSetup
+			reused = turn.Proposal.WholeApp.ReusedChecks
+		} else if turn.Proposal.SavedFlowID != "" && turn.Proposal.FlowVersion != turn.ID {
+			// Saved copies can contain the same local steps as a whole-app draft.
+			reused = len(entry.Scenarios)
+		}
+		if reused > 0 {
+			entry.Scenarios = slices.Clone(entry.Scenarios)
+			for i := range min(reused, len(entry.Scenarios)) {
+				entry.Scenarios[i].Description = ""
+				entry.Scenarios[i].Steps = nil
+			}
 		}
 		raw, err := json.Marshal(entry)
 		if err != nil {

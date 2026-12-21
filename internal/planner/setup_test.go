@@ -139,3 +139,66 @@ func TestFocusedSetupWithoutTechnicalQuestions(t *testing.T) {
 		}
 	}
 }
+
+func TestWholeAppReuseRequiresCurrentSetupAndValidReferences(t *testing.T) {
+	var output string
+	p, err := New("test-model", "managed", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return providerReply("completed", output), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := validInput("managed")
+	in.WholeApp, in.Evidence = true, &qa.PlanEvidence{}
+	in.SurveyRefs = map[string]bool{"R2.J1": true}
+	profile, ref := "buyers", "QA_TEST_BUYER"
+	check := qa.ScenarioInput{Name: "Checkout", ExpectedOutcome: "Receipt opens", Approved: true, Steps: []qa.Step{
+		{Action: "prepare_fixture", Value: &profile}, {Action: "fill", TestID: "buyer", SecretEnv: &ref},
+		{Action: "assert_path", Path: "/receipt"}, {Action: "cleanup_fixture", Value: &profile},
+	}}
+	if in.CanReuse(check) {
+		t.Fatal("retired profile was eligible")
+	}
+	in.SetupProfiles = []qa.FixtureProfile{{ID: profile, SecretRefs: []string{"QA_TEST_REPLACEMENT"}}}
+	if in.CanReuse(check) {
+		t.Fatal("retired credential was eligible")
+	}
+	in.SetupProfiles[0].SecretRefs = []string{ref}
+	in.FixtureID = "another"
+	if in.CanReuse(check) {
+		t.Fatal("explicit selection ignored")
+	}
+	in.FixtureID = ""
+	if !in.CanReuse(check) {
+		t.Fatal("currently available profile was not offered")
+	}
+	in.ReusableChecks = map[string]qa.ScenarioInput{"C1": check}
+	const item = `{"check_ref":"C1","source_refs":["R2.J1"]}`
+	const rest = `],"scenarios":[],"coverage":[],"needs_setup":[],"questions":[],"assumptions":[]}`
+	for _, invalid := range []string{
+		`{"check_ref":"C2","source_refs":["R2.J1"]}`,
+		`{"check_ref":"C1","source_refs":[]}`,
+		`{"check_ref":"C1","source_refs":["R1.J1234"]}`,
+		`{"check_ref":"C1","source_refs":["R2.J1","R2.J1"]}`,
+		`{"check_ref":"C1","source_refs":["R2.J1"],"expected_outcome":"Different"}`,
+		item + "," + item,
+	} {
+		output = `{"reuse":[` + invalid + rest
+		if _, err := p.Propose(t.Context(), in, ""); !errors.Is(err, ErrInvalidPlan) {
+			t.Fatalf("invalid reuse %s: %v", invalid, err)
+		}
+	}
+	output = `{"reuse":[` + item + `],"scenarios":[{"name":" checkout ","expected_outcome":"Receipt opens","steps":[{"action":"assert_path","path":"/receipt"}]}],"coverage":[["R2.J1"]],"needs_setup":[],"questions":[],"assumptions":[]}`
+	if _, err := p.Propose(t.Context(), in, ""); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatal("accepted a duplicate new scenario for a reused check")
+	}
+	output = `{"reuse":[` + item + rest
+	result, err := p.Propose(t.Context(), in, "")
+	if err != nil || len(result.Scenarios) != 1 || result.Scenarios[0].Approved || result.WholeApp.ReusedChecks != 1 {
+		t.Fatalf("expected a review-only plan using the original check: %v", err)
+	}
+	in.WholeApp = false
+	if _, err := p.Propose(t.Context(), in, ""); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatal("accepted whole-app references on a focused request")
+	}
+}

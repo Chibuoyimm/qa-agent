@@ -64,3 +64,25 @@ func TestJourneyFollowUpKeepsTheFullBusinessExpectations(t *testing.T) {
 		t.Fatalf("follow-up lost the complete journey: %v", err)
 	}
 }
+
+func TestWholeAppFollowUpKeepsReusedInputsLocal(t *testing.T) {
+	literal := "private checkout input"
+	reused := qa.ScenarioInput{Name: "Checkout", Description: "Private notes", ExpectedOutcome: "Order accepted",
+		Steps: []qa.Step{{Action: "fill", TestID: "email", Value: &literal}}}
+	newDraft := qa.ScenarioInput{Name: "Browse", Steps: []qa.Step{{Action: "navigate", Path: "/catalog"}}}
+	turn := qa.ChatTurn{Status: "completed", Proposal: &qa.Proposal{
+		WholeApp: &qa.WholeAppPlan{ReusedChecks: 1}, Scenarios: []qa.ScenarioInput{reused, newDraft},
+	}}
+	context, err := chatContext("Source evidence", []qa.ChatTurn{turn})
+	if err != nil || !strings.Contains(context, "Order accepted") || !strings.Contains(context, "/catalog") {
+		t.Fatal("lost previous requirements or new draft steps", err)
+	}
+	if strings.Contains(context, literal) || strings.Contains(context, reused.Description) || len(turn.Proposal.Scenarios[0].Steps) != 1 {
+		t.Fatal("follow-up disclosed or modified the reused steps")
+	}
+	turn.Proposal = &qa.Proposal{SavedFlowID: "checkout", FlowVersion: "original", Scenarios: []qa.ScenarioInput{reused}}
+	context, err = chatContext("Source evidence", []qa.ChatTurn{turn})
+	if err != nil || strings.Contains(context, literal) || !strings.Contains(context, "Order accepted") {
+		t.Fatal("saved copy must also share just the requirement", err)
+	}
+}

@@ -3,12 +3,63 @@ package qa_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Chibuoyimm/qa-agent/internal/qa"
 )
+
+func TestWholeAppChecksRespectApprovalTargetAndRevision(t *testing.T) {
+	ctx := t.Context()
+	_, db := testStore(t)
+	const target, otherTarget = "http://localhost:4174", "http://localhost:4175"
+	store := qa.NewStore(db, map[string]bool{target: true, otherTarget: true})
+	app, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Checkout", BaseURL: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Other", BaseURL: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := qa.ScenarioInput{Name: "Checkout", ExpectedOutcome: "Receipt", Approved: true, Steps: []qa.Step{{Action: "assert_path", Path: "/receipt"}}}
+	if _, err := store.CreateScenario(ctx, other.ID, check); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 13 {
+		check.Name = fmt.Sprintf("Version %d", i)
+		if _, err := store.CreateScenario(ctx, app.ID, check); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, err := store.CreateTask(ctx, app.ID, qa.TaskInput{RequestID: strings.Repeat("b", 32), Prompt: "Test checkout", Title: "Checkout", ProjectWide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, url := range []string{target, otherTarget} {
+		turn, _, err := store.BeginTaskChat(ctx, app.ID, task.ID, fmt.Sprintf("%032x", i), task.Request, "draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check.Name, check.Approved = "Version 0", false
+		check.Steps[0].Path = fmt.Sprintf("/updated/%d", i)
+		if _, err := store.FinishChat(ctx, app.ID, turn.ID, "Review", &qa.Proposal{Scenarios: []qa.ScenarioInput{check}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.ApproveTask(ctx, app.ID, task.ID, qa.TaskApprovalInput{TurnID: turn.ID, BaseURL: url, Drafts: []qa.ReviewedDraft{{Index: 0, ScenarioInput: check}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks, err := store.WholeAppChecks(ctx, app)
+	if err != nil || len(checks) != 13 {
+		t.Fatalf("expected 13 distinct project checks, got %d: %v", len(checks), err)
+	}
+	if checks[0].Name != "Version 0" || checks[0].Draft.Steps[0].Path != "/updated/0" || checks[0].Draft.Approved {
+		t.Fatal("expected the latest local revision, with no inherited approval")
+	}
+}
 
 func TestWorkspaceApprovalCoverageAndFrozenRecheck(t *testing.T) {
 	store, db := testStore(t)

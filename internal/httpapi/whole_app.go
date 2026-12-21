@@ -247,7 +247,9 @@ func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string
 		longest = max(longest, len(source.Journeys))
 		gaps = gaps || len(source.Gaps) > 0
 	}
-	limit := qa.MaxSurveyContextBytes
+	// Leave room for feedback if the first draft needs a correction.
+	const contextLimit = qa.MaxSurveyContextBytes - 1024
+	limit := contextLimit
 	if gaps {
 		limit -= min(8000, (limit-out.Len())/10)
 	}
@@ -277,7 +279,7 @@ func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string
 	for i, source := range sources {
 		for _, gap := range source.Gaps {
 			line := fmt.Sprintf("R%d reported gap: %q\n", i+1, gap)
-			if out.Len()+len(line) <= qa.MaxSurveyContextBytes {
+			if out.Len()+len(line) <= contextLimit {
 				out.WriteString(line)
 			}
 		}
@@ -302,27 +304,4 @@ func surveyExcerpt(value string, limit int) string {
 		tail++
 	}
 	return value[:head] + "…" + value[tail:]
-}
-
-func validateWholeAppCoverage(plan *qa.WholeAppPlan, refs map[string]bool) error {
-	if plan == nil {
-		return planner.ErrInvalidPlan
-	}
-	groups := slices.Clone(plan.Coverage)
-	for _, journey := range plan.NeedsSetup {
-		groups = append(groups, journey.SourceRefs)
-	}
-	for _, ids := range groups {
-		if len(ids) == 0 {
-			return fmt.Errorf("%w: a proposed journey has no source evidence", planner.ErrInvalidPlan)
-		}
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if !refs[id] || seen[id] {
-				return fmt.Errorf("%w: invalid source journey reference", planner.ErrInvalidPlan)
-			}
-			seen[id] = true
-		}
-	}
-	return nil
 }

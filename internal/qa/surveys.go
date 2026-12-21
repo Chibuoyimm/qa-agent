@@ -155,8 +155,10 @@ type SetupJourney struct {
 }
 
 type WholeAppPlan struct {
-	NeedsSetup []SetupJourney `json:"needs_setup"`
-	Sources    []SourceSurvey `json:"sources"`
+	// Reused checks precede newly generated checks in both scenarios and coverage.
+	ReusedChecks int            `json:"reused_checks,omitempty"`
+	NeedsSetup   []SetupJourney `json:"needs_setup"`
+	Sources      []SourceSurvey `json:"sources"`
 	// Each row corresponds to one scenario and contains the source journey IDs it covers.
 	Coverage [][]string `json:"coverage"`
 }

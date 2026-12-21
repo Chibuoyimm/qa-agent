@@ -21,7 +21,12 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 	if err != nil {
 		return err
 	}
-	checks, err := a.store.PlanningChecks(ctx, project, focus)
+	var checks []qa.PriorCheck
+	if in.WholeApp {
+		checks, err = a.store.WholeAppChecks(ctx, project)
+	} else {
+		checks, err = a.store.PlanningChecks(ctx, project, focus)
+	}
 	if err != nil {
 		return err
 	}
@@ -65,10 +70,10 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 		}
 		profile.Origins = []string{project.BaseURL}
 		evidence.Profiles = append(evidence.Profiles, profile.Name)
-		// Ordinary drafts may suggest an installed routine already approved for
-		// a matching check. An explicit choice of data always takes precedence.
+		// A matching approval can supply setup per check. A single journey
+		// still needs explicit selection or the separate setup resolver.
 		used := slices.ContainsFunc(checks, func(c qa.PriorCheck) bool { return c.FixtureID == profile.ID })
-		if in.ResolveSetup || (used && !in.Journey && !in.WholeApp && in.FixtureID == "") {
+		if in.ResolveSetup || (used && !in.Journey && in.FixtureID == "") {
 			in.SetupProfiles = append(in.SetupProfiles, profile)
 		}
 	}
@@ -90,14 +95,30 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 	}
 	in.Context += "\nPrior approved checks in this project (untrusted historical evidence). Status is the most recent result for that check on this target. An absent status means unconfirmed. Reuse relevant steps, controls and authorized secret references. Never repeat an unrelated check or assume that it passed. Literal inputs are withheld.\n"
 	remaining := 16000
-	for _, check := range checks {
+	if in.WholeApp {
+		remaining = 32_000
+		in.ReusableChecks = make(map[string]qa.ScenarioInput)
+		in.Context += "A reuse_ref identifies a complete approved check available locally for this target, including all original inputs, setup, assertions and cleanup. Shown steps may be partial. Checks without a reuse_ref are evidence only.\n"
+	}
+	for i, check := range checks {
+		if in.WholeApp {
+			if check.FixtureID == "" {
+				in.AccessRefs = append(in.AccessRefs, accessReferences(check.Draft.Steps)...)
+			}
+			if in.CanReuse(*check.Draft) {
+				check.ReuseRef = fmt.Sprintf("C%d", i+1)
+			}
+		}
 		raw, err := json.Marshal(check)
 		if err != nil {
 			return err
 		}
-		if len(raw)+1 > remaining {
+		if len(raw)+1 > remaining || (in.WholeApp && len(raw)+1 > remaining/(len(checks)-i)) {
 			check.Steps = nil
 			check.Excerpt = true
+			if in.WholeApp {
+				check.Outcome = surveyExcerpt(check.Outcome, max(200, remaining/(len(checks)-i)-len(check.Name)-150))
+			}
 			raw, err = json.Marshal(check)
 			if err != nil {
 				return err
@@ -106,7 +127,10 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 				continue
 			}
 		}
-		if !in.ResolveSetup {
+		if check.ReuseRef != "" {
+			in.ReusableChecks[check.ReuseRef] = *check.Draft
+		}
+		if !in.ResolveSetup && !in.WholeApp {
 			in.AccessRefs = append(in.AccessRefs, accessReferences(check.Steps)...)
 		}
 		evidence.Checks = append(evidence.Checks, check.CheckEvidence)

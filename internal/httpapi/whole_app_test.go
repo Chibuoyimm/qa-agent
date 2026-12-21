@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,12 +216,59 @@ func TestWholeApp(t *testing.T) {
 			if !strings.Contains(input, "shop/backend") || !strings.Contains(input, "shop/frontend") {
 				t.Error("planner missing a project repository")
 			}
+			offered := map[string]string{}
+			for _, line := range strings.Split(input, "\n") {
+				var prior qa.PriorCheck
+				if strings.Contains(line, `"reuse_ref"`) && json.Unmarshal([]byte(line), &prior) == nil {
+					offered[prior.Name] = prior.ReuseRef
+				}
+			}
+			if strings.Contains(input, "Reuse approved checkout") {
+				if offered["Approved checkout"] == "" || offered["Retired checkout"] != "" {
+					t.Error("only the checkout with current setup should be reusable")
+				}
+				for _, want := range []string{"Eligible customers", "Retired checkout", "QA_TEST_BUYER"} {
+					if !strings.Contains(input, want) {
+						t.Errorf("whole-app request missing %s", want)
+					}
+				}
+				for _, private := range []string{"private checkout input", "Unapproved customer", "Unused setup", "QA_TEST_OLD_BUYER"} {
+					if strings.Contains(input, private) {
+						t.Errorf("whole-app request exposed %s", private)
+					}
+				}
+				// Only local storage has the full checkout. The model links it
+				// to the sources and uses the same setup for a new check.
+				profile, ref := "buyers", "QA_TEST_BUYER"
+				newCheck := qa.ScenarioInput{Name: "Signed-in shipment", ExpectedOutcome: "My order is delivered", Steps: []qa.Step{
+					{Action: "prepare_fixture", Value: &profile}, {Action: "navigate", Path: "/login"},
+					{Action: "fill", TestID: "email", SecretEnv: &ref}, {Action: "assert_visible", TestID: "shipping"},
+					{Action: "cleanup_fixture", Value: &profile},
+				}}
+				output = map[string]any{
+					"reuse":     []any{map[string]any{"check_ref": offered["Approved checkout"], "source_refs": []string{"R1.J1", "R2.J1"}}},
+					"scenarios": []qa.ScenarioInput{newCheck, tracking}, "coverage": [][]string{{"R1.J2"}, {"R2.J2"}},
+					"questions": []string{}, "assumptions": []string{}, "needs_setup": []qa.SetupJourney{},
+				}
+				break
+			}
 			coverage := [][]string{{"R1.J1", "R2.J1"}, {"R1.J2", "R2.J2"}}
 			if strings.Contains(input, "unrecognised evidence fixture") {
 				coverage[0][0] = "R99.J23"
 			}
 			setup := qa.SetupJourney{Name: "Cancel a guest order", ExpectedOutcome: "The pending order is cancelled.", MissingSetup: []string{"Provide a pending guest order and its cancellation reference."}, SourceRefs: []string{"R1.J3", "R2.J3"}}
 			scenarios := []qa.ScenarioInput{scenario, tracking}
+			// A second browser request can select both approved checks by
+			// their per-request references. Never echo their original steps.
+			reuse := []map[string]any{}
+			for i, check := range scenarios {
+				if ref := offered[check.Name]; ref != "" {
+					reuse = append(reuse, map[string]any{"check_ref": ref, "source_refs": coverage[i]})
+				}
+			}
+			if len(reuse) == 2 {
+				scenarios, coverage = []qa.ScenarioInput{}, [][]string{}
+			}
 			switch {
 			case strings.Contains(input, "setup-only fixture"):
 				scenarios, coverage = []qa.ScenarioInput{}, [][]string{}
@@ -229,7 +277,7 @@ func TestWholeApp(t *testing.T) {
 			case strings.Contains(input, "empty setup requirement fixture"):
 				setup.MissingSetup = []string{}
 			}
-			output = map[string]any{"scenarios": scenarios, "questions": []string{}, "assumptions": []string{}, "coverage": coverage, "needs_setup": []qa.SetupJourney{setup}}
+			output = map[string]any{"reuse": reuse, "scenarios": scenarios, "questions": []string{}, "assumptions": []string{}, "coverage": coverage, "needs_setup": []qa.SetupJourney{setup}}
 		default:
 			return nil, fmt.Errorf("unexpected model operation %s", payload.Text.Format.Name)
 		}
@@ -241,6 +289,10 @@ func TestWholeApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := httpapi.New(store, model, repo, "operator", "worker", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	service.FixtureProfiles = []qa.FixtureProfile{
+		{ID: "buyers", Name: "Eligible customers", Origins: []string{target.URL}, SecretRefs: []string{"QA_TEST_BUYER"}},
+		{ID: "other", Name: "Unused setup", Origins: []string{target.URL}},
+	}
 	service.RepositoryKey = func() ([]byte, error) { return bytes.Repeat([]byte{88}, 32), nil }
 	service.ArtifactDirectory = t.TempDir()
 	mux := http.NewServeMux()
@@ -459,6 +511,49 @@ func TestWholeApp(t *testing.T) {
 				t.Fatalf("expected one manual review and two automatic reviews, got %d", got)
 			}
 		})
+	}
+	// Reuse a complete previously approved check alongside new checks.
+	{
+		profile, ref, literal := "buyers", "QA_TEST_BUYER", "private checkout input"
+		oldProfile, oldRef := "retired", "QA_TEST_OLD_BUYER"
+		retired := qa.ScenarioInput{Name: "Retired checkout", ExpectedOutcome: "Order confirmed", Approved: true, Steps: []qa.Step{
+			{Action: "prepare_fixture", Value: &oldProfile}, {Action: "navigate", Path: "/login"},
+			{Action: "fill", TestID: "email", SecretEnv: &oldRef}, {Action: "assert_visible", TestID: "status"},
+			{Action: "cleanup_fixture", Value: &oldProfile},
+		}}
+		if _, err := store.CreateScenario(ctx, project.ID, retired); err != nil {
+			t.Fatal(err)
+		}
+		steps := []qa.Step{{Action: "prepare_fixture", Value: &profile}, {Action: "navigate", Path: "/login"},
+			{Action: "fill", TestID: "email", SecretEnv: &ref}, {Action: "fill", TestID: "memo", Value: &literal}}
+		for range 30 {
+			steps = append(steps, qa.Step{Action: "click", TestID: "add"})
+		}
+		steps = append(steps, qa.Step{Action: "assert_text", TestID: "status", Value: &value}, qa.Step{Action: "cleanup_fixture", Value: &profile})
+		check := qa.ScenarioInput{Name: "Approved checkout", Description: "Complete checkout", ExpectedOutcome: "All items confirmed", Approved: true, Steps: steps}
+		if _, err := store.CreateScenario(ctx, project.ID, check); err != nil {
+			t.Fatal(err)
+		}
+		draft := check
+		draft.Name, draft.Approved = "Unapproved customer", false
+		if _, err := store.CreateScenario(ctx, project.ID, draft); err != nil {
+			t.Fatal(err)
+		}
+		input["context"], input["request_id"] = "Reuse approved checkout", strings.Repeat("de", 16)
+		var turn qa.ChatTurn
+		if err := json.Unmarshal(call("POST", taskPath+"/chat", "", input, 200), &turn); err != nil {
+			t.Fatal(err)
+		}
+		p := turn.Proposal
+		check.Approved = false
+		if p == nil || len(p.Scenarios) != 3 || !reflect.DeepEqual(p.Scenarios[0], check) || p.Scenarios[1].Steps[0].Action != "prepare_fixture" || p.Scenarios[2].Name != tracking.Name {
+			t.Fatal("expected the exact unapproved checkout, a new authenticated check and a public check")
+		}
+		if turn.RunID != "" || p.WholeApp.ReusedChecks != 1 || !reflect.DeepEqual(p.WholeApp.Coverage, [][]string{{"R1.J1", "R2.J1"}, {"R1.J2"}, {"R2.J2"}}) ||
+			!reflect.DeepEqual(p.Evidence.ProposedData, []string{"Eligible customers"}) {
+			t.Fatal("expected no execution, aligned evidence and one proposed profile")
+		}
+		delete(input, "context")
 	}
 	call("DELETE", root+"/repository-sources/"+roots[1].ID+"/credential", "", nil, 204)
 	path := taskPath + "/source-surveys/" + strings.Repeat("c", 32) + "/" + roots[1].ID
