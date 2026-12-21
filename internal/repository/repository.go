@@ -19,6 +19,7 @@ var (
 	errResponseTooLarge = fmt.Errorf("%w: provider response too large", ErrUpstream)
 	ErrInvalid          = errors.New("invalid repository import")
 	ErrUpstream         = errors.New("repository provider unavailable")
+	ErrRateLimit        = fmt.Errorf("%w: request limit reached", ErrUpstream)
 	ErrAccess           = errors.New("Azure access denied; provide a Code (Read) personal access token and check the repository URL")
 	ErrTimeout          = errors.New("repository import timed out")
 	ErrBusy             = errors.New("repository importer busy")
@@ -345,6 +346,9 @@ func (c *Client) read(ctx context.Context, endpoint, token, accept string, limit
 		return nil, ErrUpstream
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") {
+		return nil, ErrRateLimit
+	}
 	if req.URL.Host == "dev.azure.com" && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 203 || resp.StatusCode == 302 || resp.StatusCode == 303) {
 		return nil, ErrAccess
 	}

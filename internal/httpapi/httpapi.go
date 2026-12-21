@@ -191,7 +191,7 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, qa.ErrNotFound):
 		writeError(w, http.StatusNotFound, "record not found")
-	case errors.Is(err, qa.ErrJourneyNameTaken):
+	case errors.Is(err, qa.ErrJourneyNameTaken), errors.Is(err, errSourcesChanged):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, qa.ErrConflict):
 		writeError(w, http.StatusConflict, "invalid state or lease")
@@ -252,6 +252,8 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid repository import request or content")
 	case errors.Is(err, repository.ErrBusy):
 		writeError(w, http.StatusTooManyRequests, "repository import is busy")
+	case errors.Is(err, repository.ErrRateLimit):
+		writeError(w, http.StatusTooManyRequests, "The repository provider reached its request limit. Try again later.")
 	case errors.Is(err, repository.ErrInventoryLimit):
 		writeError(w, http.StatusUnprocessableEntity, repository.ErrInventoryLimit.Error())
 	case errors.Is(err, repository.ErrTimeout):
@@ -281,12 +283,19 @@ func (a *API) propose(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, fmt.Errorf("%w: use a task to plan the whole app", qa.ErrInvalid))
 		return
 	}
+	if strings.TrimSpace(in.Context) == "" && len(in.RepositorySnapshotIDs) == 0 && in.DiscoveryID == "" {
+		in.Context = "Use the available project evidence for this request."
+	}
 	in, selected, err := a.prepareProposal(r.Context(), r.PathValue("id"), in, key)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	result, err := a.planner.Propose(r.Context(), in, key)
+	if err := a.addProjectEvidence(r.Context(), r.PathValue("id"), &in, in.Prompt); err != nil {
+		a.fail(w, err)
+		return
+	}
+	result, err := a.draftFromProject(r.Context(), r.PathValue("id"), in, key, in.Prompt, selected)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -324,6 +333,8 @@ func (a *API) prepareProposal(ctx context.Context, projectID string, in planner.
 			}
 			for _, origin := range profile.Origins {
 				if origin == project.BaseURL {
+					profile.Origins = []string{project.BaseURL}
+					in.SetupProfiles = append(in.SetupProfiles, profile)
 					raw, _ := json.Marshal(profile)
 					in.Context += "\nSelected engineer-configured test data profile (metadata only): " + string(raw)
 					found = true
@@ -357,6 +368,14 @@ func (a *API) prepareProposal(ctx context.Context, projectID string, in planner.
 		return in, nil, err
 	}
 	summaries := []qa.RepositorySummary{}
+	in.Evidence = &qa.PlanEvidence{}
+	if discovery != nil {
+		in.Evidence.BrowserPages = len(discovery.Result.Pages)
+		in.Evidence.TestAccount = discovery.Result.TestAccountConfigured
+		if discovery.SetupScenario != nil {
+			in.AccessRefs = accessReferences(discovery.SetupScenario.Steps)
+		}
+	}
 	for _, snapshot := range selected {
 		summaries = append(summaries, snapshot.RepositorySummary)
 	}
@@ -404,7 +423,7 @@ func assembleProposalContext(operatorContext string, selected []qa.RepositorySna
 			Result      *qa.DiscoveryResult `json:"result"`
 			AccessSteps []qa.Step           `json:"approved_access_steps,omitempty"`
 			AccessNote  string              `json:"access_note"`
-		}{discovery.BaseURL, discovery.StartPath, discovery.Result, accessSteps, "Approved access paths, controls and worker-local secret references may be reused in each independent check. Literal fill values are withheld; ask for a worker-local secret reference if required. Observations do not define the expected outcome."}
+		}{discovery.BaseURL, discovery.StartPath, discovery.Result, accessSteps, "Reuse applicable approved access paths, controls and credential references. Literal inputs are withheld. The test account flag reports availability only, not successful sign-in. Observations do not define the expected outcome. Never ask for credentials or their reference names."}
 		encoded, err := json.Marshal(entry)
 		if err != nil {
 			return "", err

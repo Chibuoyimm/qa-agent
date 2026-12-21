@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["scenarios", "questions", "assumptions"],
+  "required": ["scenarios", "questions", "assumptions", "setup_actions"],
   "properties": {
     "scenarios": {
       "type": "array",
@@ -47,7 +47,8 @@
         }
       }
     },
-    "questions": {"type": "array", "description": "At most 20 focused questions, each at most 4000 characters.", "items": {"type": "string"}},
+    "setup_actions": {"type": "array", "description": "Only essential missing setup for the requested outcome. At most once per type.", "items": {"type": "string", "enum": ["sign_in", "source", "test_data"]}},
+    "questions": {"type": "array", "description": "Only unresolved product decisions a nontechnical person can answer. Usually empty.", "items": {"type": "string"}},
     "assumptions": {"type": "array", "description": "At most 20 assumptions, each at most 4000 characters.", "items": {"type": "string"}}
   }
 }

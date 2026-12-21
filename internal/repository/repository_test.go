@@ -220,3 +220,19 @@ func TestFileContentLimit(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestGitHubRateLimitIsDistinctFromAccessFailure(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusNotFound} {
+		client := New(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			res := response(status, "")
+			if status == http.StatusForbidden {
+				res.Header.Set("X-RateLimit-Remaining", "0")
+			}
+			return res, nil
+		}))
+		_, err := client.SurveyInventory(t.Context(), Input{Provider: "github", Repository: "shop/ui", Ref: "main", Role: "frontend"}, "")
+		if !errors.Is(err, ErrUpstream) || errors.Is(err, ErrRateLimit) != (status != http.StatusNotFound) {
+			t.Errorf("unexpected result for %d: %v", status, err)
+		}
+	}
+}

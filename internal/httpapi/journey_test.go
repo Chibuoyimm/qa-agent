@@ -85,7 +85,7 @@ func verifyJourneyHTTP(t *testing.T, store *qa.Store) {
 	blocked := httptest.NewRecorder()
 	handler.ServeHTTP(blocked, req)
 	var missing qa.ChatTurn
-	if blocked.Code != 200 || json.Unmarshal(blocked.Body.Bytes(), &missing) != nil || missing.RunID != "" || missing.Proposal == nil || len(missing.Proposal.Questions) != 1 || !strings.Contains(missing.Proposal.Questions[0], "repository") || calls != 1 {
+	if blocked.Code != 200 || json.Unmarshal(blocked.Body.Bytes(), &missing) != nil || missing.RunID != "" || missing.Proposal == nil || len(missing.Proposal.Questions) != 0 || len(missing.Proposal.SetupActions) != 1 || missing.Proposal.SetupActions[0] != "source" || calls != 1 {
 		t.Fatalf("missing repository: %d %s", blocked.Code, blocked.Body.String())
 	}
 	input["request_id"] = strings.Repeat("d", 32)
@@ -96,8 +96,8 @@ func verifyJourneyHTTP(t *testing.T, store *qa.Store) {
 	prepared := httptest.NewRecorder()
 	handler.ServeHTTP(prepared, req)
 	var review qa.ChatTurn
-	if prepared.Code != 200 || json.Unmarshal(prepared.Body.Bytes(), &review) != nil || review.Proposal == nil || review.Proposal.FlowVersion != review.ID || review.Proposal.Resolution == nil || !review.Proposal.Resolution.ReviewOnly || len(review.Proposal.Questions) != 1 || review.RunID != "" || calls != 1 {
-		t.Fatalf("review-only question lost its mode: %d %s", prepared.Code, prepared.Body.String())
+	if prepared.Code != 200 || json.Unmarshal(prepared.Body.Bytes(), &review) != nil || review.Proposal == nil || review.Proposal.FlowVersion != review.ID || review.Proposal.Resolution == nil || !review.Proposal.Resolution.ReviewOnly || len(review.Proposal.Questions) != 0 || len(review.Proposal.SetupActions) != 1 || review.Proposal.SetupActions[0] != "source" || review.RunID != "" || calls != 1 {
+		t.Fatalf("review-only setup notice lost its mode: %d %s", prepared.Code, prepared.Body.String())
 	}
 
 }

@@ -14,9 +14,13 @@ import (
 
 type SetupSource struct {
 	Repository string   `json:"repository"`
+	Provider   string   `json:"provider,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Ref        string   `json:"ref,omitempty"`
 	Commit     string   `json:"commit,omitempty"`
 	Paths      []string `json:"paths"`
 	Note       string   `json:"note,omitempty"`
+	Limited    bool     `json:"limited,omitempty"`
 }
 type SetupResolution struct {
 	ReviewOnly bool          `json:"review_only,omitempty"`
@@ -26,6 +30,8 @@ type SetupResolution struct {
 
 // Proposal is an unapproved draft, shared by generation and conversation history.
 type Proposal struct {
+	Evidence            *PlanEvidence       `json:"evidence,omitempty"`
+	SetupActions        []string            `json:"setup_actions,omitempty"`
 	Resolution          *SetupResolution    `json:"resolution,omitempty"`
 	SavedFlowID         string              `json:"saved_flow_id,omitempty"`
 	FlowVersion         string              `json:"flow_version,omitempty"`

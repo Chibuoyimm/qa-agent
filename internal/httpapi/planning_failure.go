@@ -21,6 +21,9 @@ func planningFailure(err error) (qa.PlanningFailure, string) {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, planner.ErrTimeout):
 		failure.Code = "timeout"
 		message = "The AI provider took too long to prepare the plan. Try again, or split the request into a smaller journey."
+	case errors.Is(err, errSourcesChanged):
+		failure.Code = "sources_changed"
+		message = errSourcesChanged.Error()
 	case errors.Is(err, planner.ErrInvalidPlan):
 		failure.Code = "invalid_plan"
 		// Plan validation errors contain rule names and step numbers, never field values.

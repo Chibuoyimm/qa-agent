@@ -23,6 +23,7 @@ type DiscoveryInput struct {
 }
 
 type DiscoveryElement struct {
+	Required  bool            `json:"required,omitempty"`
 	Locator   *ElementLocator `json:"locator,omitempty"`
 	TestID    string          `json:"test_id"`
 	Tag       string          `json:"tag"`
@@ -47,9 +48,10 @@ type DiscoveryPage struct {
 }
 
 type DiscoveryResult struct {
-	Pages    []DiscoveryPage `json:"pages"`
-	Limited  bool            `json:"limited"`
-	Warnings []string        `json:"warnings"`
+	TestAccountConfigured *bool           `json:"test_account_configured,omitempty"`
+	Pages                 []DiscoveryPage `json:"pages"`
+	Limited               bool            `json:"limited"`
+	Warnings              []string        `json:"warnings"`
 }
 
 type Discovery struct {

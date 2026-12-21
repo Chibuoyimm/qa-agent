@@ -49,6 +49,10 @@ func (a *API) surveyRepository(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
+	if !matchingSources(roots, in.ProjectRefs) {
+		a.fail(w, errSourcesChanged)
+		return
+	}
 	var root qa.ProjectSource
 	for _, item := range roots {
 		if item.ID == source {
@@ -197,13 +201,16 @@ func (a *API) inferSurveyFiles(ctx context.Context, in planner.Input, key string
 	return nil
 }
 
-func (a *API) wholeAppSources(ctx context.Context, project, task, batch string) ([]qa.SourceSurvey, error) {
+func (a *API) wholeAppSources(ctx context.Context, project, task, batch string, refs map[string]string) ([]qa.SourceSurvey, error) {
 	if task == "" || !surveyBatchID.MatchString(batch) {
 		return nil, fmt.Errorf("%w: whole-app plans need a task and repository survey", qa.ErrInvalid)
 	}
 	roots, err := a.store.ProjectSources(ctx, project)
 	if err != nil {
 		return nil, err
+	}
+	if !matchingSources(roots, refs) {
+		return nil, errSourcesChanged
 	}
 	if len(roots) == 0 {
 		return nil, fmt.Errorf("%w: add a project repository in Settings before requesting a whole-app plan", qa.ErrInvalid)

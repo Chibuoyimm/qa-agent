@@ -93,17 +93,21 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		a.resolveJourneyChat(w, r, request, fingerprint)
 		return
 	}
-	// Ordinary drafting keeps its single-proposal budget. Setup resolution above
-	// can involve independent reads and multiple provider requests.
+	// Bound repository reads and synthesis together, including follow-ups.
 	ctx, cancel := context.WithTimeout(r.Context(), 370*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
 	var preparedFlow string
+	focus := request.Prompt
+	browserUnavailable := false
 	if taskID != "" {
 		task, err := a.store.GetTask(r.Context(), r.PathValue("id"), taskID)
 		if err != nil {
 			a.fail(w, err)
 			return
+		}
+		if task.Request != request.Prompt {
+			focus += "\nOriginal request: " + task.Request
 		}
 		if request.Consent && !request.WholeApp && (request.SavedFlowID != "" || task.JourneyID != "") {
 			journey := task.JourneyID
@@ -125,13 +129,23 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 				}
 				// Carry the saved requirements forward even when the new request has no chat history.
 				request.Context += "\nSaved journey outcome (untrusted): " + saved.ExpectedOutcome
+				focus += "\nSaved journey: " + saved.ExpectedOutcome
 				for _, item := range saved.MissingSetup {
 					request.Context += "\nSetup to verify: " + item
 				}
 			}
 		}
 		if request.DiscoveryID == "" && task.DiscoveryID != "" {
-			request.DiscoveryID = task.DiscoveryID
+			discovery, err := a.store.GetDiscovery(r.Context(), task.DiscoveryID)
+			if err != nil {
+				a.fail(w, err)
+				return
+			}
+			if discovery.Status == "error" {
+				browserUnavailable = true
+			} else {
+				request.DiscoveryID = task.DiscoveryID
+			}
 		}
 		if request.RunContextID == "" && preparedFlow == "" {
 			page, err := a.store.ListTaskChat(r.Context(), r.PathValue("id"), taskID, 0)
@@ -155,7 +169,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var err error
-		surveys, err = a.wholeAppSources(r.Context(), r.PathValue("id"), taskID, request.SurveyBatch)
+		surveys, err = a.wholeAppSources(r.Context(), r.PathValue("id"), taskID, request.SurveyBatch, in.ProjectRefs)
 		if err != nil {
 			a.fail(w, err)
 			return
@@ -180,9 +194,8 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// An empty first request is useful: the model must ask for requirements, not invent tests.
 	if strings.TrimSpace(in.Context) == "" && len(in.RepositorySnapshotIDs) == 0 && in.DiscoveryID == "" {
-		in.Context = "No application context supplied. Ask for missing business expectations, paths and accessible control names or test IDs before proposing executable checks."
+		in.Context = "Use the available project evidence for this request."
 	}
 	key := r.Header.Get("X-QA-Provider-Key")
 	in.WorkspaceID = r.Header.Get("X-QA-Anthropic-Workspace")
@@ -222,10 +235,10 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	if preparedFlow != "" {
+	if preparedFlow != "" || taskID == "" {
 		turns := page.Turns[:0]
 		for _, t := range page.Turns {
-			if t.Proposal != nil && t.Proposal.SavedFlowID == preparedFlow {
+			if t.TaskID == taskID && (preparedFlow == "" || (t.Proposal != nil && t.Proposal.SavedFlowID == preparedFlow)) {
 				turns = append(turns, t)
 			}
 		}
@@ -238,6 +251,12 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var journeyRefs map[string]bool
+	in.Evidence.BrowserUnavailable = browserUnavailable
+	if err := a.addProjectEvidence(r.Context(), projectID, &in, focus); err != nil {
+		planningErr = err
+		a.fail(w, err)
+		return
+	}
 	if in.WholeApp {
 		in.Context, journeyRefs, err = wholeAppContext(in.Context, surveys)
 		in.SurveyContext = true
@@ -255,9 +274,11 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	var result qa.Proposal
 	if in.WholeApp && len(journeyRefs) == 0 {
 		hash := sha256.Sum256([]byte(in.Context))
-		result = qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: []qa.ScenarioInput{}, Questions: []string{"No runnable journey could be grounded in the source. Can you check the repository access and refs in Settings, or connect the repository that implements the user flow?"}, Assumptions: []string{}, WholeApp: &qa.WholeAppPlan{Coverage: [][]string{}}}
+		result = qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: []qa.ScenarioInput{}, Questions: []string{}, SetupActions: []string{"source"}, Assumptions: []string{}, WholeApp: &qa.WholeAppPlan{Coverage: [][]string{}}}
+	} else if in.WholeApp {
+		result, err = a.proposeChecked(r.Context(), in, key)
 	} else {
-		result, err = a.planner.Propose(r.Context(), in, key)
+		result, err = a.draftFromProject(r.Context(), projectID, in, key, focus, sources)
 	}
 	if err != nil {
 		planningErr = err
@@ -271,6 +292,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result.WholeApp.Sources = surveys
+		separateSetup(&result)
 	}
 	result.SavedFlowID = preparedFlow
 	if preparedFlow != "" {
@@ -278,7 +300,11 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	}
 	result.RepositorySnapshots = sources
 	result.DiscoveryID = in.DiscoveryID
-	reply := "I need a few more details before I can propose executable checks. Answer the questions below in your next message."
+	result.Evidence = in.Evidence
+	reply := "A few details will help me finish your plan."
+	if len(result.SetupActions) > 0 {
+		reply = "There’s some setup left before I can draft these checks."
+	}
 	if len(result.Scenarios) > 0 {
 		noun := "checks"
 		if len(result.Scenarios) == 1 {
@@ -390,7 +416,7 @@ func chatContext(appContext string, turns []qa.ChatTurn) (string, error) {
 				break
 			}
 		}
-		if used+len(raw) > budget {
+		if used+len(raw) > budget || len(appContext)+used+len(raw)+300 > qa.MaxPlanContextBytes {
 			break
 		}
 		used += len(raw)

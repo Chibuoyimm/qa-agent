@@ -17,7 +17,7 @@ before(async () => {
     if (req.url === '/write') { res.end('<h1>Write</h1><script>fetch("/mutate", {method:"POST"})</script>'); return; }
     if (req.url === '/next') { res.end('<h1>Orders</h1><div data-testid="revenue">230000</div><a href="/third">Third</a>'); return; }
     if (req.url === '/third') { res.end('<h1>Third</h1>'); return; }
-    res.end('<h1>Dashboard</h1><input data-testid="password" type="password" value="never-export"><input type="hidden" value="never-export-hidden"><button data-testid="save">Save</button><a href="/next">Orders</a><a href="/logout">Sign out</a><a href="/?token=sensitive">Secret query</a><a href="https://example.test/">External</a>');
+    res.end('<h1>Dashboard</h1><input data-testid="password" type="password" required value="never-export"><input type="hidden" value="never-export-hidden"><button data-testid="save">Save</button><a href="/next">Orders</a><a href="/logout">Sign out</a><a href="/?token=sensitive">Secret query</a><a href="https://example.test/">External</a>');
   }).listen(0, '127.0.0.1');
   await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
 });
@@ -30,6 +30,7 @@ test('discovery follows bounded links and exposes observations without making as
   assert.equal(result.limited, true);
   assert.ok(result.pages[1].elements.some(e => e.test_id === 'revenue' && e.text === '230000'));
   assert.ok(result.pages[0].elements.some(e => e.test_id === 'save' && e.tag === 'button'));
+  assert.ok(result.pages[0].elements.find(e => e.test_id === 'password')?.required);
   const serialized = JSON.stringify(result);
   assert.ok(!serialized.includes('never-export'));
   assert.ok(!serialized.includes('token=sensitive'));
@@ -98,7 +99,12 @@ test('sign-in rejects false confirmation, checks field types, and keeps browser 
   try {
     await assert.rejects(verify('Always here'), err=>err instanceof AccessSetupError && /already visible/.test(err.message));
     await assert.rejects(verify('Signed in','Email'), err=>err instanceof AccessSetupError && /password field/.test(err.message) && !err.message.includes('private-'));
-    assert.equal((await verify('Signed in')).pages.length,1);
+    const signedIn = await verify('Signed in');
+    assert.equal(signedIn.pages.length, 1);
+    assert.equal(signedIn.test_account_configured, true);
+    assert.ok(!JSON.stringify(signedIn).includes('private-'));
+    delete process.env.QA_TEST_PASSWORD;
+    assert.equal((await run({ start_path: '/login', max_pages: 1 })).test_account_configured, false);
     assert.equal(browser.contexts().length,0);
   } finally {
     for (const [i,key] of ['QA_TEST_EMAIL','QA_TEST_PASSWORD'].entries()) {

@@ -116,7 +116,8 @@ func (s *Store) GetRepositorySnapshot(ctx context.Context, projectID, snapshotID
 
 const MaxPlanContextBytes = 60_000
 
-// Whole-app synthesis combines validated journey summaries from multiple repositories.
+// The server can add project evidence or validated journey summaries after
+// the caller’s smaller manual context has passed validation.
 const MaxSurveyContextBytes = 180_000
 
 func (s *Store) SelectRepositorySnapshots(ctx context.Context, projectID string, ids []string) ([]RepositorySnapshot, error) {

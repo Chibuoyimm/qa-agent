@@ -3,7 +3,6 @@ package httpapi
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -103,11 +102,15 @@ func (a *API) resolveJourneyChat(w http.ResponseWriter, r *http.Request, req cha
 	if id != "" {
 		result.FlowVersion = turn.ID
 	}
-	if len(result.Questions) > 0 {
+	separateSetup(&result)
+	if len(result.Questions) > 0 || len(result.SetupActions) > 0 {
 		result.Scenarios = []qa.ScenarioInput{}
 		message := "I need the following before I can run this journey."
 		if req.Resolve.ReviewOnly {
 			message = "I need the following to prepare this journey for review. No checks have run."
+		}
+		if len(result.Questions) == 0 {
+			message = "Setup is incomplete. No checks have run."
 		}
 		turn, err = a.store.FinishChat(ctx, project, turn.ID, message, &result)
 	} else {
@@ -151,35 +154,8 @@ func (a *API) journeySetupContext(ctx context.Context, project string, task qa.T
 			historyBytes += len(entry)
 		}
 	}
-	for _, p := range a.FixtureProfiles {
-		if slices.Contains(p.Origins, target) {
-			in.SetupProfiles = append(in.SetupProfiles, p)
-		}
-	}
-	meta, _ := json.Marshal(in.SetupProfiles)
-	in.Context += "\nAvailable installed setup profiles (public metadata): " + string(meta)
-	access, err := a.store.GetVerifiedAccess(ctx, project)
-	if err != nil {
+	if err := a.addProjectEvidence(ctx, project, &in, goal); err != nil {
 		return in, "", err
-	}
-	if access.DiscoveryID != "" {
-		discovery, err := a.store.SelectDiscovery(ctx, project, access.DiscoveryID)
-		if err != nil {
-			return in, "", err
-		}
-		if discovery.BaseURL == target {
-			in.Context, err = assembleProposalContext(in.Context, nil, &discovery)
-			if err != nil {
-				return in, "", err
-			}
-			if discovery.SetupScenario != nil {
-				for _, step := range discovery.SetupScenario.Steps {
-					if step.SecretEnv != nil {
-						in.AccessRefs = append(in.AccessRefs, *step.SecretEnv)
-					}
-				}
-			}
-		}
 	}
 	return in, goal, nil
 }
@@ -190,8 +166,12 @@ func (a *API) resolveFromSources(ctx context.Context, project, turnID string, in
 	if err != nil {
 		return result, err
 	}
+	result.Evidence = in.Evidence
+	if !matchingSources(roots, in.ProjectRefs) {
+		return result, errSourcesChanged
+	}
 	if len(roots) == 0 {
-		result.Questions = []string{"Which repository implements this journey? Connect it under Settings, then ask me to resolve setup again."}
+		result.SetupActions = []string{"source"}
 		return result, nil
 	}
 	budget := (265000 - len(in.Context)) / len(roots)
@@ -209,14 +189,14 @@ func (a *API) resolveFromSources(ctx context.Context, project, turnID string, in
 		in.Context += "\nRepository: " + source.Repository + " (" + roots[i].Role + ") " + source.Note + "\n" + evidence[i]
 	}
 	if filesRead == 0 {
-		result.Questions = []string{"I could not read relevant source from the connected repositories. Can you confirm the repository, revision and read access for this journey?"}
+		result.SetupActions = []string{"source"}
 		return result, nil
 	}
 	msg := fmt.Sprintf("Read %d files across %d repositories. Checking the journey against available setup…", filesRead, len(roots))
 	if err = a.store.UpdateSetupProgress(ctx, project, turnID, msg); err != nil {
 		return result, err
 	}
-	result, err = a.proposeResolved(ctx, in, key)
+	result, err = a.proposeChecked(ctx, in, key)
 	if err != nil || len(result.Questions) == 0 {
 		return result, err
 	}
@@ -229,20 +209,7 @@ func (a *API) resolveFromSources(ctx context.Context, project, turnID string, in
 	if err != nil {
 		return result, err
 	}
-	inspected := 0
-	for i, part := range more {
-		first := &receipt.Sources[i]
-		if part.Commit != first.Commit || len(part.Paths) == 0 {
-			continue
-		}
-		for _, path := range part.Paths {
-			if !slices.Contains(first.Paths, path) {
-				first.Paths = append(first.Paths, path)
-			}
-		}
-		inspected += len(part.Paths)
-		in.Context += "\nFocused source evidence from " + roots[i].Repository + "\n" + details[i]
-	}
+	inspected := addFocusedSources(&in, receipt.Sources, more, details)
 	if inspected == 0 {
 		return result, nil
 	}
@@ -250,7 +217,7 @@ func (a *API) resolveFromSources(ctx context.Context, project, turnID string, in
 		return result, err
 	}
 	in.Context += "\nRe-evaluate the outstanding questions against all source evidence: " + strings.Join(result.Questions, "; ")
-	return a.proposeResolved(ctx, in, key)
+	return a.proposeChecked(ctx, in, key)
 }
 
 // Revisit files at the same pinned revisions on a focused pass. An initial
@@ -277,28 +244,48 @@ func (a *API) readSetupSources(ctx context.Context, project string, roots []qa.P
 }
 
 func (a *API) readSetupSource(ctx context.Context, project string, root qa.ProjectSource, in planner.Input, key, goal string, budget int, focused bool) (qa.SetupSource, string, error) {
-	source := qa.SetupSource{Repository: root.Repository, Paths: []string{}}
+	source := qa.SetupSource{Repository: root.Repository, Provider: root.Provider, Role: root.Role, Ref: root.Ref, Paths: []string{}}
+	automatic := in.Evidence != nil && !in.ResolveSetup
+	if budget <= 0 {
+		source.Limited = true
+		source.Note = "This source did not fit in the remaining space for this plan."
+		return source, "", nil
+	}
 	repo := repository.Input{Repository: root.Repository, Provider: root.Provider, Role: root.Role, Ref: root.Ref}
 	token, err := a.sourceToken(project, root)
 	var inventory repository.Inventory
-	if err == nil {
+	importOnly := automatic && root.ID == root.SnapshotID && root.SnapshotID != ""
+	if err == nil && !importOnly {
 		inventory, err = a.repositories.SurveyInventory(ctx, repo, token)
 	}
 	var files []repository.File
-	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, repository.ErrBusy) {
-			return source, "", err
+	if err != nil || importOnly {
+		if ctx.Err() != nil || (!automatic && errors.Is(err, repository.ErrBusy)) {
+			return source, "", cmp.Or(ctx.Err(), err)
+		}
+		if !importOnly {
+			source.Limited = true
+			switch {
+			case errors.Is(err, repository.ErrRateLimit):
+				source.Note = "The repository provider reached its request limit. Try again later."
+			case errors.Is(err, repository.ErrBusy), errors.Is(err, repository.ErrTimeout):
+				source.Note = "The repository was temporarily unavailable. Try again later."
+			default:
+				source.Note = "Couldn’t read the current version. Check repository access and the chosen branch."
+			}
 		}
 		if root.SnapshotID == "" {
-			source.Note = "Live source unavailable. Check read access and revision."
 			return source, "", nil
 		}
 		snapshot, err := a.store.GetRepositorySnapshot(ctx, project, root.SnapshotID)
 		if err != nil {
 			return source, "", err
 		}
+		if focused && root.Ref != snapshot.CommitSHA {
+			return source, "", nil
+		}
 		source.Commit = snapshot.CommitSHA
-		source.Note = "Used the saved source snapshot."
+		source.Note = strings.TrimSpace(source.Note + " Used the saved source snapshot.")
 		files = snapshot.Files
 	} else if len(inventory.Files) > 0 {
 		source.Commit = inventory.CommitSHA
@@ -316,15 +303,22 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 			ranked = append(ranked, f.Path)
 			cost += f.Size + len(f.Path) + 20
 		}
-		if cost > budget || focused || in.SignIn {
+		if cost > budget || focused || in.SignIn || automatic {
 			selected, err := a.planner.SelectFiles(ctx, in, key, inventory)
 			if err != nil && !errors.Is(err, planner.ErrFileSelection) {
 				return source, "", err
+			}
+			if selected.Unmatched > 0 {
+				source.Limited = true
+				source.Note = "Some suggested files were not present in this revision."
 			}
 			if len(selected.Paths) > 0 {
 				ranked = selected.Paths
 			} else if in.SignIn && err == nil {
 				source.Note = "No sign-in files identified."
+				return source, "", nil
+			} else if automatic && err == nil {
+				source.Note = "No relevant files were identified."
 				return source, "", nil
 			} else {
 				// Even an invalid AI selection can be recovered using actual inventory paths.
@@ -343,6 +337,11 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 						}
 					}
 				}
+				if automatic {
+					ranked = slices.DeleteFunc(ranked, func(path string) bool { return ranks[path] == 0 })
+					source.Limited = true
+					source.Note = "File selection was incomplete. Used matching paths in this revision."
+				}
 				slices.SortStableFunc(ranked, func(x, y string) int { return cmp.Compare(ranks[y], ranks[x]) })
 			}
 		}
@@ -359,11 +358,15 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 		if err != nil {
 			return source, "", err
 		}
-		skipped := len(paths) < len(ranked)
+		skipped := len(paths) < len(ranked) || inventory.Partial
 		for _, b := range batches {
 			part, excluded, err := a.repositories.ReadSurveyBatch(ctx, repo, token, b)
 			if err != nil {
-				if in.SignIn && ctx.Err() == nil && !errors.Is(err, repository.ErrBusy) {
+				if automatic && ctx.Err() == nil && (errors.Is(err, repository.ErrBusy) || errors.Is(err, repository.ErrRateLimit)) {
+					skipped = true
+					break
+				}
+				if (in.SignIn || automatic) && ctx.Err() == nil && !errors.Is(err, repository.ErrBusy) {
 					skipped = true
 					continue
 				}
@@ -372,15 +375,23 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 			skipped = skipped || excluded > 0
 			files = append(files, part...)
 		}
-		if skipped && in.SignIn {
+		if skipped && (in.SignIn || automatic) {
+			source.Limited = true
 			source.Note = "Some selected files were unavailable, excluded or too large to read."
 		}
+	} else {
+		source.Commit = inventory.CommitSHA
+		source.Limited = true
+		source.Note = "No readable files were found in this revision."
 	}
 	var body strings.Builder
 	for _, f := range files {
 		if body.Len()+len(f.Content)+len(f.Path)+20 <= budget {
 			fmt.Fprintf(&body, "\nFile %s\n%s\n", f.Path, f.Content)
 			source.Paths = append(source.Paths, f.Path)
+		} else {
+			source.Limited = true
+			source.Note = "Some files did not fit in this plan."
 		}
 	}
 	text := body.String()
@@ -394,13 +405,4 @@ func (a *API) readSetupSource(ctx context.Context, project string, root qa.Proje
 		}
 	}
 	return source, text, nil
-}
-
-func (a *API) proposeResolved(ctx context.Context, in planner.Input, key string) (qa.Proposal, error) {
-	result, err := a.planner.Propose(ctx, in, key)
-	if errors.Is(err, planner.ErrInvalidPlan) {
-		in.Context += "\nCorrect the plan contract before responding: " + err.Error()
-		return a.planner.Propose(ctx, in, key)
-	}
-	return result, err
 }

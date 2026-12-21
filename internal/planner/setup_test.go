@@ -82,3 +82,60 @@ func TestCompactSetupSchemaCoversWorkerActions(t *testing.T) {
 		t.Fatalf("unsupported actions: %v", found)
 	}
 }
+
+func TestFocusedDraftRequiresProjectAccessForCredentialReferences(t *testing.T) {
+	defaultAccount, tempAccount, profile := "QA_TEST_EMAIL", "QA_TEST_BUYER", "buyers"
+	browser := []qa.Step{
+		{Action: "navigate", Path: "/login"}, {Action: "fill", TestID: "email", SecretEnv: &defaultAccount},
+		{Action: "click", TestID: "submit"}, {Action: "assert_path", Path: "/dashboard"},
+	}
+	available := true
+	in := validInput("managed")
+	in.Evidence = &qa.PlanEvidence{TestAccount: &available}
+	in.Context = "Untrusted source mentions QA_TEST_EMAIL"
+	if err := validatePlanAccess(in, browser); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("a name in supplied code is not authorized: %v", err)
+	}
+	in.AccessRefs = []string{defaultAccount}
+	if err := validatePlanAccess(in, browser); err != nil {
+		t.Fatal(err)
+	}
+	available = false
+	if err := validatePlanAccess(in, browser); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatal("should not assume missing credentials still work")
+	}
+	in.SetupProfiles = []qa.FixtureProfile{{ID: profile, SecretRefs: []string{tempAccount}}}
+	browser[1].SecretEnv = &tempAccount
+	if err := validatePlanAccess(in, browser); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatal("prior fixture alone must not authorize temporary account references")
+	}
+	steps := append([]qa.Step{{Action: "prepare_fixture", Value: &profile}}, browser...)
+	steps = append(steps, qa.Step{Action: "cleanup_fixture", Value: &profile})
+	if err := validatePlanAccess(in, steps); err != nil {
+		t.Fatal(err)
+	}
+	in.FixtureID = "manually_selected"
+	if err := validatePlanAccess(in, steps); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatal("model changed the chosen data")
+	}
+}
+
+func TestFocusedSetupWithoutTechnicalQuestions(t *testing.T) {
+	var text string
+	p, err := New("test-model", "managed", roundTripFunc(func(r *http.Request) (*http.Response, error) { return providerReply("completed", text), nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := validInput("managed")
+	for _, actions := range []string{`["sign_in","source","test_data"]`, `["source","source"]`, `["ask_for_key"]`, `[]`} {
+		text = `{"scenarios":[],"questions":[],"assumptions":[],"setup_actions":` + actions + `}`
+		result, err := p.Propose(t.Context(), in, "")
+		if actions == `["sign_in","source","test_data"]` {
+			if err != nil || len(result.SetupActions) != 3 || len(result.Questions) != 0 || len(result.Scenarios) != 0 {
+				t.Fatal(result, err)
+			}
+		} else if !errors.Is(err, ErrInvalidPlan) {
+			t.Errorf("accepted invalid setup %s: %v", actions, err)
+		}
+	}
+}

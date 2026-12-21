@@ -136,6 +136,19 @@ func TestWholeApp(t *testing.T) {
 			}
 			output = map[string]any{"scenarios": []qa.ScenarioInput{{Name: "Cancel a prepared guest order", ExpectedOutcome: "The order is cancelled", Steps: []qa.Step{{Action: "phase", Value: &phase}, {Action: "navigate", Path: "/orders/prepared"}, {Action: "assert_visible", TestID: "cancelled"}}}}, "questions": []string{}, "assumptions": []string{}}
 		case "qa_scenario_proposals":
+			if strings.Contains(payload.Input, "can we test sign in?") {
+				if !strings.Contains(payload.Input, "My orders") || !strings.Contains(payload.Input, "orders.ts describes guest cancellation") {
+					t.Error("a focused request must use both connected repositories")
+				}
+				output = map[string]any{"scenarios": []qa.ScenarioInput{}, "questions": []string{"Which worker-local secret references supply the email and password?", "What exact pathname and locator should I use?", "Who can see private orders?"}, "assumptions": []string{}}
+				if strings.Contains(payload.Input, "Focused source evidence") {
+					if !strings.Contains(payload.Input, "Orders must show Order confirmed") {
+						t.Error("second pass omitted the actual implementation")
+					}
+					output = map[string]any{"scenarios": []qa.ScenarioInput{}, "questions": []string{"Which worker-local secret references supply the email and password?", "Who can see private orders?"}, "assumptions": []string{}}
+				}
+				break
+			}
 			if !strings.Contains(payload.Input, "Provide a pending guest order and its cancellation reference.") {
 				t.Error("new request did not use saved journey requirements")
 			}
@@ -236,6 +249,21 @@ func TestWholeApp(t *testing.T) {
 	signIn := map[string]any{"refs": refs, "model": "fixture", "credential_mode": "managed", "consent": false}
 	call("POST", root+"/access/sign-in", "", signIn, 409)
 	refs[roots[1].ID] = "main"
+	// Even a short request with no manually attached context uses both live
+	// revisions. The model must not turn implementation gaps into user questions.
+	focused := map[string]any{"prompt": "can we test sign in?", "model": "fixture", "credential_mode": "managed", "consent": true, "project_refs": refs}
+	var draft qa.Proposal
+	if err := json.Unmarshal(call("POST", root+"/proposals", "", focused, 200), &draft); err != nil {
+		t.Fatal(err)
+	}
+	if draft.Evidence == nil || len(draft.Evidence.Sources) != 2 || len(draft.Questions) != 1 || draft.Questions[0] != "Who can see private orders?" || len(draft.SetupActions) != 1 || draft.SetupActions[0] != "sign_in" {
+		t.Fatalf("expected one actionable question and a sign-in setup link: %+v", draft)
+	}
+	for i, source := range draft.Evidence.Sources {
+		if source.Repository != roots[i].Repository || source.Commit != sha || len(source.Paths) != 2-i {
+			t.Fatalf("wrong evidence for %s: %+v", roots[i].Repository, source)
+		}
+	}
 	call("POST", root+"/access/sign-in", "", signIn, 400)
 	signIn["consent"] = true
 	signIn["context"] = "arbitrary contents"
@@ -422,7 +450,7 @@ func TestWholeApp(t *testing.T) {
 	input["request_id"] = strings.Repeat("f", 32)
 	raw = call("POST", taskPath+"/chat", "", input, 200)
 	var empty qa.ChatTurn
-	if json.Unmarshal(raw, &empty) != nil || empty.Proposal == nil || len(empty.Proposal.Scenarios) != 0 || len(empty.Proposal.Questions) == 0 || empty.Proposal.WholeApp.Sources[0].Status != "unavailable" {
+	if json.Unmarshal(raw, &empty) != nil || empty.Proposal == nil || len(empty.Proposal.Scenarios) != 0 || len(empty.Proposal.Questions) != 0 || len(empty.Proposal.SetupActions) != 1 || empty.Proposal.SetupActions[0] != "source" || empty.Proposal.WholeApp.Sources[0].Status != "unavailable" {
 		t.Fatalf("unreadable repos should produce a reviewable gap: %s", raw)
 	}
 

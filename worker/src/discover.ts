@@ -9,11 +9,11 @@ export type PageObservation = {
   path: string;
   title: string;
   headings: string[];
-  elements: { test_id: string; tag: string; role: string; label: string; text: string; input_type: string; locator?: ElementLocator }[];
+  elements: { test_id: string; tag: string; role: string; label: string; text: string; input_type: string; required?: boolean; locator?: ElementLocator }[];
   links: { path: string; text: string }[];
   truncated: boolean;
 };
-export type DiscoveryResult = { pages: PageObservation[]; limited: boolean; warnings: string[] };
+export type DiscoveryResult = { pages: PageObservation[]; limited: boolean; warnings: string[]; test_account_configured: boolean };
 
 // Only fixed descriptions may leave the worker. Playwright errors can contain
 // account values, HTML, and private URLs.
@@ -120,6 +120,7 @@ export async function discover(browser: Browser, input: DiscoveryInput, origins:
             // Never collect input values, hidden fields, cookies or browser storage.
             text: ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) ? '' : ((element as HTMLElement).innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
             input_type: element.tagName === 'INPUT' ? (element.getAttribute('type') ?? 'text').slice(0, 50) : '',
+            required: element.hasAttribute('required') || element.getAttribute('aria-required') === 'true',
           }; }),
           links: anchors.slice(0, 80).map(a => ({ path: a.href, text: a.innerText.replace(/\s+/g, ' ').trim().slice(0, 300) })),
           truncated: candidates.length > 80 || headings.length > 20 || anchors.length > 80 || document.title.length > 200 ||
@@ -161,6 +162,7 @@ export async function discover(browser: Browser, input: DiscoveryInput, origins:
           ...(element.locator && !secrets.some(secret => JSON.stringify(element.locator).includes(secret!)) ? { locator: element.locator as ElementLocator } : {}),
           test_id: redact(element.test_id).slice(0, 200), tag: redact(element.tag).slice(0, 100), role: redact(element.role).slice(0, 100),
           text: redact(element.text).slice(0, 300), label: redact(element.label).slice(0, 200), input_type: redact(element.input_type).slice(0, 50),
+          ...(element.required ? { required: true } : {}),
         })),
         links: observation.links.map(link => ({ path: redact(link.path), text: redact(link.text).slice(0, 300) })),
       };
@@ -173,7 +175,8 @@ export async function discover(browser: Browser, input: DiscoveryInput, origins:
     if (queue.some(path => !visited.has(path))) { limited = true; warnings.add('The page limit was reached; additional linked pages were not visited.'); }
     if (!pages.length) throw new Error('Discovery did not produce a page observation');
     if (guarded.violation()) throw new Error(guarded.violation());
-    return { pages, limited, warnings: [...warnings] };
+    // Account availability is distinct from permission to use it on this site.
+    return { pages, limited, warnings: [...warnings], test_account_configured: Boolean(process.env.QA_TEST_EMAIL && process.env.QA_TEST_PASSWORD) };
   } finally {
     combined.removeEventListener('abort', stop);
     await context.close().catch(() => {});
