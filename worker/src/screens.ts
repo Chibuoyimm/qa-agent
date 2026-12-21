@@ -12,15 +12,19 @@ const browserAssertions = new Set<Step['action']>([
 // can paint past that box. Hide the matching text for the screenshot only,
 // keeping its layout and the normal locator masks in place.
 async function maskedScreenshot(page: Page, fields: Locator, privateText: Locator) {
+  const options = { mask: [fields, privateText], maskColor: '#dce2ee', timeout: 2500 };
   const marker = 'data-qa-mask-' + randomUUID();
   try {
-    await privateText.evaluateAll((elements, name) => {
-      for (const el of elements) el.setAttribute(name, '');
+    const overflow = await privateText.evaluateAll((elements, name) => {
+      // Keep ordinary labels untouched. Changing their opacity can leave
+      // antialiased pixels at the edge of the box on Linux.
+      const overflowing = elements.filter(el =>
+        el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+      for (const el of overflowing) el.setAttribute(name, '');
+      return overflowing.length > 0;
     }, marker);
-    return await page.screenshot({
-      type: 'png', mask: [fields, privateText], maskColor: '#dce2ee', timeout: 2500,
-      style: `[${marker}] { opacity: 0 !important; transition: none !important; }`
-    });
+    const style = overflow ? `[${marker}] { opacity: 0 !important; transition: none !important; }` : undefined;
+    return await page.screenshot({ ...options, style });
   } finally {
     await page.locator(`[${marker}]`).evaluateAll((elements, name) => {
       for (const el of elements) el.removeAttribute(name);
