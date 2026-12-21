@@ -68,6 +68,8 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   let calls=0;
   const draftingFailure='The AI response ended before a complete plan arrived. The partial response was not saved as a plan. Try drafting again. No checks were run.';
   const retainedContext='Independent requirements: paid revenue excludes refunds and cancelled orders. Preserve these expectations when retrying.';
+  const revenueAnswer = 'Paid 150000 less 10000 refunded equals 140000. Cancelled 90000 contributes nothing.';
+  const scopeAnswer = 'Also check the order count and refund classification.';
   const chatPattern=`**/api/projects/${app.id}/tasks/*/chat`;
   await page.route(chatPattern,async route=>{
     if(route.request().method()==='GET')return route.continue();
@@ -86,7 +88,14 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
       return;
     }
     const proposed=templates.slice(0,3).map((item,index)=>({...item,approved:false,...(index===1?{expected_outcome:'Exactly 2 orders are displayed.',steps:item.steps.map(step=>step.action==='assert_text'&&step.test_id==='dashboard-orders'?{...step,value:'2 orders'}:step)}:{})}));
-    const proposal={provider:'openai',model:'workspace-fixture',repository_snapshots:selectedSources,context_sha256:'fixture',discovery_id:discovery.id,scenarios:calls===2?[]:proposed,questions:calls===2?['What is the approved revenue?']:[],assumptions:[]};
+    if (calls === 3) {
+      assert.ok(input.prompt.includes('1. ' + revenueAnswer));
+      assert.ok(input.prompt.includes('3. ' + scopeAnswer));
+      assert.ok(!input.prompt.includes('2. '), 'Unanswered questions stay open');
+      assert.equal(input.context, retainedContext);
+      assert.ok(!input.whole_app && !input.resolve_and_run, 'A reply only updates the draft plan');
+    }
+    const proposal={provider:'openai',model:'workspace-fixture',repository_snapshots:selectedSources,context_sha256:'fixture',discovery_id:discovery.id,scenarios:calls===2?proposed.slice(0,1):proposed,questions:calls===2?['What is the approved revenue?', 'Which browser should we use?', 'What else should we check?']:[],assumptions:[]};
     insertFixtureTurn({id:input.request_id,project_id:app.id,task_id:taskID,prompt:input.prompt,proposal});
     const turn=(await api(`/api/projects/${app.id}/tasks/${taskID}/chat`)).turns.find(item=>item.id===input.request_id);
     await route.fulfill({json:turn});
@@ -197,12 +206,44 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).press('Enter');
   assert.ok(await draft.isEnabled(), 'Enter in a settings field does not submit the request');
   await draft.click();
-  await page.getByText('What is the approved revenue?',{exact:true}).waitFor({timeout:90000});
-  await page.getByRole('textbox',{name:'Your message',exact:true}).fill('Paid 150000 less 10000 refunded equals 140000. Cancelled 90000 contributes nothing. Also check the order count and refund classification.');
-  await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).fill('workspace-transient-key');
+  const replies = page.getByRole('region',{ name:'Answer plan questions' });
+  const revenue = replies.getByRole('textbox',{name:/What is the approved revenue/});
+  const scope = replies.getByRole('textbox',{name:/What else should we check/});
+  const update = replies.getByRole('button',{name:'Update plan',exact:true});
+  const answerQuestions = page.getByRole('button',{name:'Answer questions',exact:true});
+  await revenue.waitFor({timeout:90000});
+  await answerQuestions.click();
+  assert.ok(await revenue.evaluate(el=>el===document.activeElement));
+  await revenue.fill(revenueAnswer);
+  await replies.getByText('1 of 3 answered',{exact:true}).waitFor();
+  await replies.getByRole('button',{name:'Reply in chat instead'}).click();
+  const chatDraft = page.getByRole('textbox',{name:'Your message',exact:true});
+  await chatDraft.fill('Unsent note for a later follow-up');
+  await answerQuestions.click();
+  assert.equal(await revenue.inputValue(), revenueAnswer);
+  await scope.fill(scopeAnswer);
+  await page.reload();
+  await page.getByLabel('Workspace access token',{exact:true}).fill(apiToken);
+  await page.getByRole('button',{name:'Open workspace',exact:true}).click();
+  await replies.getByText('2 of 3 answered',{exact:true}).waitFor();
+  assert.equal(await scope.inputValue(), scopeAnswer);
+  assert.ok(await update.isDisabled(), 'The one-time key is still required');
+  await replies.getByRole('button',{name:'Enter one-time key'}).click();
+  await replies.getByLabel('OpenAI API key',{exact:true}).fill('workspace-transient-key');
   assert.equal(await sharing.count(), 0);
-  await draft.click();
+  assert.equal(calls,2,'Typing and restoring answers never calls the model');
+  await update.click();
   await page.getByRole('heading',{name:'3 checks selected',exact:true}).waitFor();
+  assert.equal((await api(`/api/projects/${app.id}/runs`)).length,0,'Updating a plan cannot approve or start the first check');
+  assert.equal(await replies.count(),0,'Earlier questions are read-only');
+  const previous = page.getByText('View earlier plan and questions',{exact:true});
+  const original = page.getByRole('button',{name:'Approve & run 1 check',exact:true});
+  assert.equal(await original.count(),0,'A superseded draft does not compete with the updated plan');
+  await previous.click();
+  await original.waitFor();
+  await previous.click();
+  assert.equal(await chatDraft.inputValue(),'Unsent note for a later follow-up');
+  await chatDraft.fill('');
   const plan = page.getByRole('region',{name:'Review the plan',exact:true});
   assert.equal(await page.getByRole('complementary',{name:'Recent requests'}).isVisible(),false,'Opening a plan gives the review the full width');
   await page.getByRole('button',{name:'Recent requests',exact:true}).click();

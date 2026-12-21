@@ -122,7 +122,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
       <div><div className="eyebrow">{approval ? 'APPROVED PLAN' : 'REVIEW THE PLAN'}</div>
         <h3 aria-live="polite">{checkCount(count)} {approval ? 'approved' : 'selected'}</h3>
       </div>
-      <button type="button" className="button button-primary" disabled={locked || blocked} onClick={() => void approveAndRun()}>
+      <button type="button" className={turn.proposal?.questions.length && !approval ? 'button button-outline' : 'button button-primary'} disabled={locked || blocked} onClick={() => void approveAndRun()}>
         {saving ? <LoaderCircle className="spin" size={15}/> : <Play size={15}/>}
         {saving ? 'Starting…' : actionLabel}
       </button>

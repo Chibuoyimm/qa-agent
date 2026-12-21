@@ -6,6 +6,14 @@ For a feature request, **Options → App access & exploration** controls whether
 
 Review expected outcomes, browser assertions and the target before approving a selection together. An edited expectation needs a corresponding change to the assertions. **Recent requests** returns you to the current decision. Earlier plan versions remain in the conversation.
 
+## Answer questions about a plan
+
+When a draft needs more information, choose **Answer questions** to focus the first unanswered field. You can answer any subset. **Update plan** sends your answers together in the same request with the selected model and context. If there are no proposed checks yet, the button says **Draft plan**. Commands quoted in an answer count as feedback. Neither action approves or runs checks.
+
+Use **Reply in chat instead** to respond in one message. The chat draft and individual answers are saved separately in the current tab. Only reference names belong in answers about test accounts. Never paste a password or API key. For a correction, open **Assumptions to review** and choose **Correct an assumption in chat**.
+
+The newest response opens after submission. You can reopen earlier questions and proposed checks in the conversation. Saved journey setup keeps its separate review and execution controls.
+
 ## Whole-app requests
 
 Choose **Whole app** or type **“test the whole app end to end”** under **New request**. A new request can also use **Test scope → Whole app** with different wording. Each mode keeps its own draft. Connect repositories once under **Settings → Repositories**. GitHub and Azure Repos, multiple frontends, and multiple backends can participate in the same plan.
@@ -34,7 +42,7 @@ Each project has durable testing requests in PostgreSQL and a separate legacy co
 
 App context, source file contents, transient keys and workspace headers are not stored in chat. OpenCode and ChatGPT retain their existing protected connection storage. Messages themselves are saved, so never paste credentials into the message field. Composer drafts, including application context and source selection, remain in this browser tab’s session storage across navigation and reload. Closing the tab removes that recovery copy. Transient provider keys and the operator token are excluded; full source context is not recovered from server-side chat history.
 
-Choosing **Draft plan** or **Send message** shares the current message, application context, selected reviewed sources and up to eight successful drafting exchanges from the latest 20 turns with the selected provider. Whole-app discovery and automatic setup require separate confirmation before the agent reads connected repositories. Ordinary drafting history is limited to 12,000 bytes; complete-journey exchanges can use up to 48,000 bytes. Whole older/oversized exchanges are omitted. The assembled context must fit the existing 60,000-byte limit. For older or large discussions, include relevant details in the current message. Drafting may include an attached result or the most recent run from the request. The local explanation command reads only the selected result and its plan. Previous proposals are labelled unapproved evidence, not verified business expectations.
+Choosing **Draft plan**, **Update plan** or **Send message** shares the current message, application context, selected reviewed sources and up to eight successful drafting exchanges from the latest 20 turns with the selected provider. Whole-app discovery and automatic setup require separate confirmation before the agent reads connected repositories. Ordinary drafting history is limited to 12,000 bytes; complete-journey exchanges can use up to 48,000 bytes. Whole older/oversized exchanges are omitted. The assembled context must fit the existing 60,000-byte limit. For older or large discussions, include relevant details in the current message. Drafting may include an attached result or the most recent run from the request. The local explanation command reads only the selected result and its plan. Previous proposals are labelled unapproved evidence, not verified business expectations.
 
 ## API
 

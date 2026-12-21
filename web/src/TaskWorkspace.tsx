@@ -77,9 +77,14 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const workspaceHeading = useRef<HTMLHeadingElement>(null)
   const [journey, setJourney] = useState(initialJourney)
   const [prefill, setPrefill] = useState<{text: string; id: number} | undefined>()
+  const [answerTarget, setAnswerTarget] = useState<HTMLDivElement | null>(null)
+  const [chatForTurn, setChatForTurn] = useState('')
+  const [focusReply, setFocusReply] = useState<'chat' | 'answers' | null>(null)
+  const composer = useRef<HTMLDivElement>(null)
+  const answeredTurn = useRef('')
   const selectedJourney = journeys.find(j => j.id === initialJourney)
   const selectedJourneyName = selectedJourney?.name
-  useEffect(() => { setJourney(initialJourney);setJourneyName('');setPrefill(undefined) }, [initialJourney, taskId])
+  useEffect(() => { setJourney(initialJourney);setJourneyName('');setPrefill(undefined);setChatForTurn('');setFocusReply(null) }, [initialJourney, taskId])
   const [journeyName, setJourneyName] = useState('')
   const [explore, setExplore] = useState(true)
   const [setup, setSetup] = useState(defaultSetup)
@@ -207,6 +212,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
       if (input.resolve_and_run) journeyRetry.current = {key:retryKey, id:requestID}
       const response = await api<ChatTurn>(token, `${root}/tasks/${id}/chat`, { ...options, body: JSON.stringify({ ...input, request_id: requestID, ...(initialRunContext && !input.resolve_and_run ? { run_context_id: initialRunContext } : {}) }) })
       if (input.explain_run) setJourneyReply(response.id)
+      else if (canAnswer && currentTask.current === id) answeredTurn.current = response.id
       if (input.resolve_and_run) { journeyRetry.current = null; onChanged() }
       if (activeFlow && (response.proposal?.scenarios.length || response.proposal?.resolution)) setPreparing(null)
       if (batchKey) { try { sessionStorage.removeItem(batchKey) } catch { /* Optional resume cache. */ } }
@@ -285,6 +291,26 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
     } catch (err) { setError(errorText(err)) }
   }
   const latest = turns[turns.length-1]
+  const questionCount = latest?.proposal?.questions.length ?? 0
+  const canAnswer = Boolean(questionCount && latest?.status === 'completed' && !latest.run_id &&
+    !latest.proposal?.resolution && !latest.proposal?.saved_flow_id && !activeFlow && !initialRunContext)
+  const inlineAnswers = canAnswer && chatForTurn !== latest.id
+  function showReply(mode: 'chat' | 'answers') {
+    setChatForTurn(mode === 'chat' ? latest?.id ?? '' : '')
+    setFocusReply(mode)
+    setNotice(false)
+  }
+  useEffect(() => {
+    if (!focusReply || !visible || loading || busy) return
+    const fields = Array.from(answerTarget?.querySelectorAll<HTMLTextAreaElement>('.plan-answer textarea') ?? [])
+    const field = focusReply === 'answers'
+      ? fields.find(item => !item.value.trim()) ?? fields[0]
+      : composer.current?.querySelector<HTMLTextAreaElement>('.chat-message-field textarea')
+    if (!field) return
+    field.focus({preventScroll:true})
+    field.scrollIntoView({block:'center'})
+    setFocusReply(null)
+  }, [answerTarget, focusReply, visible, loading, busy])
   const setupQuestion = latest?.proposal?.resolution && latest.proposal.questions.length ? {turn:latest.id, reviewOnly:latest.proposal.resolution.review_only, journey:latest.proposal.saved_flow_id, name:journeys.find(j => j.id===latest.proposal?.saved_flow_id)?.name} : undefined
   const latestRunID = [...turns].reverse().find(t=>t.run_id)?.run_id
   const recentRun = runs.find(r=>r.id===latestRunID)
@@ -299,6 +325,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   },[token,latestRunID,Boolean(recentRun)])
   const latestRun = recentRun ?? (olderRun?.id===latestRunID ? olderRun : undefined)
   const latestPlan = [...turns].reverse().find(t=>t.proposal?.scenarios.length || t.proposal?.whole_app?.needs_setup?.length)
+  const latestDraft = [...turns].reverse().find(turn => turn.status === 'completed' && turn.proposal)
   const activePlan = [...turns].reverse().find(t=>t.proposal?.whole_app)
   const pendingSetup = activePlan?.proposal?.whole_app?.needs_setup?.filter((_,i)=>
     !journeys.some(j=>j.saved_plan?.turn_id===activePlan.id && j.saved_plan.item==='setup:'+i && j.saved_state!=='setup')) ?? []
@@ -308,7 +335,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const selection = currentDecision?.proposal?.scenarios.length ?? 0
   const reviewChecks = selection > 0 && !currentDecision?.proposal?.questions.length
   const decisionLabel = currentDecision?.status==='pending' ? 'Preparing your plan' : currentDecision?.status==='error' ? 'Planning needs attention'
-    : currentDecision?.proposal?.questions.length ? 'Waiting for your answer'
+    : currentDecision?.proposal?.questions.length ? questionCount === 1 ? 'Waiting for your answer' : 'Waiting for your answers'
     : currentDecision?.journey_setup ? 'Setup required' : currentDecision?.run_id ? latestRun ?
       checkCount(latestRun.scenarios.length)+' · '+latestRun.status : 'Latest result'
     : selection ? checkCount(selection)+' proposed' : 'Setup required'
@@ -319,6 +346,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   },[taskId,visible,prefill?.id,initialRunContext])
   function jump(id?:string){
     const node=id? document.getElementById(id) : summary.current
+    const previous = node?.querySelector<HTMLDetailsElement>('details.earlier-draft')
+    if (previous) previous.open = true
     node?.focus({preventScroll:true})
     node?.scrollIntoView({block:'start'})
     setNotice(false)
@@ -340,6 +369,12 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
     }
     if (!currentDecision || busy || activeFlow || initialRunContext || journeyChoices) return
     const marker=currentDecision.id+currentDecision.status
+    if (answeredTurn.current === currentDecision.id) {
+      answeredTurn.current = ''
+      focused.current = marker
+      jump('journey-reply-' + currentDecision.id)
+      return
+    }
     if (focused.current===marker) return
     const returning = !focused.current
     focused.current=marker
@@ -535,16 +570,18 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     See plan
                   </button>
                 )}
-                <button
-                  className="link-button"
-                  onClick={() => {
-                    document.querySelector<HTMLTextAreaElement>('.testing-main .chat-message-field textarea')?.focus()
-                    setNotice(false)
-                  }}
-                >
-                  Continue in chat
-                </button>
-                {currentDecision.run_id ? (
+                {!questionCount && (
+                  <button className="link-button" onClick={() => showReply('chat')}>Continue in chat</button>
+                )}
+                {questionCount ? (
+                  <button
+                    className="button button-primary"
+                    disabled={busy}
+                    onClick={() => showReply(canAnswer ? 'answers' : 'chat')}
+                  >
+                    {questionCount === 1 ? 'Answer question' : 'Answer questions'} <ArrowRight size={15} />
+                  </button>
+                ) : currentDecision.run_id ? (
                   <button className="button button-primary" onClick={() => onOpenRun(currentDecision.run_id!)}>
                     View latest result <ArrowRight size={15} />
                   </button>
@@ -645,6 +682,12 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
             </button>
           )}
           {turns.map((turn) => {
+            const previous = Boolean(
+              turn.proposal?.questions.length && latestDraft && turn.sequence < latestDraft.sequence &&
+              !turn.proposal.whole_app && !turn.proposal.resolution && !turn.proposal.saved_flow_id &&
+              !turn.run_id && !task?.approvals.some(approval => approval.turn_id === turn.id)
+            )
+            const Reply = previous ? 'details' : 'div'
             const firstPlan =
               turn.prompt === task?.request &&
               turn.status === 'completed' &&
@@ -678,7 +721,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     )}
                   </div>
                 )}
-                <div className="chat-agent-message">
+                <Reply className={previous ? 'chat-agent-message earlier-draft' : 'chat-agent-message'}>
+                  {previous && <summary>{turn.proposal?.scenarios.length ? 'View earlier plan and questions' : 'View earlier questions'}</summary>}
                   <div className="chat-agent-label">
                     {turn.proposal?.scenarios.length && !turn.run_id ? (
                       <>
@@ -697,11 +741,14 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     <PlanningRecovery
                       turn={turn}
                       disabled={busy}
-                      onRetry={(text) => setPrefill({ text, id: Date.now() })}
+                      onRetry={(text) => {
+                        setChatForTurn(latest.id)
+                        setPrefill({ text, id: Date.now() })
+                      }}
                       onSettings={onAISettings}
                     />
                   ) : (
-                    !firstPlan && <p>{turn.reply || (turn.status === 'pending' ? 'Preparing your test plan…' : '')}</p>
+                    !firstPlan && !(inlineAnswers && turn === latest) && <p>{turn.reply || (turn.status === 'pending' ? 'Preparing your test plan…' : '')}</p>
                   )}
                   {turn.journey_setup && (
                     <section aria-label="Required setup">
@@ -739,17 +786,24 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     <>
                       {turn.proposal.resolution && <SetupSources resolution={turn.proposal.resolution} />}
                       <WholeAppReview proposal={turn.proposal} turnId={turn.id} />
-                      {turn.proposal.questions.length > 0 && (
+                      {inlineAnswers && turn === latest ? (
+                        <div ref={setAnswerTarget} id={`plan-answers-${turn.id}`} className="plan-reply" />
+                      ) : turn.proposal.questions.length > 0 && (
                         <div className="chat-questions">
-                          <strong>A few details before we test</strong>
+                          <strong>{turn === latest ? 'Questions for you' : 'Earlier questions'}</strong>
                           <ol>
                             {turn.proposal.questions.map((question, i) => (
                               <li key={i}>{question}</li>
                             ))}
                           </ol>
-                          {turn.proposal.saved_flow_id && !turn.proposal.resolution?.review_only && (
+                          {turn === latest && canAnswer ? (
+                            <button type="button" className="link-button" disabled={busy} onClick={() => showReply('answers')}>
+                              Answer {questionCount === 1 ? 'this question' : 'individually'}
+                            </button>
+                          ) : turn.proposal.saved_flow_id && !turn.proposal.resolution?.review_only ? (
                             <button
                               className="link-button"
+                              disabled={busy}
                               onClick={() =>
                                 prepareFlow(
                                   turn.proposal!.saved_flow_id!,
@@ -760,6 +814,10 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                               }
                             >
                               Answer for this journey
+                            </button>
+                          ) : turn === latest && (
+                            <button type="button" className="link-button" disabled={busy} onClick={() => showReply('chat')}>
+                              Answer in chat
                             </button>
                           )}
                         </div>
@@ -772,6 +830,11 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                               <li key={i}>{item}</li>
                             ))}
                           </ul>
+                          {turn === latest && !turn.proposal.resolution && (
+                            <button className="link-button" type="button" disabled={busy} onClick={() => showReply('chat')}>
+                              Correct an assumption in chat
+                            </button>
+                          )}
                         </details>
                       )}
                       {task &&
@@ -792,11 +855,11 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                             scenarios={scenarios}
                             busy={busy}
                             onApproved={() => refresh(task.id)}
-                            onRevise={(text) =>
-                              turn.proposal?.saved_flow_id
-                                ? prepareFlow(turn.proposal.saved_flow_id, text)
-                                : setPrefill({ text, id: Date.now() })
-                            }
+                            onRevise={(text) => {
+                              setChatForTurn(latest.id)
+                              if (turn.proposal?.saved_flow_id) prepareFlow(turn.proposal.saved_flow_id, text)
+                              else setPrefill({ text, id: Date.now() })
+                            }}
                             onRun={(ids, requestID, settings) =>
                               launch('Run the reviewed plan', 'selected', undefined, ids, requestID, settings)
                             }
@@ -826,7 +889,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     </>
                   )}
                   {turn.run_id && <RunCard token={token} id={turn.run_id} onOpen={onOpenRun} />}
-                </div>
+                </Reply>
               </article>
             )
           })}
@@ -917,7 +980,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
             </button>
           </div>
         )}
-        <div className={home ? 'test-builder' : 'continue-request'}>
+        <div ref={composer} className={home ? 'test-builder' : 'continue-request'}>
           {home && (
             <RequestModes
               count={approvedChecks.length}
@@ -958,6 +1021,14 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
               onReview={() => {}}
               conversation={{
                 home,
+                answeringInChat: Boolean(questionCount && !inlineAnswers && !activeFlow && !initialRunContext),
+                planReply: inlineAnswers && latest.proposal && answerTarget?.id === `plan-answers-${latest.id}` ? {
+                  turnId: latest.id,
+                  questions: latest.proposal.questions,
+                  hasChecks: latest.proposal.scenarios.length > 0,
+                  target: answerTarget,
+                  onChat: () => showReply('chat'),
+                } : undefined,
                 wholeMode: home && start === 'whole',
                 options,
                 customOptions: Boolean(journey || journeyName || setup !== defaultSetup || !explore || mode !== 'advisory'),

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle, ArrowRight, Check, CircleHelp, ScanLine, MousePointer2, Play, MessageCircleQuestion, Paperclip, Box, ListChecks, ExternalLink, Info, KeyRound, LoaderCircle,
   LockKeyhole, RefreshCw, ShieldCheck, SlidersHorizontal, ChevronDown, Sparkles, Square, X,
@@ -8,6 +9,7 @@ import { noProjectRepositories, requestsWholeApp } from './workspace'
 import { OpenCodeConnection } from './OpenCodeConnection'
 import { SnapshotBrowser } from './SnapshotBrowser'
 import { DiscoveryBrowser } from './Discoveries'
+import { PlanAnswerFields, usePlanAnswers, type PlanReply } from './PlanAnswers'
 
 type CredentialMode = 'managed' | 'byok' | 'chatgpt' | 'opencode'
 
@@ -21,6 +23,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 type ConversationComposer = {
+  planReply?: PlanReply
+  answeringInChat?: boolean
   home?: boolean
   wholeMode?: boolean
   options?: ReactNode
@@ -81,14 +85,17 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const [openCode, setOpenCode] = useState<OpenCodeStatus | null>(null)
   const [openCodeBusy, setOpenCodeBusy] = useState(false)
   const [providerKey, setProviderKey] = useState('')
-  const [prompt, setPrompt] = useState(repositorySearch?.prompt ?? '')
+  const [message, setMessage] = useState(repositorySearch?.prompt ?? '')
+  const planReply = conversation?.planReply
+  const answerDraft = usePlanAnswers(projectId, planReply)
+  const prompt = planReply ? answerDraft.text : message
   const [context, setContext] = useState('')
   const [dismissedQuestion,setDismissedQuestion] = useState('')
   const [scopeOverride,setScopeOverride]=useState<boolean|null>(null)
   const [interpretation,setInterpretation]=useState<'new'|'approved'|'draft'|null>(null)
-  const clarify=Boolean(conversation?.taskContext && !conversation.wholeMode && !conversation.preparingJourney && ambiguousScope(prompt))
+  const clarify=Boolean(!planReply && conversation?.taskContext && !conversation.wholeMode && !conversation.preparingJourney && ambiguousScope(prompt))
   const undecided=clarify && !interpretation
-  const wholeApp = Boolean(conversation?.taskContext && !conversation.preparingJourney &&
+  const wholeApp = Boolean(!planReply && conversation?.taskContext && !conversation.preparingJourney &&
     (conversation.wholeMode || (clarify ? interpretation==='new' : scopeOverride ?? requestsWholeApp(prompt))))
   const [journey,setJourney]=useState(false)
   const [fixtureId,setFixtureId]=useState('')
@@ -129,12 +136,12 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     if (modelOptions.current) modelOptions.current.open = false
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) || 'null') as { prompt?: string; context?: string; snapshots?: string[]; discovery?: string; journey?: boolean; fixtureId?: string; wholeApp?: boolean | null } | null
-      setPrompt(saved?.prompt ?? conversation?.initialPrompt ?? '')
+      setMessage(saved?.prompt ?? conversation?.initialPrompt ?? '')
       setContext(saved?.context ?? '')
       setSnapshotIds(saved?.snapshots ?? [])
       setDiscoveryId(saved?.discovery ?? '')
       setScopeOverride(saved?.wholeApp??null);setJourney(saved?.journey??false);setFixtureId(saved?.fixtureId??'')
-    } catch { setPrompt(conversation?.initialPrompt ?? '') }
+    } catch { setMessage(conversation?.initialPrompt ?? '') }
     setProviderKey('')
     setWorkspaceId('')
     setRequestError('')
@@ -143,12 +150,12 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   useEffect(() => {
     // The layout effect has already restored the newly selected draft. Only fill in
     // context that arrived late for the same draft (for example, a saved journey).
-    if (conversation?.initialPrompt && loadedDraft === conversation.draftKey && !prompt && !generating) setPrompt(conversation.initialPrompt)
+    if (conversation?.initialPrompt && loadedDraft === conversation.draftKey && !message && !generating) setMessage(conversation.initialPrompt)
   }, [conversation?.initialPrompt])
   useEffect(() => {
     if (!conversation?.draftKey || loadedDraft !== conversation.draftKey) return
-    try { sessionStorage.setItem(loadedDraft, JSON.stringify({ prompt, context, snapshots: snapshotIds, discovery: discoveryId, journey, fixtureId, wholeApp:scopeOverride })) } catch { /* Draft storage may be unavailable in private browsing. */ }
-  }, [prompt, context, snapshotIds, discoveryId, journey, fixtureId, scopeOverride, loadedDraft, conversation?.draftKey])
+    try { sessionStorage.setItem(loadedDraft, JSON.stringify({ prompt: message, context, snapshots: snapshotIds, discovery: discoveryId, journey, fixtureId, wholeApp:scopeOverride })) } catch { /* Draft storage may be unavailable in private browsing. */ }
+  }, [message, context, snapshotIds, discoveryId, journey, fixtureId, scopeOverride, loadedDraft, conversation?.draftKey])
   useEffect(() => {
     if (!config || configLoading || !model) return
     try { localStorage.setItem(`qa-ai-choice:${projectId}`, JSON.stringify({ provider, credentialMode, model, selectedProfileId })) } catch { /* Connection keys are never persisted. */ }
@@ -277,9 +284,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const credentialReady = credentialMode === 'opencode' ? Boolean(openCode?.connected && !openCodeBusy) : credentialMode === 'chatgpt' ? Boolean(selectedProfile?.connected && selectedProfile.sharing && selectedProfileId && chatgpt?.active_profile_id === selectedProfileId && !chatgptModelsLoading) : credentialMode === 'managed' ? Boolean(selectedProvider?.managed_available) : Boolean(selectedProvider?.byok_available && providerKey.trim())
   const modelReady = configured && !chatgptBusy && !openCodeBusy && (credentialMode !== 'chatgpt' || !loginPending) && chosenModelAvailable && credentialReady
   useEffect(() => { onReady?.(configured && chosenModelAvailable && credentialMode === 'byok' ? 'per_request' : configured && credentialReady && chosenModelAvailable ? 'ready' : 'unavailable') }, [onReady, configured, credentialMode, credentialReady, chosenModelAvailable])
-  useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setPrompt(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
-  const reference = conversation?.saveJourney ? saveJourneyReference(prompt) : null
-  const setupReference = conversation?.taskContext && !conversation.wholeMode ? setupRunReference(prompt) : null
+  useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setMessage(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
+  const reference = !planReply && conversation?.saveJourney ? saveJourneyReference(prompt) : null
+  const setupReference = !planReply && conversation?.taskContext && !conversation.wholeMode ? setupRunReference(prompt) : null
   const question = conversation?.setupQuestion
   const replyingToSetup = Boolean(question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && reference===null && !clarify && !resultQuestion(prompt) && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
   const reviewOnly=Boolean(conversation?.reviewOnly || (replyingToSetup && question?.reviewOnly))
@@ -302,21 +309,23 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       .catch(()=>{if(!abort.signal.aborted)setSourceError('Could not check source access. Review your connections.')})
     return ()=>abort.abort()
   },[token,projectId,inspecting,configRevision])
-  const runReference = conversation?.runJourney && !resolving ? runJourneyReference(prompt) : null
-  const command = conversation?.wholeMode || resolving || interpretation==='draft' ? null :
+  const runReference = !planReply && conversation?.runJourney && !resolving ? runJourneyReference(prompt) : null
+  // Answers are planning input even when they quote a command such as "run all approved checks".
+  const command = planReply || conversation?.wholeMode || resolving || interpretation==='draft' ? null :
     conversation?.resultID && resultQuestion(prompt) ? 'explain' :
     clarify ? interpretation==='approved' ? 'all_approved' : null : runReference !== null ? 'run_journey' : reference !== null ? 'save_journey' : conversation ? chatRunCommand(prompt) : null
   const noSources=Boolean(inspecting && !command && (wholeApp || resolving) && (sources?.length===0 || sourceError))
   const waitingForSources = Boolean(inspecting && !command && !sources && !sourceError)
-  const emptyRequest = Boolean(conversation?.taskContext && !prompt.trim() && !conversation?.preparingJourney && !replyingToSetup)
+  const emptyRequest = Boolean(!planReply && conversation?.taskContext && !prompt.trim() && !conversation?.preparingJourney && !replyingToSetup)
   const noApproved = command==='all_approved' && conversation?.taskContext && !conversation.approvedCount
   const scope = wholeApp ? 'Whole app' : journey ? 'Complete journey' : 'Focused checks'
   const availableFixtures = fixtures.filter(f => !targetOrigin || f.origins.includes(targetOrigin))
   const fixture = availableFixtures.find(f => f.id === fixtureId)
   const usesData = !command && !resolving && (wholeApp || journey)
   const missingFixture = !emptyRequest && usesData && Boolean(fixtureId) && !fixture
-  const canGenerate = !missingFixture && !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
+  const canGenerate = !answerDraft.tooLong && !missingFixture && !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
   function actionCopy() {
+    if (planReply) return [planReply.hasChecks ? 'Update plan' : 'Draft plan', '']
     if (command==='explain') return ['Explain result', 'Uses the recorded evidence only. No model call or test run.']
     if (reviewOnly) return ['Prepare for review', 'Review before running. No test data will be created.']
     if (resolving) return [replyingToSetup ? 'Use answer & run' : 'Resolve setup & run', 'Only this journey will run. I’ll ask about anything still missing.']
@@ -473,7 +482,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
           await conversation.command(prompt.trim(), command, abort.signal)
         }
         if (currentRequest === requestNumber.current && !abort.signal.aborted) {
-          setPrompt('');setScopeOverride(null);setInterpretation(null);setConsent(false)
+          setMessage('');setScopeOverride(null);setInterpretation(null);setConsent(false)
           if (resolving) setJourney(false)
         }
       } catch (error) {
@@ -518,7 +527,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       } else if (conversation) {
         await conversation.send(prompt.trim(), options)
         if (currentRequest === requestNumber.current && !abort.signal.aborted) {
-          setPrompt('');setScopeOverride(null);setInterpretation(null);setConsent(false)
+          if (planReply) answerDraft.clear()
+          else { setMessage('');setScopeOverride(null);setInterpretation(null) }
+          setConsent(false)
           if (resolving) setJourney(false)
         }
       } else {
@@ -855,7 +866,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 placeholder="What business behaviour should be checked? What could go wrong?"
                 value={prompt}
                 onChange={(event) => {
-                  setPrompt(event.target.value)
+                  setMessage(event.target.value)
                   invalidateContext()
                 }}
               />
@@ -1115,10 +1126,10 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         ]
       : []),
   ]
-  return (
+  const panel = (
     <section
       className={conversation ? 'ai-panel chat-composer' : 'ai-panel'}
-      aria-label={repositorySearch ? 'Agent file search' : conversation ? 'Chat composer' : 'AI scenario proposals'}
+      aria-label={planReply ? 'Answer plan questions' : repositorySearch ? 'Agent file search' : conversation ? 'Chat composer' : 'AI scenario proposals'}
     >
       {!conversation && !settingsOnly && (
         <div className="ai-panel-head">
@@ -1207,7 +1218,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 </button>
               </div>
             )}
-            {conversation && (
+            {planReply ? (
+              <PlanAnswerFields reply={planReply} draft={answerDraft} disabled={generating || Boolean(conversation?.disabled)} />
+            ) : conversation && (
               <div className="chat-message-field">
                 <label className="visually-hidden" htmlFor={fieldID('ai-chat-message')}>
                   Your message
@@ -1220,17 +1233,19 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                   placeholder={
                     replyingToSetup
                       ? 'Add the missing details…'
-                      : conversation.resultID
-                        ? 'Ask about this result or describe what to check next…'
-                        : conversation.home
-                          ? 'Describe a feature, journey, or expected outcome…'
-                          : 'Ask a question or describe what to check next…'
+                      : conversation.answeringInChat
+                        ? 'Answer the questions or tell me what to change…'
+                        : conversation.resultID
+                          ? 'Ask about this result or describe what to check next…'
+                          : conversation.home
+                            ? 'Describe a feature, journey, or expected outcome…'
+                            : 'Ask a question or describe what to check next…'
                   }
                   value={prompt}
                   disabled={generating || conversation.disabled}
                   onChange={(event) => {
                     setNeedsPrompt(false)
-                    setPrompt(event.target.value)
+                    setMessage(event.target.value)
                     setInterpretation(null)
                     if (clarify || !event.target.value.trim()) setScopeOverride(null)
                     invalidateContext()
@@ -1350,7 +1365,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               </div>
             )}
             {!conversation && modelSettings}
-            {conversation && !emptyRequest && !undecided && !resolving && !command && (!clarify || !noSources) && (
+            {conversation && !planReply && !emptyRequest && !undecided && !resolving && !command && (!clarify || !noSources) && (
               <details className="plan-options">
                 <summary>
                   <SlidersHorizontal size={15} aria-hidden="true" />
@@ -1509,7 +1524,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 </span>
               </div>
             )}
-            {conversation && !emptyRequest && !undecided && !noSources && (
+            {conversation && confirmation && !emptyRequest && !undecided && !noSources && (
               <p className="action-confirmation">
                 <ShieldCheck size={16} />
                 {confirmation}
@@ -1579,7 +1594,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
           </form>
         </>
       )}
-      {!generating &&
+      {!planReply && !generating &&
         conversation?.onAccessSetup &&
         (!conversation.home || !emptyRequest) &&
         !command &&
@@ -1611,7 +1626,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               disabled={generating || conversation.disabled}
               key={text}
               onClick={() => {
-                setPrompt(
+                setMessage(
                   text === 'Test a feature'
                     ? 'Test the '
                     : text === 'Test the whole app'
@@ -1746,4 +1761,6 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       )}
     </section>
   )
+  // Keep a single composer and connection when the editor moves next to the questions.
+  return planReply ? createPortal(panel, planReply.target) : panel
 }

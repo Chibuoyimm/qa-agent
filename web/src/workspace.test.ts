@@ -1,8 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
+import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
+test('partial answers preserve their question numbers and ignore empty responses', () => {
+  assert.equal(planAnswerPrompt(['', '  ', '\n']), '')
+  assert.deepEqual(planAnswerPrompt([' /dashboard ', '', 'Check the heading\nand the balance.']).split('\n').slice(1), [
+    '1. /dashboard', '3. Check the heading', 'and the balance.',
+  ])
+})
 test('request titles keep the outcome, including text past the seventh word', () => {
   assert.equal(
     shortTitle('Check that a signed-in user can see the “Recent requests” heading on their dashboard. Keep this read-only.'),

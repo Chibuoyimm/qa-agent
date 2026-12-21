@@ -1,5 +1,10 @@
 import type { CoverageData, Scenario, ScenarioInput, Run, Step, TestingTask, Journey } from './api'
 
+export function planAnswerPrompt(answers: string[]) {
+  const lines = answers.flatMap((answer, i) => answer.trim() ? [`${i + 1}. ${answer.trim()}`] : [])
+  return lines.length ? ['Please use these answers to refine the test plan.', ...lines].join('\n') : ''
+}
+
 export const errorText = (error: unknown) => error instanceof Error ? error.message : 'Could not complete this request.'
 export const scenarioInput = (s: ScenarioInput): ScenarioInput => ({ name: s.name, description: s.description, expected_outcome: s.expected_outcome, approved: s.approved, steps: s.steps.map(step => ({ ...step })) })
 export function runCounts(run: Run) {
