@@ -14,6 +14,7 @@ import ReviewPlan, { type PlanRunSettings } from './ReviewPlan'
 import { api, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
 import { noProjectRepositories, errorText, runCounts, checkCount, shortTitle, stepLabel } from './workspace'
 import { uxSummary } from './uxNotes'
+import { reviewCaptures, reviewSummary } from './screenReview'
 
 function SetupSources({resolution}: {resolution: NonNullable<AiProposalResponse['resolution']>}) {
   const {sources} = resolution
@@ -48,14 +49,16 @@ export function RunCard({ token, id, onOpen }: { token: string; id: string; onOp
         const value = await api<Run>(token, `/api/runs/${id}`, { signal: abort.signal })
         if (abort.signal.aborted) return
         setRun(value); setError('')
-        if (isActive(value.status)) timer = setTimeout(() => void load(), 1800)
+        if (isActive(value.status) || value.screen_reviews?.[0]?.status === 'pending') timer = setTimeout(() => void load(), 1800)
       } catch (err) { if (!abort.signal.aborted) { setError(errorText(err)); timer = setTimeout(() => void load(), 5000) } }
     }
     void load()
     return () => { abort.abort(); clearTimeout(timer) }
   }, [id, token])
   const counts = run ? runCounts(run) : null
-  const notes = run && uxSummary(run)
+  const available = run && (run.status === 'passed' || run.status === 'failed') ? reviewCaptures(run).length : 0
+  const visual = run && (reviewSummary(run) || (available ? `${available} ${available === 1 ? 'screen' : 'screens'} ready for UX review in Results` : ''))
+  const notes = run && [uxSummary(run), visual].filter(Boolean).join(' · ')
   return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/>{notes && <p className="ux-caption">{notes}</p>}<p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
 }
 
@@ -899,7 +902,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                       ) : null}
                     </>
                   )}
-                  {turn.run_id && <RunCard token={token} id={turn.run_id} onOpen={onOpenRun} />}
+                  {turn.run_id && <RunCard key={runs.find(run => run.id === turn.run_id)?.screen_reviews?.[0]?.id ?? turn.run_id}
+                    token={token} id={turn.run_id} onOpen={onOpenRun} />}
                 </Reply>
               </article>
             )

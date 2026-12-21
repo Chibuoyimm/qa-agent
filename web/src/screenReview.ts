@@ -1,0 +1,78 @@
+import { providerName, type AiConfig, type Run, type ScreenReview } from './api'
+
+export const maxReviewImages = 12
+export type Capture = {
+  id: string
+  label?: string
+  sources: { check: number; step: number; name: string }[]
+}
+
+export function reviewedImages(review: ScreenReview, captures: Capture[]): Capture[] {
+  return review.screen_ids.flatMap((id, index) => {
+    const capture = captures.find(item => item.id === id)
+    return capture ? [{ ...capture, label: review.screen_labels?.[index] }] : []
+  })
+}
+
+export function initialSelection(run: Run, captures: Capture[]) {
+  const reviewed = new Set(run.screen_reviews?.flatMap(review => review.status === 'completed' ? review.screen_ids : []))
+  const remaining = captures.filter(c => !reviewed.has(c.id))
+  // Offer the next batch first. Repeating all screens is only the default
+  // once each one has been reviewed at least once.
+  const ordered = remaining.length ? [...remaining, ...captures.filter(c => reviewed.has(c.id))] : captures
+  const first = (remaining.length ? remaining : captures).slice(0, maxReviewImages)
+  return { ordered, reviewed, selectedIDs: new Set(first.map(c => c.id)) }
+}
+
+// Keep the check order even when the worker completed checks out of order.
+// One screen can support more than one check without spending usage twice.
+export function reviewCaptures(run: Run) {
+  const captures = new Map<string, Capture>()
+  const results = new Map(run.results.map(result => [result.scenario_id, result]))
+  run.scenarios.forEach((scenario, index) => {
+    for (const { step, sha256 } of results.get(scenario.id)?.review_screens ?? []) {
+      const capture = captures.get(sha256) ?? { id: sha256, sources: [] }
+      capture.sources.push({ check: index + 1, step, name: scenario.name })
+      captures.set(sha256, capture)
+    }
+  })
+  return Array.from(captures.values())
+}
+
+export function sourceLabel(capture: Capture) {
+  const first = capture.sources[0]
+  const other = capture.sources.length - 1
+  return `Check ${first.check} · Step ${first.step}${other ? ' · +' + other + ' more' : ''}`
+}
+
+export function reviewSummary(run: Run) {
+  const review = run.screen_reviews?.[0]
+  if (!review) return ''
+  if (review.status === 'pending') return 'Reviewing screens…'
+  if (review.status === 'failed') return 'Screen review unavailable'
+  if (!review.findings.length) return 'No visual issues flagged'
+  return review.findings.length === 1 ? '1 visual finding' : `${review.findings.length} visual findings`
+}
+
+export type ReviewConnection = {
+  provider: ScreenReview['provider']
+  mode: 'managed' | 'byok' | 'chatgpt'
+  label: string
+  models: string[]
+  profileID?: string
+}
+
+export function reviewConnections(config: AiConfig) {
+  const connections: ReviewConnection[] = []
+  const chat = config.chatgpt
+  const account = chat?.profiles?.find(p => p.connected && p.sharing && p.id === chat.active_profile_id)
+  if (chat?.enabled && account) {
+    connections.push({ provider: 'openai', mode: 'chatgpt', label: 'ChatGPT · ' + (account.label || account.email || 'Your plan'), models: [], profileID: account.id })
+  }
+  for (const { provider, models, managed_available, byok_available } of config.providers ?? []) {
+    if (!models.length || provider === 'opencode-go') continue
+    if (managed_available) connections.push({ provider, mode: 'managed', label: providerName(provider) + ' · Workspace', models })
+    if (byok_available) connections.push({ provider, mode: 'byok', label: providerName(provider) + ' · Your API key', models })
+  }
+  return connections
+}

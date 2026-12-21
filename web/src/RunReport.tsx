@@ -1,5 +1,6 @@
 import RunScope from './PlanScope'
 import JourneyProgress from './JourneyProgress'
+import ScreenReviewPanel from './ScreenReviewPanel'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Lightbulb, RefreshCw, Square, Image, Video } from 'lucide-react'
 import { api, formatDate, isActive, newRequestID, type Artifact, type FindingReview, type Run, type Scenario, type ScenarioResult } from './api'
@@ -78,7 +79,7 @@ function UXNotes({ run, token }: { run: Run; token: string }) {
   })
   return (
     <section className="flow-card ux-notes" aria-label="UX notes">
-      <header><h2><Lightbulb size={19} aria-hidden="true"/>{uxLabel(count)}</h2><span>Suggestions only · Test results unchanged</span></header>
+      <header><h2><Lightbulb size={19} aria-hidden="true"/>{uxLabel(count)}</h2><span>Automatic browser check · Test results unchanged</span></header>
       {groups[0]}
       {groups.length > 1 && (
         <details><summary>Show notes for {groups.length - 1} more {groups.length === 2 ? 'check' : 'checks'}</summary>{groups.slice(1)}</details>
@@ -155,7 +156,7 @@ export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate,
         const value = await api<Run>(token, `/api/runs/${id}`, { signal: abort.signal })
         if (abort.signal.aborted) return
         setRun(value); setTarget(previous => previous || value.base_url); setError('')
-        if (isActive(value.status)) timer = setTimeout(() => void load(), 1600)
+        if (isActive(value.status) || value.screen_reviews?.[0]?.status === 'pending') timer = setTimeout(() => void load(), 1600)
         else onChanged()
       } catch (err) { if (!abort.signal.aborted) setError(errorText(err)) }
     }
@@ -185,16 +186,23 @@ export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate,
   const counts = run ? runCounts(run) : null
   const partial = run?.plan_scopes?.some(p => p.needs_setup.length || p.omitted?.length || p.unknown_selection)
   const reportTitle = run?.scenarios.length===1 ? run.scenarios[0].name : title || 'App checks'
+  const visualReview = run && <ScreenReviewPanel key={run.id} token={token} run={run} onRecorded={review => {
+    if (review.status === 'pending') { setRevision(value => value + 1); return }
+    setRun(current => current?.id === review.run_id
+      ? { ...current, screen_reviews: [review, ...(current.screen_reviews ?? []).filter(item => item.id !== review.id)] }
+      : current)
+    onChanged()
+  }} />
   return <div className="flow-page run-report"><button className="link-button back-link" onClick={onBack}><ArrowLeft size={15} />All results</button>{error && <div className="error-banner" role="alert">{error}<button className="link-button" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}{!run && !error && <p>Loading results…</p>}{run && counts && <><div className="page-heading"><div><div className="eyebrow">{run.source_run_id ? 'RECHECK RESULTS' : 'TEST RESULTS'}{partial && ' · SELECTED CHECKS'}</div>
       <h1 tabIndex={-1} ref={reportHeading}>{partial && run.scenarios.length>1 ? 'Partial coverage' : reportTitle}</h1>
       {partial && run.scenarios.length>1 && <p>{run.scenarios.slice(0,3).map(sc=>sc.name).join(' · ')}{run.scenarios.length>3 && ' …'}</p>}<h2 className="run-status-title">{checkCount(run.scenarios.length)} · {run.status}</h2><p>{run.base_url} · {formatDate(run.created_at)}</p><p className="release-decision"><strong>{run.mode === 'blocking' ? 'Blocking check' : 'Advisory check'}</strong> · {run.mode==='advisory' ? 'Report only' : run.gate === 'fail' ? 'Release blocked' : run.gate === 'warn' ? 'Release warning' : run.gate === 'pass' ? 'Gate passed' : 'Decision pending'}</p></div><span className={`pill pill-${run.status}`}>{run.status}</span></div><RunScope run={run}/>
-    {!issue && <UXNotes run={run} token={token}/>}
+    {!issue && <><UXNotes run={run} token={token}/>{visualReview}</>}
     {run.source_run_id && <section className="flow-card run-comparison"><h2>What changed?</h2>{comparisonError && <p role="alert">{comparisonError}</p>}{!original && !comparisonError && <p>Loading the original run…</p>}{original && <><div className="comparison-targets"><p><strong>Before</strong><br />{original.base_url}<br />{formatDate(original.created_at)}</p><p><strong>This recheck</strong><br />{run.base_url}<br />{formatDate(run.created_at)}</p></div><p>The original approved expectations and steps are unchanged.</p><div className="comparison-list">{compareRuns(original,run).map(row=><article key={row.id}><strong>{row.name}</strong><span>{row.before} → {row.after}</span><span className={`pill pill-${row.changed==='Fixed'?'passed':row.after==='failed'?'failed':'neutral'}`}>{row.changed}</span></article>)}</div></>}</section>}
     {issue && issueScenario && <section className="flow-card primary-finding" data-status={run.status === 'cancelled' ? 'cancelled' : issue.status}>
       <FailureSummary scenario={issueScenario} result={issue} run={run} token={token}/>
       {!isActive(run.status) && run.status !== 'cancelled' && <details className="review-disclosure"><summary>Review this finding</summary><Finding key={issue.scenario_id + (issueReview?.updated_at || '')} token={token} run={run} result={issue} initial={issueReview}/></details>}
     </section>}
-    {issue && <UXNotes run={run} token={token}/>}
+    {issue && <><UXNotes run={run} token={token}/>{visualReview}</>}
     <section className="flow-card">{run.status === 'passed' && <><h2>Verified outcomes</h2><ul className="verified-outcomes">{run.scenarios.map(scenario => {
       const result = run.results.find(item => item.scenario_id === scenario.id)
       return <li key={scenario.id}><p>{scenario.expected_outcome}</p>{result && <ResultEvidence token={token} run={run} scenario={scenario} result={result}/>}</li>

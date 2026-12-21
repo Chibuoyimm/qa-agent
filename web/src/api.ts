@@ -50,7 +50,29 @@ export type UXNote = { step: number } & (
   | { kind: 'technical_max_length' | 'technical_min_length'; limit: number }
   | { kind: 'technical_type' | 'exception' | 'raw_error' }
 )
+export type ScreenFinding = {
+  screen: number
+  category: 'clarity' | 'navigation' | 'layout' | 'feedback' | 'readability' | 'consistency'
+  priority: 'high' | 'medium' | 'low'
+  title: string
+  observation: string
+  impact: string
+  suggestion: string
+}
+export type ScreenReview = {
+  id: string
+  run_id: string
+  provider: Exclude<AiProvider, 'opencode-go'>
+  model: string
+  screen_ids: string[]
+  screen_labels: string[]
+  status: 'pending' | 'completed' | 'failed'
+  findings: ScreenFinding[]
+  created_at: string
+}
 export type ScenarioResult = {
+  review_screens?: { step: number; sha256: string }[]
+  screen_capture_incomplete?: boolean
   step_results?: ExecutionStepResult[]
   ux_notes?: UXNote[]
   scenario_id: string
@@ -71,6 +93,7 @@ export type PlanScope = {
   sources?: {repository:string; commit_sha?:string; ref?:string; status?:string}[]
 }
 export type Run = {
+  screen_reviews?: ScreenReview[]
   saved_journey_id?: string
   plan_scopes?: PlanScope[]
   release?: Pick<Release, "id" | "deployment_key" | "repositories">

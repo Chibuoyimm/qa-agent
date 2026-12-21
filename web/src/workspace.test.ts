@@ -4,6 +4,63 @@ import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRun
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
+import { initialSelection, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+
+test('visual findings follow the submitted screen order across shared and excluded captures', () => {
+  const run: Run = {
+    id:'run', project_id:'app', base_url:'https://example.test', mode:'blocking', status:'passed', gate:'pass',
+    created_at:'2026-12-21', scenarios:[scenario('a'),scenario('b')],
+    results:[
+      {scenario_id:'b',status:'passed',message:'OK',duration_ms:10,artifacts:[],review_screens:[{step:2,sha256:'home'},{step:4,sha256:'done'}]},
+      {scenario_id:'a',status:'passed',message:'OK',duration_ms:12,artifacts:[],review_screens:[{step:1,sha256:'home'},{step:3,sha256:'left-out'}]},
+    ],
+  }
+  assert.equal(reviewSummary(run),'')
+  const captures = reviewCaptures(run)
+  assert.deepEqual(captures.map(c => c.id),['home','left-out','done'])
+  assert.equal(sourceLabel(captures[0]),'Check 1 · Step 1 · +1 more')
+  const completed = {
+    id:'review',run_id:run.id,provider:'openai' as const, model:'vision',created_at:'2026-12-22',
+    status:'completed' as const,screen_ids:['done','home'],screen_labels:['Confirmation','Start'],findings:[{
+      screen:1,category:'layout' as const,priority:'medium' as const,title:'Clipped button',
+      observation:'Only half the button appears.',impact:'Hard to read.',suggestion:'Allow wrapping.',
+    }],
+  }
+  const reviewed = reviewedImages(completed,captures)
+  assert.deepEqual(reviewed.map(image => [image.id,image.label]),[['done','Confirmation'],['home','Start']])
+  assert.equal(sourceLabel(reviewed[0]),'Check 2 · Step 4')
+  run.screen_reviews = [completed,completed]
+  assert.deepEqual([...initialSelection(run,captures).selectedIDs],['left-out'])
+  const many = Array.from({length:20}, (_, i) => ({id: String(i), sources:[]}))
+  assert.equal(initialSelection(run,many).selectedIDs.size,12)
+  run.screen_reviews.unshift({...completed,screen_ids:['left-out'],status:'failed'})
+  assert.deepEqual([...initialSelection(run,captures).selectedIDs],['left-out'])
+  run.screen_reviews.shift()
+  assert.equal(reviewSummary(run),'1 visual finding')
+  assert.equal(uxCount(run),0)
+  run.screen_reviews.unshift({...completed,findings:[],status:'pending'})
+  assert.equal(reviewSummary(run),'Reviewing screens…')
+  run.screen_reviews[0].status = 'failed'
+  assert.equal(reviewSummary(run),'Screen review unavailable')
+  run.screen_reviews[0].status = 'completed'
+  assert.equal(reviewSummary(run),'No visual issues flagged')
+})
+
+test('screen reviews offer only active sharing connections or explicitly configured API models', () => {
+  const account = {id:'active',email:'',label:'Work',connected:true,sharing:true}
+  const config = {
+    provider:'openai' as const,models:[],managed_available:false,byok_available:false,
+    chatgpt:{enabled:true,active_profile_id:account.id,profiles:[account,{...account,id:'other'}]},
+    opencode_enabled:true, providers:[
+      {provider:'opencode-go' as const,models:['text'],managed_available:true,byok_available:false},
+      {provider:'google' as const,models:['vision'],managed_available:true,byok_available:true},
+      {provider:'anthropic' as const,models:[],managed_available:false,byok_available:true},
+    ],
+  }
+  assert.deepEqual(reviewConnections(config).map(c=>[c.mode,c.provider]),[['chatgpt','openai'],['managed','google'],['byok','google']])
+  account.sharing = false
+  assert.ok(reviewConnections(config).every(c=>c.provider==='google'))
+})
 
 test('UX notes keep the observed limit separate from suggestions, status and coverage', () => {
   const note = { step: 5, kind: 'technical_max_length', limit: 128 } as const

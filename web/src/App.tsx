@@ -6,7 +6,6 @@ import RunHistory from './RunHistory'
 import TaskWorkspace from './TaskWorkspace'
 import type { RequestMode } from './RequestStart'
 import Coverage from './Coverage'
-import RunReport from './RunReport'
 import ScenarioEditor from './ScenarioEditor'
 import AiProposals from './AiProposals'
 import RepositorySnapshots from './RepositorySnapshots'
@@ -16,6 +15,7 @@ import { api, ApiError, isActive, type TestingTask, type Journey, type Project, 
 import { checkCount, errorText, scenarioInput, runTitle } from './workspace'
 
 const ChatWorkspace = lazy(() => import('./ChatWorkspace'))
+const RunReport = lazy(() => import('./RunReport'))
 type Page = 'connect' | 'test' | 'coverage' | 'results' | 'settings'
 const settingsTabs = ['App & access', 'AI connections', 'Repositories', 'App exploration', 'Releases', 'Earlier conversations'] as const
 type Setting = typeof settingsTabs[number]
@@ -443,24 +443,26 @@ export default function App() {
             )}
             {route.page === 'results' &&
               (route.run ? (
-                <RunReport
-                  token={token}
-                  id={route.run}
-                  snapshotHref={snapshotHref}
-                  onBack={() => navigate({ run: '' })}
-                  onOpenRun={openRun}
-                  onInvestigate={investigate}
-                  onChanged={changed}
-                  title={
-                    runs.find((r) => r.id === route.run)
-                      ? runTitle(
-                          runs.find((r) => r.id === route.run)!,
-                          tasks,
-                          journeys,
-                        )
-                      : undefined
-                  }
-                />
+                <Suspense fallback={<p role="status">Loading results…</p>}>
+                  <RunReport
+                    token={token}
+                    id={route.run}
+                    snapshotHref={snapshotHref}
+                    onBack={() => navigate({ run: '' })}
+                    onOpenRun={openRun}
+                    onInvestigate={investigate}
+                    onChanged={changed}
+                    title={
+                      runs.find((r) => r.id === route.run)
+                        ? runTitle(
+                            runs.find((r) => r.id === route.run)!,
+                            tasks,
+                            journeys,
+                          )
+                        : undefined
+                    }
+                  />
+                </Suspense>
               ) : (
                 <RunHistory
                   runs={runs}

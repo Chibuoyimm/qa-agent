@@ -4,6 +4,7 @@ import { ArrowUpRight, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
 import { formatDate, type Journey, type Run, type TestingTask } from './api'
 import { checkCount, groupRuns, scopeLabel, runCounts, runJourneyID, runTitle } from './workspace'
 import { uxCount, uxLabel } from './uxNotes'
+import { reviewSummary } from './screenReview'
 
 type Props = {
   runs: Run[]
@@ -104,6 +105,7 @@ export default function RunHistory({ runs, tasks, journeys, onOpen, onRefresh, o
         function attempt(run: Run, index: number) {
           const counts = runCounts(run)
           const notes = uxCount(run)
+          const visual = reviewSummary(run)
           const request = taskTitles.get(run.task_id ?? '')
           const source = run.source_run_id && numbers.get(run.source_run_id)
           const label = run.source_run_id ? (source && repeated ? 'Recheck of run ' + source : 'Recheck') : 'Original run'
@@ -121,6 +123,7 @@ export default function RunHistory({ runs, tasks, journeys, onOpen, onRefresh, o
                   {counts.blocked + counts.error > 0 && ` · ${counts.blocked + counts.error} unverified`}
                   {counts.incomplete > 0 && ` · ${counts.incomplete} unfinished`}
                   {notes > 0 && <span className="ux-caption"> · {uxLabel(notes)}</span>}
+                  {visual && <span className="ux-caption"> · {visual}</span>}
                 </small>
                 {scope && <small className="scope-caption">{scope}</small>}
                 {request && request !== title && <small>{request}</small>}
