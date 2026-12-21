@@ -1,8 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
+import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
+test('request titles keep the outcome, including text past the seventh word', () => {
+  assert.equal(
+    shortTitle('Check that a signed-in user can see the “Recent requests” heading on their dashboard. Keep this read-only.'),
+    'A signed-in user can see the “Recent requests” heading on their dashboard',
+  )
+  assert.equal(shortTitle('Please test invoices at shop.example.com on v1.2!'), 'Invoices at shop.example.com on v1.2')
+  assert.equal(shortTitle('Test the whole app end to end'), 'The whole app end to end')
+  const long = shortTitle('Verify that ' + '📦'.repeat(100))
+  assert.ok(long.endsWith('…'))
+  assert.ok(new TextEncoder().encode(long).length <= 200)
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(long)), long)
+})
 const scenario = (id: string, journey_id = ''): Scenario => ({ id, journey_id, project_id: 'app', name: id, description: '', expected_outcome: 'Independent expected outcome', approved: true, steps: [], created_at: '' })
 test('coverage includes untested journeys, drafts without runs, and older ungrouped checks', () => {
  const check = scenario('existing','checkout')

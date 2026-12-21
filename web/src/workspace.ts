@@ -89,10 +89,23 @@ export function stepLabel(step: Step): string {
 }
 export const assertionSummary = (steps: Step[]) => steps.filter(s => s.action.startsWith('assert_')).map(stepLabel).join('. ') + '.'
 export function shortTitle(prompt: string) {
-  const first = prompt.split(/[.!?\n]/)[0].trim().replace(/^(please\s+)?(test|check|verify)\s+/i, '')
-  const words = first.split(/\s+/).slice(0, 7).join(' ')
-  const title = (words || 'App checks').slice(0, 60).replace(/[,:;]+$/, '')
-  return title.charAt(0).toUpperCase() + title.slice(1)
+  const [sentence] = prompt.trim().split(/[.!?](?=\s|$)|\n/, 1)
+  const subject = sentence.replace(/^(?:please\s+)?(?:test|check|verify)\s+(?:that\s+)?/i, '').replace(/\s+/g, ' ').trim()
+  if (!subject) return 'App checks'
+
+  // Task and journey names share a 200-byte limit. Keep the first sentence
+  // intact when possible, including punctuation inside URLs and version numbers.
+  const title = subject.charAt(0).toUpperCase() + subject.slice(1)
+  const encoder = new TextEncoder()
+  const chars = Array.from(title)
+  if (chars.length <= 96 && encoder.encode(title).length <= 200) return title
+  let prefix = ''
+  for (const char of chars.slice(0, 95)) {
+    if (encoder.encode(prefix + char + '…').length > 200) break
+    prefix += char
+  }
+  const end = prefix.lastIndexOf(' ')
+  return (end > prefix.length / 2 ? prefix.slice(0, end) : prefix).trimEnd() + '…'
 }
 export function runTitle(run: Run, tasks: TestingTask[], journeys: Journey[]) {
   const task = tasks.find(t => t.id === run.task_id)
