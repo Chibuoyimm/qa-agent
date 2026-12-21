@@ -69,6 +69,9 @@ type Input struct {
 	Consent               bool                `json:"consent"`
 	RepositorySnapshotIDs []string            `json:"repository_snapshot_ids,omitempty"`
 	DiscoveryID           string              `json:"discovery_id,omitempty"`
+
+	// Background reviews must still be opted in immediately before submission.
+	AuthorizeScreens func(context.Context) error `json:"-"`
 }
 
 type ProviderConfig struct {
@@ -561,12 +564,21 @@ func (p *Planner) proposalSpec() draftSpec {
 	return draftSpec{instructions, "qa_scenario_proposals", p.schema}
 }
 func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec draftSpec) (string, error) {
-	select {
-	case p.slots <- struct{}{}:
-		defer func() { <-p.slots }()
-	default:
-		return "", ErrBusy
+	if in.AuthorizeScreens != nil {
+		// A queued review can wait for an interactive request to finish.
+		select {
+		case p.slots <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	} else {
+		select {
+		case p.slots <- struct{}{}:
+		default:
+			return "", ErrBusy
+		}
 	}
+	defer func() { <-p.slots }()
 	deadline := p.deadline
 	if len(in.screens) > 0 {
 		deadline *= 2
@@ -598,6 +610,11 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 		key, workspace := configured.managedKey, configured.workspaceID
 		if in.CredentialMode == "byok" {
 			key, workspace = byokKey, in.WorkspaceID
+		}
+		if in.AuthorizeScreens != nil {
+			if err := in.AuthorizeScreens(providerCtx); err != nil {
+				return "", err
+			}
 		}
 		outputText, err = configured.adapter.draft(providerCtx, in, key, workspace, spec)
 	}

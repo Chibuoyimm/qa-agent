@@ -122,6 +122,51 @@ func TestScreenReviewProviderRequestsAreImageOnly(t *testing.T) {
 	}
 }
 
+func TestAutomaticReviewRechecksPermissionBeforeSubmission(t *testing.T) {
+	ctx := t.Context()
+	client, _ := subscriptionFixture(t)
+	defer client.Close()
+	sent := 0
+	authorized := false
+	p, err := New("test-model", "workspace-secret", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if !authorized || r.Header.Get("Authorization") != "Bearer subscription-token" {
+			t.Fatal("submitted without project permission or substituted a different account")
+		}
+		sent++
+		stream := strings.Replace(completedEvent(t), quotedText(t, validOutput), quotedText(t, screenOutput), 1)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(stream))}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ChatGPT = client
+	const account = "a31b37be-f14b-4891-a97e-1c8e297652f6"
+	images := [][]byte{{1}, {2}}
+	revoked := errors.New("opted out while preparing")
+	in := Input{Provider: "openai", Model: "test-model", CredentialMode: "managed", Consent: true,
+		AuthorizeScreens: func(context.Context) error { return revoked }}
+	if _, err := p.ReviewScreens(ctx, in, "", images); !errors.Is(err, revoked) {
+		t.Fatal("workspace revocation", err)
+	}
+	in.CredentialMode, in.ChatGPTProfileID = "chatgpt", account
+	if _, err := p.ReviewScreens(ctx, in, "", images); !errors.Is(err, revoked) {
+		t.Fatal("ChatGPT revocation", err)
+	}
+	in.AuthorizeScreens = func(context.Context) error { authorized = true; return nil }
+	if _, err := p.ReviewScreens(ctx, in, "", images); err != nil || sent != 1 {
+		t.Fatal("ChatGPT submission", sent, err)
+	}
+	authorized = false
+	in.ChatGPTProfileID = "another-account"
+	if _, err := p.ReviewScreens(ctx, in, "", images); err == nil || authorized || sent != 1 {
+		t.Fatal("fell back to a different account")
+	}
+	in.ChatGPTProfileID, in.Model = account, "removed"
+	if _, err := p.ReviewScreens(ctx, in, "", images); err == nil || authorized || sent != 1 {
+		t.Fatal("fell back to a different model")
+	}
+}
+
 func quotedText(t *testing.T, value string) string {
 	t.Helper()
 	js, err := json.Marshal(value)

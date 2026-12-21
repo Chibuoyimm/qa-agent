@@ -13,29 +13,39 @@ import (
 	"github.com/Chibuoyimm/qa-agent/internal/chatgpt"
 )
 
+func (p *Planner) ValidateChatGPTModel(ctx context.Context, profileID, slug string) error {
+	if p.ChatGPT == nil {
+		return ErrUnavailable
+	}
+	models, err := p.ChatGPT.Models(ctx, profileID)
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
+		if model.Slug == slug {
+			return nil
+		}
+	}
+	return chatgpt.ErrInvalid
+}
+
 func (p *Planner) subscriptionResponse(ctx context.Context, in Input, spec draftSpec) (providerResponse, error) {
 	ctx, release, err := p.ChatGPT.RequestContext(ctx, in.ChatGPTProfileID)
 	if err != nil {
 		return providerResponse{}, err
 	}
 	defer release()
-	models, err := p.ChatGPT.Models(ctx, in.ChatGPTProfileID)
-	if err != nil {
+	if err := p.ValidateChatGPTModel(ctx, in.ChatGPTProfileID, in.Model); err != nil {
 		return providerResponse{}, err
-	}
-	allowed := false
-	for _, model := range models {
-		if model.Slug == in.Model {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return providerResponse{}, chatgpt.ErrInvalid
 	}
 	key, err := p.ChatGPT.AccessToken(ctx, in.ChatGPTProfileID)
 	if err != nil {
 		return providerResponse{}, err
+	}
+	if in.AuthorizeScreens != nil {
+		if err := in.AuthorizeScreens(ctx); err != nil {
+			return providerResponse{}, err
+		}
 	}
 	return p.streamSubscription(ctx, in, key, spec)
 }

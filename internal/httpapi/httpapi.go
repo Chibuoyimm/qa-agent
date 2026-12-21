@@ -75,6 +75,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/runs/{run_id}/recheck", a.authorize(a.apiToken, a.recheckRun))
 	mux.Handle("GET /api/runs/{run_id}/screens/{digest}", a.authorize(a.apiToken, a.previewScreen))
 	mux.Handle("POST /api/runs/{run_id}/screen-reviews", a.authorize(a.apiToken, a.reviewScreens))
+	mux.Handle("GET /api/projects/{id}/screen-review-settings", a.authorize(a.apiToken, a.getScreenReviewSettings))
+	mux.Handle("PUT /api/projects/{id}/screen-review-settings", a.authorize(a.apiToken, a.saveScreenReviewSettings))
 	mux.Handle("GET /api/runs/{run_id}/reviews", a.authorize(a.apiToken, a.findingReviews))
 	mux.Handle("POST /api/runs/{run_id}/reviews", a.authorize(a.apiToken, a.reviewFinding))
 	mux.Handle("GET /api/runs/{run_id}/artifacts/{scenario_id}/{index}", a.authorize(a.apiToken, a.artifact))

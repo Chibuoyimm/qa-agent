@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -100,6 +101,12 @@ func run(logger *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 	server.RegisterOnShutdown(func() { logger.Info("server shut down") })
+	var reviews sync.WaitGroup
+	reviews.Go(func() { api.RunAutomaticScreenReviews(ctx) })
+	defer func() {
+		stop()
+		reviews.Wait()
+	}()
 	shutdownErr := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
