@@ -268,7 +268,7 @@ func (s *Store) prepareJourneyRun(ctx context.Context, tx pgx.Tx, project, task,
 	if err != nil {
 		return reply, err
 	}
-	if _, err := insertRunSnapshot(ctx, tx, id, project, target, mode, task, approved); err != nil {
+	if _, err := insertRunSnapshot(ctx, tx, Run{ID: id, ProjectID: project, BaseURL: target, Mode: mode, TaskID: task, Scenarios: approved}); err != nil {
 		return reply, err
 	}
 	reply.RunID = id

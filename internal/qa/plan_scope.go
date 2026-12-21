@@ -235,8 +235,14 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 		switch review.Status {
 		case "pending":
 			lines = append(lines, "Screen review in progress.")
+		case "skipped":
+			lines = append(lines, "Screen review skipped. "+review.Reason)
 		case "failed":
-			lines = append(lines, "Latest screen review unavailable. Check Results for any earlier reviews.")
+			if review.Reason != "" {
+				lines = append(lines, "Screen review unavailable. "+review.Reason)
+			} else {
+				lines = append(lines, "Latest screen review unavailable. Check Results for any earlier reviews.")
+			}
 		case "completed":
 			unit := "screens"
 			if len(review.ScreenIDs) == 1 {

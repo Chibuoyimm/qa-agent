@@ -2,7 +2,6 @@ package qa
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,11 +59,10 @@ func (s *Store) RecheckRun(ctx context.Context, sourceID string, in RecheckInput
 		return Run{}, err
 	}
 	// Copy the source snapshot verbatim, including its expected outcomes and steps.
-	snapshot, err := json.Marshal(source.Scenarios)
-	if err != nil {
-		return Run{}, err
-	}
-	run, err := scanRun(tx.QueryRow(ctx, `INSERT INTO runs(id,project_id,base_url,mode,status,gate,scenarios,results,task_id,source_run_id) VALUES($1,$2,$3,$4,'queued','pending',$5,'[]'::jsonb,NULLIF($6,''),$7) RETURNING `+runColumns, in.RequestID, source.ProjectID, validated.BaseURL, in.Mode, snapshot, source.TaskID, source.ID))
+	run, err := insertRunSnapshot(ctx, tx, Run{
+		ID: in.RequestID, ProjectID: source.ProjectID, BaseURL: validated.BaseURL, Mode: in.Mode,
+		TaskID: source.TaskID, SourceRunID: source.ID, Scenarios: source.Scenarios,
+	})
 	if err != nil {
 		return Run{}, err
 	}

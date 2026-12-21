@@ -54,6 +54,9 @@ type ScreenAssessment struct {
 
 type ScreenReview struct {
 	ScreenAssessment
+	Automatic bool      `json:"automatic,omitempty"`
+	Queued    bool      `json:"queued,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
 	ID        string    `json:"id"`
 	RunID     string    `json:"run_id"`
 	Provider  string    `json:"provider"`
@@ -90,17 +93,22 @@ func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) 
 	return nil
 }
 
-// A timed-out request is never replayed in the background. An interrupted
-// server can leave a pending row, so it must also expire on read.
+// Queue time is not model time. Never replay a claimed call after a crash.
+// Manual reviews start at creation. Unclaimed automatic reviews have no clock.
+const reviewStart = `(CASE WHEN automatic_version IS NULL THEN created_at ELSE claimed_at END)`
+const expiredReview = `status='pending' AND ` + reviewStart + ` < clock_timestamp()-interval '4 minutes'`
 const screenReviewColumns = `run_id,id,provider,model,screen_ids,
- CASE WHEN status='pending' AND created_at < clock_timestamp()-interval '4 minutes' THEN 'failed' ELSE status END,
- screen_labels,findings,created_at,fingerprint`
+ CASE WHEN ` + expiredReview + ` THEN 'failed' ELSE status END,
+ screen_labels,findings,created_at,fingerprint,automatic_version IS NOT NULL,
+ automatic_version IS NOT NULL AND status='pending' AND claimed_at IS NULL,
+ CASE WHEN ` + expiredReview + ` THEN 'The review timed out or was interrupted.' ELSE reason END`
 
 func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 	var review ScreenReview
 	var fingerprint string
 	err := row.Scan(&review.RunID, &review.ID, &review.Provider, &review.Model, &review.ScreenIDs,
-		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint)
+		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint,
+		&review.Automatic, &review.Queued, &review.Reason)
 	return review, fingerprint, err
 }
 
@@ -151,7 +159,7 @@ func (s *Store) BeginScreenReview(ctx context.Context, in ScreenReview, fingerpr
 	if err != nil {
 		return ScreenReview{}, false, err
 	}
-	if status != "passed" && status != "failed" {
+	if status != "passed" && status != "failed" && status != "blocked" && status != "error" {
 		return ScreenReview{}, false, fmt.Errorf("%w: wait for a completed run", ErrConflict)
 	}
 	available := make(map[string]bool)
@@ -176,8 +184,8 @@ func (s *Store) BeginScreenReview(ctx context.Context, in ScreenReview, fingerpr
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE screen_reviews SET status='failed'
-		WHERE run_id=$1 AND status='pending' AND created_at < clock_timestamp()-interval '4 minutes'`, in.RunID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE screen_reviews SET status='failed', reason='The review timed out or was interrupted.'
+		WHERE run_id=$1 AND `+expiredReview, in.RunID); err != nil {
 		return ScreenReview{}, false, err
 	}
 	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews(run_id,id,provider,model,screen_ids,fingerprint,status)
@@ -195,7 +203,7 @@ func (s *Store) BeginScreenReview(ctx context.Context, in ScreenReview, fingerpr
 	return review, true, nil
 }
 
-func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assessment *ScreenAssessment) (ScreenReview, error) {
+func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assessment *ScreenAssessment, reason string) (ScreenReview, error) {
 	// An empty findings list is a valid review. A nil assessment is a failed
 	// or interrupted attempt, and cannot imply a clean screen.
 	status := "completed"
@@ -207,10 +215,10 @@ func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assess
 	if err != nil {
 		return ScreenReview{}, err
 	}
-	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5
-		WHERE run_id=$1 AND id=$2 AND status='pending' AND created_at >= clock_timestamp()-interval '4 minutes'
-		AND ($3='failed' OR cardinality(screen_ids) = cardinality($5::text[]))
-		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels))
+	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5,reason=$6
+		WHERE run_id=$1 AND id=$2 AND status='pending' AND `+reviewStart+` >= clock_timestamp()-interval '4 minutes'
+		AND ($3='failed' OR ((automatic_version IS NULL OR submitted) AND cardinality(screen_ids) = cardinality($5::text[])))
+		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels, reason))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, ErrConflict
 	}

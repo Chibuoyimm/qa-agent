@@ -90,7 +90,9 @@ func (a *API) selectedScreens(ctx context.Context, runID string, digests []strin
 		}
 		size += len(image)
 		if size > 12<<20 {
-			return nil, errScreenLimit
+			// Manual requests require the exact selection. Automatic reviews
+			// may use the verified prefix, in priority order, within budget.
+			return images, errScreenLimit
 		}
 		images = append(images, image)
 	}
@@ -162,7 +164,7 @@ func (a *API) reviewScreens(w http.ResponseWriter, r *http.Request) {
 	// Disconnection cancels inference, but we still record the final state.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
-	completed, err := a.store.FinishScreenReview(finish, review.RunID, review.ID, assessment)
+	completed, err := a.store.FinishScreenReview(finish, review.RunID, review.ID, assessment, "")
 	if err != nil {
 		a.screenError(w, err)
 		return

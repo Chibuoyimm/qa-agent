@@ -387,12 +387,10 @@ func (s *Store) CreateChatRun(ctx context.Context, projectID string, in ChatRunI
 				scenarios = append(scenarios, scenario)
 			}
 		}
-		snapshot, err := json.Marshal(scenarios)
-		if err != nil {
-			return ChatTurn{}, err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO runs(id,project_id,base_url,mode,status,gate,scenarios,results,source_run_id)
- VALUES($1,$2,$3,$4,'queued','pending',$5,'[]'::jsonb,$6)`, runID, projectID, failedSource.BaseURL, in.Mode, snapshot, failedSource.ID)
+		_, err = insertRunSnapshot(ctx, tx, Run{
+			ID: runID, ProjectID: projectID, BaseURL: failedSource.BaseURL, Mode: in.Mode,
+			SourceRunID: failedSource.ID, Scenarios: scenarios,
+		})
 		if err != nil {
 			return ChatTurn{}, err
 		}

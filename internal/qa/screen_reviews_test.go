@@ -109,14 +109,14 @@ func TestScreenReviewLifecycle(t *testing.T) {
 	if err != nil || len(stale.ScreenReviews) != 1 || stale.ScreenReviews[0].Status != "failed" {
 		t.Fatal("interrupted review", err)
 	}
-	if _, err := store.FinishScreenReview(ctx, run.ID, input.ID, nil); !errors.Is(err, qa.ErrConflict) {
+	if _, err := store.FinishScreenReview(ctx, run.ID, input.ID, nil, ""); !errors.Is(err, qa.ErrConflict) {
 		t.Fatal("late completion accepted", err)
 	}
 	if _, fresh, err := store.BeginScreenReview(ctx, next, "next"); err != nil || !fresh {
 		t.Fatal(err)
 	}
 	empty := qa.ScreenAssessment{ScreenLabels: []string{"Dashboard"}, Findings: []qa.ScreenFinding{}}
-	clean, err := store.FinishScreenReview(ctx, run.ID, next.ID, &empty)
+	clean, err := store.FinishScreenReview(ctx, run.ID, next.ID, &empty, "")
 	if err != nil || clean.Status != "completed" || clean.Findings == nil || len(clean.Findings) != 0 {
 		t.Fatal("valid empty review", err)
 	}
@@ -125,7 +125,7 @@ func TestScreenReviewLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := qa.ScreenAssessment{ScreenLabels: []string{"Dashboard"}, Findings: []qa.ScreenFinding{{Screen: 1, Priority: "high", Category: "clarity", Title: "Two totals", Observation: "Two totals are named Revenue.", Impact: "The net total is ambiguous.", Suggestion: "Label the net figure."}}}
-	saved, err := store.FinishScreenReview(ctx, run.ID, next.ID, &result)
+	saved, err := store.FinishScreenReview(ctx, run.ID, next.ID, &result, "")
 	if err != nil || saved.Status != "completed" || !reflect.DeepEqual(saved.ScreenAssessment, result) {
 		t.Fatal("save", err)
 	}

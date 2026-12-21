@@ -75,6 +75,11 @@ func TestReleaseAtomicIdempotencyAndScope(t *testing.T) {
 	if _, err := store.CreateRelease(ctx, project.ID, invalid); !errors.Is(err, qa.ErrInvalid) {
 		t.Fatalf("unapproved origin: %v", err)
 	}
+	if err := store.SetScreenReviewSettings(ctx, project.ID, qa.ScreenReviewSettings{
+		Enabled: true, Provider: "openai", Model: "vision", CredentialMode: "managed",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	type outcome struct {
 		release qa.Release
@@ -182,5 +187,29 @@ func TestReleaseAtomicIdempotencyAndScope(t *testing.T) {
 	listed, err := store.ListReleases(ctx, project.ID)
 	if err != nil || len(listed) != 1 || listed[0].Run.ID != release.Run.ID {
 		t.Fatalf("release listing: %+v %v", listed, err)
+	}
+
+	_, lease, _, found, err := store.ClaimRun(ctx, "browser")
+	if err != nil || !found {
+		t.Fatal("claim release", err)
+	}
+	final, err := store.CompleteRun(ctx, release.Run.ID, qa.CompleteInput{LeaseToken: lease, Results: []qa.ScenarioResult{{
+		ScenarioID: scenario.ID, Status: "passed",
+		StepResults:   []qa.ExecutionStepResult{{Index: 0, Action: "navigate", Status: "passed"}, {Index: 1, Action: "assert_text", Status: "passed"}},
+		ReviewScreens: []qa.ReviewScreen{{Step: 2, SHA256: strings.Repeat("f", 64)}},
+	}}})
+	if err != nil || final.Gate != "pass" || len(final.ScreenReviews) != 1 || !final.ScreenReviews[0].Queued {
+		t.Fatal("release should finish independently of the review", err)
+	}
+	resumed, err := store.CreateRelease(ctx, project.ID, input)
+	if err != nil || resumed.Run.ID != final.ID || resumed.Run.Gate != "pass" {
+		t.Fatal("release retry should return the same final decision", err)
+	}
+	job, found, err := store.ClaimScreenReview(ctx)
+	if err != nil || !found || job.RunID != final.ID {
+		t.Fatal("missing deployment review", err)
+	}
+	if _, found, err := store.ClaimScreenReview(ctx); err != nil || found {
+		t.Fatal("deployment retry repeated a review", err)
 	}
 }

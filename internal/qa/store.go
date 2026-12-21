@@ -194,7 +194,7 @@ func createRunTx(ctx context.Context, tx pgx.Tx, id, projectID, baseURL string, 
 	if err != nil {
 		return Run{}, err
 	}
-	return insertRunSnapshot(ctx, tx, id, projectID, baseURL, in.Mode, "", scenarios)
+	return insertRunSnapshot(ctx, tx, Run{ID: id, ProjectID: projectID, BaseURL: baseURL, Mode: in.Mode, Scenarios: scenarios})
 }
 
 func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids []string) ([]Scenario, error) {
@@ -236,19 +236,17 @@ func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids 
 	return scenarios, nil
 }
 
-func insertRunSnapshot(ctx context.Context, tx pgx.Tx, id, projectID, baseURL, mode, task string, scenarios []Scenario) (Run, error) {
-	snapshot, err := json.Marshal(scenarios)
+// Every new run, including rechecks, takes the current project's opt-in
+// at creation. A recheck never inherits permission from its source.
+func insertRunSnapshot(ctx context.Context, tx pgx.Tx, run Run) (Run, error) {
+	snapshot, err := json.Marshal(run.Scenarios)
 	if err != nil {
 		return Run{}, err
 	}
-	var created time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO runs(id,project_id,base_url,mode,status,gate,scenarios,results,task_id)
-		VALUES($1,$2,$3,$4,'queued','pending',$5,'[]'::jsonb,NULLIF($6,'')) RETURNING created_at`,
-		id, projectID, baseURL, mode, snapshot, task).Scan(&created)
-	if err != nil {
-		return Run{}, err
-	}
-	return Run{ID: id, ProjectID: projectID, TaskID: task, BaseURL: baseURL, Mode: mode, Status: "queued", Gate: "pending", Scenarios: scenarios, Results: []ScenarioResult{}, CreatedAt: created}, nil
+	return scanRun(tx.QueryRow(ctx, `INSERT INTO runs(id,project_id,base_url,mode,status,gate,scenarios,results,task_id,source_run_id,screen_review_version)
+		VALUES($1,$2,$3,$4,'queued','pending',$5,'[]'::jsonb,NULLIF($6,''),NULLIF($7,''),
+		(SELECT version FROM project_screen_review_settings WHERE project_id=$2)) RETURNING `+runColumns,
+		run.ID, run.ProjectID, run.BaseURL, run.Mode, snapshot, run.TaskID, run.SourceRunID))
 }
 
 func (s *Store) expireLeases(ctx context.Context) error {
@@ -523,6 +521,9 @@ func (s *Store) CompleteRun(ctx context.Context, id string, in CompleteInput) (R
 		return Run{}, ErrConflict
 	}
 	if err != nil {
+		return Run{}, err
+	}
+	if err := queueScreenReview(ctx, tx, &run); err != nil {
 		return Run{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

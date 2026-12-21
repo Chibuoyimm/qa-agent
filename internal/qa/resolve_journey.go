@@ -112,7 +112,7 @@ func (s *Store) FinishResolvedRun(ctx context.Context, project, task, id, target
 	if err != nil {
 		return empty, err
 	}
-	if _, err = insertRunSnapshot(ctx, tx, runID, project, target, "advisory", task, checks); err != nil {
+	if _, err = insertRunSnapshot(ctx, tx, Run{ID: runID, ProjectID: project, BaseURL: target, Mode: "advisory", TaskID: task, Scenarios: checks}); err != nil {
 		return empty, err
 	}
 	turn, err := scanChatTurn(tx.QueryRow(ctx, `UPDATE chat_turns SET run_id=$1 WHERE id=$2 RETURNING `+chatColumns, runID, id))
