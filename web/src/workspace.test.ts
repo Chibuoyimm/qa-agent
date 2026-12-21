@@ -3,6 +3,30 @@ import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
+import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
+
+test('UX notes keep the observed limit separate from suggestions, status and coverage', () => {
+  const note = { step: 5, kind: 'technical_max_length', limit: 128 } as const
+  const original: Run = {
+    id: 'run', project_id: 'app', base_url: 'https://example.test', mode: 'blocking', status: 'passed', gate: 'pass',
+    created_at: '2026-12-21', scenarios: [scenario('a')],
+    results: [{ scenario_id: 'a', status: 'passed', message: 'OK', duration_ms: 5, artifacts: [] }],
+  }
+  const recheck = { ...original, results: [{ ...original.results[0], ux_notes: [note] }] }
+  assert.equal(uxCount(original), 0)
+  assert.equal(uxSummary(original), '')
+  assert.equal(uxSummary(recheck), '1 UX note · Explain the character limit in plain language')
+  assert.equal(uxLabel(uxCount(recheck)), '1 UX note')
+  assert.equal(uxLabel(3), '3 UX notes')
+  assert.deepEqual(runCounts(original), runCounts(recheck))
+  assert.equal(uxCopy(note).observed, 'Too big: expected string to have <=128 characters')
+  assert.equal(uxCopy(note).suggestion, 'Use 128 characters or fewer.')
+  assert.equal(uxCopy({ step: 2, kind: 'technical_min_length', limit: 1 }).suggestion, 'Use at least 1 character.')
+  for (const kind of ['exception', 'raw_error', 'technical_type'] as const) {
+    assert.equal(uxCopy({ step: 3, kind }).observed, undefined)
+    assert.ok(uxCopy({ step: 3, kind }).suggestion)
+  }
+})
 test('form assertions keep the actual field and alert when reviewed or edited', async () => {
   const { validateScenario, defaultStep } = await import('./api.ts')
   const email = { action: 'assert_invalid', locator: { label: 'Email address' } } as const

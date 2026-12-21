@@ -13,6 +13,7 @@ import AiProposals from './AiProposals'
 import ReviewPlan, { type PlanRunSettings } from './ReviewPlan'
 import { api, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
 import { noProjectRepositories, errorText, runCounts, checkCount, shortTitle, stepLabel } from './workspace'
+import { uxSummary } from './uxNotes'
 
 function SetupSources({resolution}: {resolution: NonNullable<AiProposalResponse['resolution']>}) {
   const {sources} = resolution
@@ -54,7 +55,8 @@ export function RunCard({ token, id, onOpen }: { token: string; id: string; onOp
     return () => { abort.abort(); clearTimeout(timer) }
   }, [id, token])
   const counts = run ? runCounts(run) : null
-  return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/><p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
+  const notes = run && uxSummary(run)
+  return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/>{notes && <p className="ux-caption">{notes}</p>}<p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
 }
 
 export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, focusPlan, token, project, taskId, draftKey, journeys, scenarios, onTask, onChanged, onOpenRun, initialRunContext, attachedRun, onContextUsed, configRevision, initialJourney = '', defaultSetup = '', signIns = [], accessVerified, sourceToReview, onFindSource, onAIReady, onSettings, onAISettings }: { runs: Run[]; start: RequestMode; onStart: (mode: RequestMode) => void; onRepos: () => void; visible:boolean; focusPlan:string; token: string; project: Project; taskId: string; draftKey: string; journeys: Journey[]; scenarios: Scenario[]; onTask: (id: string, keepAttachment?: boolean) => void; onChanged: () => void; onOpenRun: (id: string) => void; initialRunContext: string; attachedRun: Run | null; accessVerified: boolean; sourceToReview: string; onFindSource: (prompt:string, connect?:boolean) => void; onContextUsed: () => void; configRevision: number; initialJourney?: string; defaultSetup?: string; signIns?: Scenario[]; onAIReady: (ready: 'ready' | 'per_request' | 'unavailable') => void; onSettings: () => void; onAISettings: () => void }) {

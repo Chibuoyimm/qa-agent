@@ -5,6 +5,7 @@ import {
   Rocket, ShieldX,
 } from 'lucide-react'
 import { api, formatDate, isActive, shortId, type Release, type ScenarioResult } from './api'
+import { uxCount, uxLabel } from './uxNotes'
 
 const statusLabel: Record<string, string> = {
   queued: 'Queued', running: 'Running', passed: 'Passed', failed: 'Failed',
@@ -79,6 +80,7 @@ export default function Releases({ token, projectId, snapshotHref }: {
 
   const release = selected?.id === selectedId ? selected : null
   const run = release?.run
+  const notes = run ? uxCount(run) : 0
   const results = new Map(run?.results?.map(result => [result.scenario_id, result]) ?? [])
   const counts = { passed: 0, failed: 0, blocked: 0, error: 0 }
   run?.results?.forEach(result => { if(result.status!=='running') counts[result.status] += 1 })
@@ -107,6 +109,7 @@ export default function Releases({ token, projectId, snapshotHref }: {
                   <section className="release-section"><div className="release-section-head"><h3>Scenario results</h3><span>{run!.scenarios.length} selected</span></div>
                     <div className="report-grid"><div><span>Selected</span><strong>{run!.scenarios.length}</strong></div><div><span>Passed</span><strong className="tone-pass">{counts.passed}</strong></div><div><span>Failed</span><strong className="tone-fail">{counts.failed}</strong></div><div><span>Blocked</span><strong className="tone-block">{counts.blocked}</strong></div><div><span>Error</span><strong className="tone-error">{counts.error}</strong></div><div><span>Incomplete</span><strong>{incomplete}</strong></div></div>
                     <div className="run-facts"><span>Started: {formatDate(run!.started_at)}</span><span>Finished: {formatDate(run!.finished_at)}</span></div>
+                    {notes > 0 && <a className="link-button" href={`#/results?project=${release.project_id}&run=${run!.id}`}>Review {uxLabel(notes)} in Results <ArrowRight size={14}/></a>}
                     {incomplete > 0 && <div className="incomplete-note"><Clock3 size={16} /><span>{incomplete} selected {incomplete === 1 ? 'scenario has' : 'scenarios have'} no result. The gate does not prove complete coverage.</span></div>}
                     <div className="result-list">{run!.scenarios.map((scenario, index) => {
                       const result = results.get(scenario.id)

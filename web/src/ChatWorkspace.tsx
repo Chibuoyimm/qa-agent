@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, MessageSquare, Pla
 import AiProposals from './AiProposals'
 import PlanEvidence from './PlanEvidence'
 import PlanningRecovery from './PlanningRecovery'
+import { uxSummary } from './uxNotes'
 import { api, formatDate, isActive, providerName, type ChatPage, type ChatRunAction, type ChatTurn, type Project, type Run, type Scenario, type ScenarioInput } from './api'
 
 const requestID = () => crypto.randomUUID().replaceAll('-', '')
@@ -38,11 +39,13 @@ function ChatRunCard({ token, runId, disabled, onRerun, onOpen }: {
     } catch (err) { setError(message(err)) }
     finally { setCancelling(false) }
   }
+  const notes = run && uxSummary(run)
   return <section className="chat-run-card" aria-label="Chat run results">
     {error && <div className="error-banner" role="alert">{error}<button className="text-button" onClick={() => setRevision(value => value + 1)}>Refresh results</button></div>}
     {!run ? <p><LoaderCircle size={15} className="spin" />Loading run…</p> : <>
       <div className="chat-run-head"><strong><span className={`pill pill-${run.status}`}>{isActive(run.status) ? <LoaderCircle size={13} className="spin" /> : run.status === 'passed' ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}{run.status}</span> {run.scenarios.length} checks · {run.mode}</strong><button className="link-button" onClick={() => onOpen(run.id)}>Full report <ArrowRight size={14} /></button></div>
       <p>{isActive(run.status) ? 'Browser checks are in progress. Results update here automatically.' : run.status === 'passed' ? 'Every selected check passed. Other app behaviour has not been checked by this run.' : run.status === 'cancelled' ? 'Cancelled. Unfinished checks were not tested.' : 'The run did not prove every selected outcome. Review the findings below.'}</p>
+      {notes && <p className="ux-caption">{notes}</p>}
       {run.results.map(result => <details className="chat-finding" key={result.scenario_id}><summary><span className={`pill pill-${result.status}`}>{result.status}</span>{run.scenarios.find(item => item.id === result.scenario_id)?.name ?? result.scenario_id}</summary><p>{result.message}</p><small>Expected outcome</small><p>{run.scenarios.find(item => item.id === result.scenario_id)?.expected_outcome}</p></details>)}
       <div className="chat-run-actions">{isActive(run.status) && <button className="button button-outline" disabled={cancelling} onClick={() => void cancel()}><Square size={14} />{cancelling ? 'Cancelling…' : 'Cancel run'}</button>}{!isActive(run.status) && run.results.some(result => result.status === 'failed') && <button className="button button-outline" disabled={disabled} onClick={() => onRerun(run.id)}><RefreshCw size={14} />Rerun failed checks</button>}</div>
     </>}

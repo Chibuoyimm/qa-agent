@@ -46,8 +46,13 @@ export type Gate = 'pending' | 'pass' | 'warn' | 'fail'
 
 export type Artifact = { kind: 'screenshot' | 'video'; path: string; actor?: string }
 export type ExecutionStepResult = { index: number; action: StepAction; status: ResultStatus | 'not_run'; duration_ms: number; message?: string; observed?: string }
+export type UXNote = { step: number } & (
+  | { kind: 'technical_max_length' | 'technical_min_length'; limit: number }
+  | { kind: 'technical_type' | 'exception' | 'raw_error' }
+)
 export type ScenarioResult = {
   step_results?: ExecutionStepResult[]
+  ux_notes?: UXNote[]
   scenario_id: string
   status: ResultStatus | 'running'
   message: string

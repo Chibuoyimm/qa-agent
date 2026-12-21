@@ -42,6 +42,8 @@ Use **Test** to describe a journey, review the proposed checks, and approve a pl
 
 Set `QA_ARTIFACT_DIR` to the same absolute directory for API and worker so browser evidence can open in Results. Credentials remain in their existing protected locations.
 
+**Results** also shows [UX notes](docs/chat.md#ux-notes-on-error-messages) when the browser spots developer-facing error messages. A check can pass and still suggest clearer wording. These local observations leave the release decision unchanged.
+
 ## Release pipelines
 
 Use `bin/qa release --manifest release.json --timeout 10m --json` to wait for a deployment, import its exact frontend/backend revisions, run approved checks, and return the gate. The **Settings → Releases** page shows the deployment URL, commits, frozen expectations, and findings. A stable deployment key lets pipeline retries resume the original run without executing actions again. See [the manifest, API, and GitHub Actions setup](docs/deployment-qa.md), including a reusable workflow example.

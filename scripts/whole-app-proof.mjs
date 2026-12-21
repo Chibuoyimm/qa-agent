@@ -356,6 +356,38 @@ try {
   await page.getByRole('textbox',{name:'Heading visible after sign-in'}).waitFor();
   assert.equal(await page.getByRole('button',{name:/Verify .*save default/}).count(),0);
   await checkLayout('sign-in');
+
+  // An approved assertion can pass while the error copy still needs attention.
+  const create = async (path, body) => {
+    const response = await fetch(`${base}/api/projects/${project}/${path}`, {
+      method:'POST', headers:{ authorization:'Bearer operator', 'content-type':'application/json' }, body: JSON.stringify(body)
+    });
+    assert.ok(response.ok, path+' returned '+response.status);
+    return response.json();
+  };
+  const address = await create('scenarios', {
+    name:'Reject a short city name', expected_outcome:'City is marked invalid', approved:true,
+    steps:[{action:'navigate',path:'/address'}, {action:'fill',locator:{label:'City'},value:'A'},
+      {action:'click',locator:{role:'button',name:'Save'}}, {action:'assert_invalid',locator:{label:'City'}}]
+  });
+  const check = await create('runs', {scenario_ids:[address.id],mode:'blocking'});
+  await page.goto(`${base}/#/results?project=${project}&run=${check.id}`);
+  const notes = page.getByRole('region',{name:'UX notes'});
+  await page.getByText(/Gate passed/).waitFor({timeout:30000});
+  await notes.getByText('Too small: expected string to have >=3 characters',{exact:true}).waitFor();
+  await notes.getByText('Use at least 3 characters.',{exact:true}).waitFor();
+  await notes.getByRole('button',{name:'Open final screenshot'}).click();
+  await notes.locator('img').evaluate(img=>img.decode());
+  await checkLayout('ux-note');
+  // Change only the test target's wording. Recheck the original frozen steps.
+  assert.equal((await fetch(target+'/address',{method:'POST'})).status,204);
+  await page.getByRole('button',{name:'Recheck a deployment'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Run 1 check'}).click();
+  await page.getByRole('button',{name:'View original run'}).waitFor();
+  await page.getByText(/Gate passed/).waitFor({timeout:30000});
+  assert.equal(await notes.count(),0);
+  await page.getByRole('button',{name:'View original run'}).click();
+  await notes.getByRole('heading',{name:'1 UX note'}).waitFor();
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));

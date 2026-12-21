@@ -248,6 +248,27 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .run-report .page-heading .eyebrow { margin: 0 0 7px; }
 .run-status-title { margin: 6px 0; color: var(--secondary); font-size: 17px; font-weight: 560; }
 .release-decision { padding-top: 5px; }
+.flow-card .ux-caption { color: var(--accent-strong); font-weight: 620; }
+.ux-notes { border-color: #dbd6f0; background: linear-gradient(115deg, #faf9ff, white 64%); }
+.ux-notes header, .ux-notes h2, .ux-note h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.ux-notes header { justify-content: space-between; padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+.ux-notes h2 { font-size: 17px; color: var(--accent-strong); margin: 0; }
+.ux-notes header span, .ux-note h3 span { color: var(--muted); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.ux-notes .ux-check { color: var(--secondary); font-size: 13px; margin: 14px 0 0; }
+.ux-note h3 { font-size: 18px; margin: 5px 0 10px; overflow-wrap: anywhere; }
+.ux-note h3 span { margin-left: auto; }
+.ux-wording { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 0; }
+.ux-wording div { padding: 12px 15px; border-radius: 11px; background: #f3f2f7; min-width: 0; }
+.ux-wording div:last-child { background: var(--tint); color: var(--accent-strong); }
+.ux-wording dt { font-weight: 650; font-size: 12px; }
+.ux-wording dd { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; margin: 4px 0 0; }
+.ux-notes .evidence-list { margin-bottom: 0; }
+.ux-notes details, .ux-notes details article, .ux-note + .ux-note { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
+.ux-notes summary { color: var(--accent-strong); }
+@media (max-width: 650px) {
+  .ux-wording { grid-template-columns: 1fr; }
+  .ux-note h3 span { margin-left: 0; }
+}
 .primary-finding { border-left: 3px solid #b6822b; }
 .primary-finding[data-status=failed] { border-left-color: #ba4c48; }
 .primary-finding[data-status=failed] .eyebrow { color: #a03b36; }

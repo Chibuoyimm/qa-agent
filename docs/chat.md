@@ -42,6 +42,16 @@ The scope shown on a report belongs to that attempt. A passed run covers the sel
 
 Choose advisory or blocking mode before launching. Result cards poll the real run, show findings and expected outcomes, support cancellation and link to the complete report. A blocked or incomplete run is never described as passed. Losing a launch response does not prove that no run was queued; refresh the conversation to check its stored run reference.
 
+### UX notes on error messages
+
+QA Agent checks the wording of visible errors while it runs your approved checks. For example, the app might correctly reject a long value and display “Too big: expected string to have <=60 characters”. **Results** shows the passing check and a separate UX note suggesting “Use 60 characters or fewer.” The note identifies the check and step and links to available browser evidence. The final screenshot shows the end of the check. Use the recording for an earlier message.
+
+The browser worker uses local rules after clicks and browser assertions. It looks at alerts, assertive live regions, error elements with an ID or test ID ending in `-error`, and messages linked to invalid fields. It recognizes certain English length and type errors, debugging details and raw error responses. Other wording, brief messages between steps and wider design issues can go undetected. A run without notes carries no broader UX verdict.
+
+Each check keeps up to eight distinct notes, with repeated matches for the same kind and limit combined. A note stores the rule, step number and applicable character limit. The report can reconstruct the two recognized length messages from these facts. The review makes no model call. The usual screenshots and recordings remain protected as run evidence. An attached result can include these structured notes in a future model request.
+
+Notes never change approved expectations, failure counts or release decisions. **Recheck a deployment** evaluates the wording again and keeps the earlier report intact. Runs recorded before this feature retain their original results.
+
 ## Storage and sharing
 
 Each project has durable testing requests in PostgreSQL and a separate legacy conversation. Messages, validated proposals and run references survive browser reload and API restart. This is still the trusted operator-token pilot, not individual user accounts or tenant isolation. Worker tokens cannot access chat endpoints. The browser stores neither the operator token nor chat credentials in local/session storage.

@@ -1,9 +1,10 @@
 import RunScope from './PlanScope'
 import JourneyProgress from './JourneyProgress'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, RefreshCw, Square, Image, Video } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Lightbulb, RefreshCw, Square, Image, Video } from 'lucide-react'
 import { api, formatDate, isActive, newRequestID, type Artifact, type FindingReview, type Run, type Scenario, type ScenarioResult } from './api'
 import { errorText, runCounts, compareRuns, completionLabel, checkCount, stepLabel } from './workspace'
+import { uxCopy, uxCount, uxLabel } from './uxNotes'
 
 function Evidence({ token, run, scenario, artifact, index }: { token: string; run: Run; scenario: Scenario; artifact: Artifact; index: number }) {
   const [url, setURL] = useState('')
@@ -22,7 +23,7 @@ function Evidence({ token, run, scenario, artifact, index }: { token: string; ru
     }).catch(err => { if (!abort.signal.aborted) setError(errorText(err)) }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => { abort.abort(); if (objectURL) URL.revokeObjectURL(objectURL) }
   }, [token, run.id, scenario.id, index, opened])
-  return <div className="evidence"><button className="button button-outline" onClick={() => setOpened(previous => !previous)}>{artifact.kind === 'video' ? <Video size={15}/> : <Image size={15}/>} {opened ? 'Hide' : 'Open'} {artifact.actor ? artifact.actor.replaceAll('_',' ')+' ' : ''}{artifact.kind === 'video' ? 'browser recording' : 'final screenshot'}</button>{opened && <>{loading && <p>Loading evidence…</p>}{error && <p role="alert">{error}</p>}{url && (artifact.kind === 'video' ? <video controls preload="metadata" src={url} aria-label={`Browser recording for ${scenario.name}`} /> : <img src={url} alt={`Final browser view for ${scenario.name}`} />)}</>}</div>
+  return <div className="evidence"><button className="button button-outline" onClick={() => setOpened(previous => !previous)}>{artifact.kind === 'video' ? <Video size={15}/> : <Image size={15}/>} {opened ? 'Hide' : 'Open'} {artifact.actor && artifact.actor !== 'default' ? artifact.actor.replaceAll('_',' ')+' ' : ''}{artifact.kind === 'video' ? 'browser recording' : 'final screenshot'}</button>{opened && <>{loading && <p>Loading evidence…</p>}{error && <p role="alert">{error}</p>}{url && (artifact.kind === 'video' ? <video controls preload="metadata" src={url} aria-label={`Browser recording for ${scenario.name}`} /> : <img src={url} alt={`Final browser view for ${scenario.name}`} />)}</>}</div>
 }
 
 function Finding({ token, run, result, initial }: { token: string; run: Run; result: ScenarioResult; initial?: FindingReview }) {
@@ -44,6 +45,46 @@ function ResultEvidence({token,run,scenario,result,participant}:{token:string;ru
   return <div className="evidence-list">{artifacts.length ? artifacts.map(({artifact,index}) =>
     <Evidence key={index} token={token} run={run} scenario={scenario} artifact={artifact} index={index}/>
   ) : <p className="muted">No browser evidence was saved for this check.</p>}</div>
+}
+
+function UXNotes({ run, token }: { run: Run; token: string }) {
+  const count = uxCount(run)
+  if (!count) return null
+  const groups = run.scenarios.flatMap((scenario, index) => {
+    const result = run.results.find(r => r.scenario_id === scenario.id)
+    if (!result?.ux_notes?.length) return []
+    const notes = result.ux_notes
+    const firstActor = scenario.steps.slice(0, notes[0].step).filter(step => step.action === 'use_actor').at(-1)?.value
+    return (
+      <article key={scenario.id}>
+        <p className="ux-check">Check {index + 1}{notes.length === 1 && ` · Step ${notes[0].step}`} · {scenario.name}</p>
+        {notes.map(note => {
+          const copy = uxCopy(note)
+          return (
+            <div className="ux-note" key={note.kind + ('limit' in note ? note.limit : '')}>
+              <h3>{copy.title}{notes.length > 1 && <span>Step {note.step}</span>}</h3>
+              {copy.observed ? (
+                <dl className="ux-wording">
+                  <div><dt>Shown in the app</dt><dd>{copy.observed}</dd></div>
+                  <div><dt>Suggested wording</dt><dd>{copy.suggestion}</dd></div>
+                </dl>
+              ) : <p>{copy.suggestion}</p>}
+            </div>
+          )
+        })}
+        {result.artifacts.length > 0 && <ResultEvidence token={token} run={run} scenario={scenario} result={result} participant={firstActor}/>}
+      </article>
+    )
+  })
+  return (
+    <section className="flow-card ux-notes" aria-label="UX notes">
+      <header><h2><Lightbulb size={19} aria-hidden="true"/>{uxLabel(count)}</h2><span>Suggestions only · Test results unchanged</span></header>
+      {groups[0]}
+      {groups.length > 1 && (
+        <details><summary>Show notes for {groups.length - 1} more {groups.length === 2 ? 'check' : 'checks'}</summary>{groups.slice(1)}</details>
+      )}
+    </section>
+  )
 }
 
 function FailureSummary({scenario,result,run,token}:{scenario:Scenario;result:ScenarioResult;run:Run;token:string}) {
@@ -147,11 +188,14 @@ export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate,
   return <div className="flow-page run-report"><button className="link-button back-link" onClick={onBack}><ArrowLeft size={15} />All results</button>{error && <div className="error-banner" role="alert">{error}<button className="link-button" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}{!run && !error && <p>Loading results…</p>}{run && counts && <><div className="page-heading"><div><div className="eyebrow">{run.source_run_id ? 'RECHECK RESULTS' : 'TEST RESULTS'}{partial && ' · SELECTED CHECKS'}</div>
       <h1 tabIndex={-1} ref={reportHeading}>{partial && run.scenarios.length>1 ? 'Partial coverage' : reportTitle}</h1>
       {partial && run.scenarios.length>1 && <p>{run.scenarios.slice(0,3).map(sc=>sc.name).join(' · ')}{run.scenarios.length>3 && ' …'}</p>}<h2 className="run-status-title">{checkCount(run.scenarios.length)} · {run.status}</h2><p>{run.base_url} · {formatDate(run.created_at)}</p><p className="release-decision"><strong>{run.mode === 'blocking' ? 'Blocking check' : 'Advisory check'}</strong> · {run.mode==='advisory' ? 'Report only' : run.gate === 'fail' ? 'Release blocked' : run.gate === 'warn' ? 'Release warning' : run.gate === 'pass' ? 'Gate passed' : 'Decision pending'}</p></div><span className={`pill pill-${run.status}`}>{run.status}</span></div><RunScope run={run}/>
+    {!issue && <UXNotes run={run} token={token}/>}
     {run.source_run_id && <section className="flow-card run-comparison"><h2>What changed?</h2>{comparisonError && <p role="alert">{comparisonError}</p>}{!original && !comparisonError && <p>Loading the original run…</p>}{original && <><div className="comparison-targets"><p><strong>Before</strong><br />{original.base_url}<br />{formatDate(original.created_at)}</p><p><strong>This recheck</strong><br />{run.base_url}<br />{formatDate(run.created_at)}</p></div><p>The original approved expectations and steps are unchanged.</p><div className="comparison-list">{compareRuns(original,run).map(row=><article key={row.id}><strong>{row.name}</strong><span>{row.before} → {row.after}</span><span className={`pill pill-${row.changed==='Fixed'?'passed':row.after==='failed'?'failed':'neutral'}`}>{row.changed}</span></article>)}</div></>}</section>}
     {issue && issueScenario && <section className="flow-card primary-finding" data-status={run.status === 'cancelled' ? 'cancelled' : issue.status}>
       <FailureSummary scenario={issueScenario} result={issue} run={run} token={token}/>
       {!isActive(run.status) && run.status !== 'cancelled' && <details className="review-disclosure"><summary>Review this finding</summary><Finding key={issue.scenario_id + (issueReview?.updated_at || '')} token={token} run={run} result={issue} initial={issueReview}/></details>}
-    </section>}<section className="flow-card">{run.status === 'passed' && <><h2>Verified outcomes</h2><ul className="verified-outcomes">{run.scenarios.map(scenario => {
+    </section>}
+    {issue && <UXNotes run={run} token={token}/>}
+    <section className="flow-card">{run.status === 'passed' && <><h2>Verified outcomes</h2><ul className="verified-outcomes">{run.scenarios.map(scenario => {
       const result = run.results.find(item => item.scenario_id === scenario.id)
       return <li key={scenario.id}><p>{scenario.expected_outcome}</p>{result && <ResultEvidence token={token} run={run} scenario={scenario} result={result}/>}</li>
     })}</ul></>}<div className="flow-counts"><span><strong>{counts.passed}</strong> passed</span><span><strong>{counts.failed}</strong> failed</span><span><strong>{counts.blocked + counts.error}</strong> unverified</span><span><strong>{counts.incomplete}</strong> unfinished</span></div><p>{isActive(run.status) ? 'Browser checks are in progress. Results update automatically.' : 'These results cover only the selected checks, on the target recorded above.'}</p>{run.source_run_id && <button className="link-button" onClick={() => onOpenRun(run.source_run_id!)}>View original run <ArrowRight size={14} /></button>}<div className="flow-row">{isActive(run.status) ? <button className="button button-outline" onClick={() => void cancel()}><Square size={14} />Cancel run</button> : <><button ref={recheckButton} className="button button-primary" onClick={() => { setTarget(run.base_url); setShowRecheck(true); requestID.current = newRequestID() }}><RefreshCw size={15} />Recheck a deployment</button><button className="button button-outline" onClick={() => onInvestigate(run)}>Discuss these results in Test</button></>}</div></section>
@@ -160,7 +204,7 @@ export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate,
       const result = run.results.find(item => item.scenario_id === scenario.id)
       const cancelled = completionLabel(run, scenario.id) === 'Cancelled before completion'
       const interrupted = cancelled || (result?.status === 'running' && !isActive(run.status))
-      return <details className="flow-card report-check" key={scenario.id} open={result?.status !== 'passed'}><summary><span><strong>{i + 1}. {scenario.name}</strong></span><span className={`pill pill-${interrupted ? 'neutral' : result?.status ?? 'pending'}`}>{cancelled ? 'Cancelled before completion' : interrupted ? 'Not completed' : result?.status ?? 'Not completed'}</span></summary><div className="expected-block"><small>APPROVED EXPECTATION</small><p>{scenario.expected_outcome}</p></div><p>{interrupted ? 'The run stopped before this journey completed. Review the stages below; cleanup may be unconfirmed.' : result?.message || (result?.status === 'passed' ? 'The approved assertions passed.' : 'No completed result was recorded.')}</p>{result && <>{result !== issue && run.status !== 'passed' && <ResultEvidence token={token} run={run} scenario={scenario} result={result}/>}<details className="step-report"><summary>Browser steps ({scenario.steps.length})</summary>{!result.step_results?.length && <p className="muted">No individual step records are available for this run.</p>}{scenario.steps.map((step, index) => { const execution = result.step_results?.find(item => item.index === index); return <div className="recorded-step" key={index}><span>{index + 1}</span><div><strong>{stepLabel(step)}</strong><details className="technical-step"><summary>Technical detail</summary><code>{step.action} {step.path || step.test_id || (step.action === 'assert_alert' ? step.value : JSON.stringify(step.locator))}</code></details>{step.action === 'assert_text' && <p>Expected: “{step.value}”</p>}{execution?.observed !== undefined && <p className="actual-value">Observed: “{execution.observed}”</p>}{execution?.message && execution.status !== 'not_run' && <p>{execution.message}</p>}</div><span>{execution ? `${execution.status==='not_run'?(run.status==='cancelled'?'Skipped after cancellation':'Skipped after an earlier failure'):execution.status} · ${(execution.duration_ms / 1000).toFixed(1)}s` : result.step_results?.length ? 'Not reached' : 'Not recorded'}</span></div> })}</details>{originalReviews.find(review=>review.scenario_id===scenario.id) && <div className="original-finding"><strong>Original finding</strong><p>{originalReviews.find(review=>review.scenario_id===scenario.id)!.status} · {originalReviews.find(review=>review.scenario_id===scenario.id)!.owner || 'Unassigned'}</p><p>{originalReviews.find(review=>review.scenario_id===scenario.id)!.reason}</p><small>This is the original review, not a decision on this recheck.</small></div>}{result !== issue && result.status !== 'passed' && !isActive(run.status) && run.status !== 'cancelled' && <Finding key={`${scenario.id}:${reviews.find(review => review.scenario_id === scenario.id)?.updated_at ?? ''}`} token={token} run={run} result={result} initial={reviews.find(review => review.scenario_id === scenario.id)} />}</>}</details>
+      return <details className="flow-card report-check" key={scenario.id} open={result?.status !== 'passed'}><summary><span><strong>{i + 1}. {scenario.name}</strong>{!!result?.ux_notes?.length && <small className="ux-caption">{uxLabel(result.ux_notes.length)}</small>}</span><span className={`pill pill-${interrupted ? 'neutral' : result?.status ?? 'pending'}`}>{cancelled ? 'Cancelled before completion' : interrupted ? 'Not completed' : result?.status ?? 'Not completed'}</span></summary><div className="expected-block"><small>APPROVED EXPECTATION</small><p>{scenario.expected_outcome}</p></div><p>{interrupted ? 'The run stopped before this journey completed. Review the stages below; cleanup may be unconfirmed.' : result?.message || (result?.status === 'passed' ? 'The approved assertions passed.' : 'No completed result was recorded.')}</p>{result && <>{result !== issue && run.status !== 'passed' && <ResultEvidence token={token} run={run} scenario={scenario} result={result}/>}<details className="step-report"><summary>Browser steps ({scenario.steps.length})</summary>{!result.step_results?.length && <p className="muted">No individual step records are available for this run.</p>}{scenario.steps.map((step, index) => { const execution = result.step_results?.find(item => item.index === index); return <div className="recorded-step" key={index}><span>{index + 1}</span><div><strong>{stepLabel(step)}</strong><details className="technical-step"><summary>Technical detail</summary><code>{step.action} {step.path || step.test_id || (step.action === 'assert_alert' ? step.value : JSON.stringify(step.locator))}</code></details>{step.action === 'assert_text' && <p>Expected: “{step.value}”</p>}{execution?.observed !== undefined && <p className="actual-value">Observed: “{execution.observed}”</p>}{execution?.message && execution.status !== 'not_run' && <p>{execution.message}</p>}</div><span>{execution ? `${execution.status==='not_run'?(run.status==='cancelled'?'Skipped after cancellation':'Skipped after an earlier failure'):execution.status} · ${(execution.duration_ms / 1000).toFixed(1)}s` : result.step_results?.length ? 'Not reached' : 'Not recorded'}</span></div> })}</details>{originalReviews.find(review=>review.scenario_id===scenario.id) && <div className="original-finding"><strong>Original finding</strong><p>{originalReviews.find(review=>review.scenario_id===scenario.id)!.status} · {originalReviews.find(review=>review.scenario_id===scenario.id)!.owner || 'Unassigned'}</p><p>{originalReviews.find(review=>review.scenario_id===scenario.id)!.reason}</p><small>This is the original review, not a decision on this recheck.</small></div>}{result !== issue && result.status !== 'passed' && !isActive(run.status) && run.status !== 'cancelled' && <Finding key={`${scenario.id}:${reviews.find(review => review.scenario_id === scenario.id)?.updated_at ?? ''}`} token={token} run={run} result={result} initial={reviews.find(review => review.scenario_id === scenario.id)} />}</>}</details>
     })}</div>
     {showRecheck && <div className="flow-modal-backdrop"><section ref={dialogRef} className="flow-modal" role="dialog" aria-modal="true" aria-labelledby="recheck-title"><h2 id="recheck-title">Recheck the same {checkCount(run.scenarios.length)}</h2><p>Deploy the fix first, then provide its URL. We’ll run the original approved expectations and steps against that deployment.</p><p>Rechecking does not change code or adjust expectations.</p><form onSubmit={event => void recheck(event)}><label htmlFor="recheck-url">Deployed app URL</label><input id="recheck-url" type="url" required value={target} onChange={event => setTarget(event.target.value)} /><p className="muted">The server and browser worker must both allow this origin.</p>{error && <p role="alert">{error}</p>}<div className="flow-row"><button type="button" className="button button-outline" disabled={rechecking} onClick={dismissRecheck}>Cancel</button><button className="button button-primary" disabled={rechecking}>{rechecking ? 'Starting…' : `Run ${checkCount(run.scenarios.length)}`}</button></div></form></section></div>}
   </>}</div>

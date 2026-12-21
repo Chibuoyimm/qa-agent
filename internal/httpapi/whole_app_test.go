@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Chibuoyimm/qa-agent/internal/httpapi"
@@ -29,6 +30,7 @@ func TestWholeApp(t *testing.T) {
 	const receipt = `<strong data-testid="status">Order confirmed</strong>`
 	const login = `<label>Account email<input type="email"></label><label>Password<input type="password"></label><button onclick="document.body.innerHTML='<h1>My orders</h1>'">Continue</button>`
 	const shipment = `<strong data-testid="shipping">Delivered</strong>`
+	var plainLanguage atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
@@ -40,6 +42,19 @@ func TestWholeApp(t *testing.T) {
 			fmt.Fprint(w, shipment)
 		case "/receipt":
 			fmt.Fprint(w, receipt)
+		case "/address":
+			if r.Method == http.MethodPost {
+				plainLanguage.Store(true)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			message := "Too small: expected string to have &gt;=3 characters"
+			if plainLanguage.Load() {
+				message = "Use at least 3 characters."
+			}
+			fmt.Fprintf(w, `<label>City<input id="city"></label>
+				<button onclick="document.querySelector('input').setAttribute('aria-invalid','true');document.querySelector('p').hidden=false">Save</button>
+				<p role="alert" hidden>%s</p>`, message)
 		default:
 			http.NotFound(w, r)
 		}
