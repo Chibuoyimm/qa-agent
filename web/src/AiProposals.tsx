@@ -1383,7 +1383,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                   {conversation.wholeMode ? 'Test data' : 'Test scope'}
                   <span>
                     {scope}
-                    {usesData && !noSources && ' · ' + (fixtureId ? fixture?.name || 'Check test data' : 'Existing data')}
+                    {usesData && !noSources && ' · ' + (fixtureId ? fixture?.name || 'Check test data' : wholeApp ? 'Automatic setup' : 'Existing data')}
                   </span>
                   <ChevronDown size={15} aria-hidden="true" />
                 </summary>
@@ -1427,7 +1427,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                           invalidateContext()
                         }}
                       >
-                        <option value="">Use existing app data</option>
+                        <option value="">{wholeApp ? 'Automatic setup' : 'Use existing app data'}</option>
                         {missingFixture && (
                           <option disabled value={fixtureId}>
                             Unavailable for this target
@@ -1445,6 +1445,8 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                             {fixture.description} Data is prepared after approval. Results show whether cleanup succeeded. This
                             skips app exploration. Attach source context or existing observations.
                           </p>
+                        ) : wholeApp ? (
+                          <p>QA Agent can reuse approved checks and their test data setup. You’ll review each check before anything runs.</p>
                         ) : (
                           <p>Browser sessions start fresh. App records are reused unless you choose a fresh data routine.</p>
                         ))}

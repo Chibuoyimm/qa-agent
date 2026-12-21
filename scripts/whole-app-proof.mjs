@@ -119,6 +119,7 @@ try {
   await options.click();
   assert.equal(await scope.inputValue(),'Whole app');
   assert.equal(await data.inputValue(),'');
+  assert.equal(await data.locator('option:checked').innerText(),'Automatic setup');
   await checkLayout('options');
   await scope.selectOption({label:'Focused checks'});
   assert.equal(await data.count(),0);
@@ -126,6 +127,7 @@ try {
   assert.ok(await draft.isEnabled());
   await scope.selectOption({label:'Complete journey'});
   await data.waitFor();
+  assert.equal(await data.locator('option:checked').innerText(),'Use existing app data');
   await scope.selectOption({label:'Whole app'});
   await options.click();
   await consent.waitFor();
@@ -310,6 +312,33 @@ try {
   await delivery.locator('.history-attempt').first().click();
   await page.getByRole('button',{name:'Discuss these results in Test'}).waitFor();
   assert.equal(new URLSearchParams(page.url().split('?')[1]).get('run'), replayID, 'Latest attempt opens its own evidence');
+  const getRun = async id => {
+    const response = await fetch(`${base}/api/runs/${id}`,{headers:{authorization:'Bearer operator'}});
+    assert.ok(response.ok);
+    return response.json();
+  };
+  // Repeat the original request. The sample provider only returns references,
+  // so this exercises the full local draft, review, approval and worker path.
+  await page.goto(`${base}/#/test?project=${project}`);
+  await message.fill(prompt);
+  await consent.check();
+  await draft.click();
+  await review.getByText(/2 reused from approved checks/).waitFor();
+  assert.equal(await page.getByText('From an approved check',{exact:true}).count(),2);
+  await checkLayout('reused-checks');
+  await page.getByRole('button',{name:'Approve & run 2 checks',exact:true}).click();
+  await page.getByText('2 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
+  await page.locator('.run-summary').getByRole('button',{name:'Open results and evidence',exact:true}).click();
+  const repeated = await getRun(new URLSearchParams(page.url().split('?')[1]).get('run'));
+  assert.notEqual(repeated.id,run.id);
+  assert.notEqual(repeated.task_id,run.task_id);
+  assert.deepEqual(repeated.plan_scopes[0].needs_setup,['Cancel a guest order']);
+  assert.equal(repeated.scenarios.length,2);
+  for (const scenario of repeated.scenarios) {
+    const original = run.scenarios.find(s=>s.name===scenario.name);
+    assert.deepEqual(scenario.steps,original.steps);
+    assert.equal(scenario.expected_outcome,original.expected_outcome);
+  }
   await page.getByRole('navigation').getByRole('button',{name:'Settings'}).click();
   await page.getByRole('button',{name:'Repositories',exact:true}).click();
   await frontend.getByText('Following',{exact:true}).waitFor();
@@ -407,11 +436,6 @@ try {
   const setUp = automatic.getByRole('button',{name:'Set up automatic reviews'});
   const enable = automatic.getByRole('button',{name:'Turn on automatic reviews'});
   const disable = automatic.getByRole('button',{name:'Turn off automatic reviews'});
-  const getRun = async id => {
-    const response = await fetch(`${base}/api/runs/${id}`,{headers:{authorization:'Bearer operator'}});
-    assert.ok(response.ok);
-    return response.json();
-  };
   const finished = async id => {
     const until = Date.now()+30000;
     while (Date.now()<until) {

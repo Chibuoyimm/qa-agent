@@ -354,6 +354,9 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
           </>
         )}
       </p>
+      {!!plan.reused_checks && (
+        <p>{plan.reused_checks} reused from approved checks · {proposal.scenarios.length - plan.reused_checks} newly drafted</p>
+      )}
       {plan.sources
         .filter((source) => source.note)
         .map((source) => (

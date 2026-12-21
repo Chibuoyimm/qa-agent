@@ -284,7 +284,7 @@ export type AiProposalResponse = {
   setup_actions?: ('sign_in' | 'source' | 'test_data')[]
   resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
-  whole_app?: {sources: SourceSurvey[]; coverage: string[][]; needs_setup?: SetupJourney[] | null}
+  whole_app?: {sources: SourceSurvey[]; coverage: string[][]; reused_checks?: number; needs_setup?: SetupJourney[] | null}
   provider: AiProvider
   model: string
   credential_mode?: string

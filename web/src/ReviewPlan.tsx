@@ -170,6 +170,11 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
         const included = selected.includes(index)
         const changedRequirement = unresolved.includes(index) || requiresPlanRevision(turn.proposal!.scenarios[index], draft)
         const journey = journeySummary(draft.steps)
+        const details = [
+          index < (turn.proposal?.whole_app?.reused_checks ?? 0) && 'From an approved check',
+          journey.phases.length > 0 && `${journey.phases.length} stages · ${journey.assertions} assertions`,
+          journey.fixture && 'Fresh data and cleanup',
+        ].filter(Boolean).join(' · ')
         const editorId = `edit-${turn.id}-${index}`
         return <article key={index} className="plan-check" data-selected={included}>
           <div className="plan-row">
@@ -183,7 +188,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
               {open ? <ChevronDown size={14} aria-hidden="true"/> : <Pencil size={13} aria-hidden="true"/>}{open ? 'Done' : 'Edit'}
             </button>
             {!open && <p className="plan-outcome" data-long={draft.expected_outcome.length > 240}>{draft.expected_outcome || 'Enter an expected outcome'}</p>}
-            {journey.phases.length > 0 && <small className="plan-stage-count">{journey.phases.length} stages · {journey.assertions} assertions{journey.fixture && ' · Fresh data and cleanup'}</small>}
+            {details && <small className="plan-stage-count">{details}</small>}
           </div>
           {onSave && !open && !edited && <button type="button" className="link-button plan-save" disabled={locked} onClick={()=>onSave(index,draft.name)}>Save as journey</button>}
           {changedRequirement && !open && <p className="plan-revision" role="status">Edit this check to review its changed requirement.</p>}
