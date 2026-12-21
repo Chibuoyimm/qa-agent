@@ -1,0 +1,218 @@
+package qa
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const MaxReviewImages = 12
+
+var screenDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+type ReviewScreen struct {
+	Step   int    `json:"step"`
+	SHA256 string `json:"sha256"`
+}
+
+// ReviewScreenPaths resolves only the separate, masked images recorded for
+// this run. Identical captures can appear at several steps or in other checks.
+func (run Run) ReviewScreenPaths(digest string) []string {
+	var paths []string
+	for _, result := range run.Results {
+		for _, screen := range result.ReviewScreens {
+			if screen.SHA256 == digest {
+				paths = append(paths, fmt.Sprintf("%s/%s/screen-%d.png", artifactPart(run.ID), artifactPart(result.ScenarioID), screen.Step))
+			}
+		}
+	}
+	return paths
+}
+
+// Screen is a one-based index into the exact images sent in this review.
+type ScreenFinding struct {
+	Screen      int    `json:"screen"`
+	Category    string `json:"category"`
+	Priority    string `json:"priority"`
+	Title       string `json:"title"`
+	Observation string `json:"observation"`
+	Impact      string `json:"impact"`
+	Suggestion  string `json:"suggestion"`
+}
+
+// ScreenLabels and ScreenIDs follow the same order. The model must account
+// for each image, including screens where it found nothing to flag.
+type ScreenAssessment struct {
+	ScreenLabels []string        `json:"screen_labels"`
+	Findings     []ScreenFinding `json:"findings"`
+}
+
+type ScreenReview struct {
+	ScreenAssessment
+	ID        string    `json:"id"`
+	RunID     string    `json:"run_id"`
+	Provider  string    `json:"provider"`
+	Model     string    `json:"model"`
+	ScreenIDs []string  `json:"screen_ids"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) error {
+	if len(screens) > 4 {
+		return fmt.Errorf("%w: too many review screens", ErrInvalid)
+	}
+	for i, screen := range screens {
+		if !screenDigest.MatchString(screen.SHA256) || screen.Step < 1 || screen.Step > len(steps) ||
+			(i > 0 && screen.Step <= screens[i-1].Step) {
+			return fmt.Errorf("%w: invalid review screen or step", ErrInvalid)
+		}
+		step := steps[screen.Step-1]
+		if step.Status != "passed" && step.Status != "failed" {
+			return fmt.Errorf("%w: a screen requires a completed browser step", ErrInvalid)
+		}
+		switch step.Action {
+		case "navigate", "assert_visible", "assert_text", "assert_invalid", "assert_alert", "assert_path", "assert_absent":
+		default:
+			return fmt.Errorf("%w: unsupported screen capture step", ErrInvalid)
+		}
+		for _, prior := range screens[:i] {
+			if prior.SHA256 == screen.SHA256 {
+				return fmt.Errorf("%w: repeated screen in one check", ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
+
+// A timed-out request is never replayed in the background. An interrupted
+// server can leave a pending row, so it must also expire on read.
+const screenReviewColumns = `run_id,id,provider,model,screen_ids,
+ CASE WHEN status='pending' AND created_at < clock_timestamp()-interval '4 minutes' THEN 'failed' ELSE status END,
+ screen_labels,findings,created_at,fingerprint`
+
+func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
+	var review ScreenReview
+	var fingerprint string
+	err := row.Scan(&review.RunID, &review.ID, &review.Provider, &review.Model, &review.ScreenIDs,
+		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint)
+	return review, fingerprint, err
+}
+
+func (s *Store) attachScreenReviews(ctx context.Context, runs []Run, ids []string) error {
+	rows, err := s.db.Query(ctx, "SELECT "+screenReviewColumns+" FROM screen_reviews WHERE run_id=ANY($1) ORDER BY created_at DESC,id DESC", ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byID := make(map[string]*Run, len(runs))
+	for i := range runs {
+		byID[runs[i].ID] = &runs[i]
+	}
+	for rows.Next() {
+		review, _, err := scanScreenReview(rows)
+		if err != nil {
+			return err
+		}
+		run := byID[review.RunID]
+		run.ScreenReviews = append(run.ScreenReviews, review)
+	}
+	return rows.Err()
+}
+
+// Reserve a single request before spending provider usage. Replaying an ID
+// returns the recorded attempt, including an earlier failure or pending call.
+func (s *Store) BeginScreenReview(ctx context.Context, in ScreenReview, fingerprint string) (ScreenReview, bool, error) {
+	if err := validateRequestID(in.ID); err != nil {
+		return ScreenReview{}, false, err
+	}
+	if in.Model == "" || len(in.Model) > 100 || (in.Provider != "openai" && in.Provider != "anthropic" && in.Provider != "google") {
+		return ScreenReview{}, false, fmt.Errorf("%w: select an image review model", ErrInvalid)
+	}
+	if len(in.ScreenIDs) == 0 || len(in.ScreenIDs) > MaxReviewImages {
+		return ScreenReview{}, false, fmt.Errorf("%w: select 1–%d review screens", ErrInvalid, MaxReviewImages)
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return ScreenReview{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	var results []ScenarioResult
+	err = tx.QueryRow(ctx, "SELECT status,results FROM runs WHERE id=$1 FOR UPDATE", in.RunID).Scan(&status, &results)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScreenReview{}, false, ErrNotFound
+	}
+	if err != nil {
+		return ScreenReview{}, false, err
+	}
+	if status != "passed" && status != "failed" {
+		return ScreenReview{}, false, fmt.Errorf("%w: wait for a completed run", ErrConflict)
+	}
+	available := make(map[string]bool)
+	for _, result := range results {
+		for _, screen := range result.ReviewScreens {
+			available[screen.SHA256] = true
+		}
+	}
+	for _, digest := range in.ScreenIDs {
+		if !available[digest] {
+			return ScreenReview{}, false, fmt.Errorf("%w: a screen is missing, repeated or outside this run", ErrInvalid)
+		}
+		delete(available, digest)
+	}
+	previous, prior, err := scanScreenReview(tx.QueryRow(ctx, "SELECT "+screenReviewColumns+" FROM screen_reviews WHERE run_id=$1 AND id=$2", in.RunID, in.ID))
+	if err == nil {
+		if fingerprint != prior {
+			return ScreenReview{}, false, ErrConflict
+		}
+		return previous, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ScreenReview{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE screen_reviews SET status='failed'
+		WHERE run_id=$1 AND status='pending' AND created_at < clock_timestamp()-interval '4 minutes'`, in.RunID); err != nil {
+		return ScreenReview{}, false, err
+	}
+	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews(run_id,id,provider,model,screen_ids,fingerprint,status)
+		VALUES ($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING RETURNING `+screenReviewColumns,
+		in.RunID, in.ID, in.Provider, in.Model, in.ScreenIDs, fingerprint))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScreenReview{}, false, ErrConflict
+	}
+	if err != nil {
+		return ScreenReview{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ScreenReview{}, false, err
+	}
+	return review, true, nil
+}
+
+func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assessment *ScreenAssessment) (ScreenReview, error) {
+	// An empty findings list is a valid review. A nil assessment is a failed
+	// or interrupted attempt, and cannot imply a clean screen.
+	status := "completed"
+	if assessment == nil {
+		status = "failed"
+		assessment = &ScreenAssessment{ScreenLabels: []string{}, Findings: []ScreenFinding{}}
+	}
+	raw, err := json.Marshal(assessment.Findings)
+	if err != nil {
+		return ScreenReview{}, err
+	}
+	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5
+		WHERE run_id=$1 AND id=$2 AND status='pending' AND created_at >= clock_timestamp()-interval '4 minutes'
+		AND ($3='failed' OR cardinality(screen_ids) = cardinality($5::text[]))
+		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScreenReview{}, ErrConflict
+	}
+	return review, err
+}

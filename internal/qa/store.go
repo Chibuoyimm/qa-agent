@@ -315,20 +315,21 @@ func labelLegacyRecordings(run *Run) {
 	}
 }
 
+func artifactPart(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:12])
+}
+
 func actorRecordingFolders(run *Run, scenarioID string) map[string]string {
-	part := func(value string) string {
-		sum := sha256.Sum256([]byte(value))
-		return hex.EncodeToString(sum[:12])
-	}
 	folders := map[string]string{}
-	prefix := part(run.ID) + "/" + part(scenarioID) + "/"
+	prefix := artifactPart(run.ID) + "/" + artifactPart(scenarioID) + "/"
 	for _, scenario := range run.Scenarios {
 		if scenario.ID != scenarioID {
 			continue
 		}
 		for _, step := range scenario.Steps {
 			if step.Action == "use_actor" && step.Value != nil {
-				folders[prefix+part(*step.Value)] = *step.Value
+				folders[prefix+artifactPart(*step.Value)] = *step.Value
 			}
 		}
 		break

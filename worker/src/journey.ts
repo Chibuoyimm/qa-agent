@@ -18,6 +18,7 @@ import {
 } from './contract.js';
 import { alertMessage, stepLocator } from './locator.js';
 import { reviewErrors } from './ux.js';
+import { ReviewScreens } from './screens.js';
 import { RunFixture, type FixtureProfile } from './fixtures.js';
 
 const TIMEOUT = 8000;
@@ -79,6 +80,7 @@ export async function executeJourney(
   const bindings = new Map<string, string>([['run_id', run.id]]),
     secrets: Record<string, string | undefined> = { ...process.env };
   const actors = new Map<string, Awaited<ReturnType<typeof openGuardedPage>>>();
+  const screens = new ReviewScreens(join(root, safePart(run.id), safePart(scenario.id)));
   const precedingURLs = new Map<string, string>();
   let actor = 'default',
     fixture: RunFixture | undefined;
@@ -142,6 +144,7 @@ export async function executeJourney(
     message: stopped ? message : 'Executing the approved journey',
     duration_ms: Date.now() - started,
     artifacts: [...artifacts],
+    ...screens.snapshot(),
     ...(notes.length ? { ux_notes: [...notes] } : {}),
     step_results: [...records]
   });
@@ -385,9 +388,11 @@ export async function executeJourney(
       });
     }
     const page = actors.get(actor)?.page;
-    const outcome = records.at(-1)?.status;
-    if (page && !combined.aborted && (outcome === 'passed' || outcome === 'failed'))
+    const record = records.at(-1);
+    if (page && record && !combined.aborted && (record.status === 'passed' || record.status === 'failed')) {
       await reviewErrors(page, step.action, index, notes);
+      await screens.observe(page, scenario.steps, record, secrets);
+    }
   }
   // Finish every actor's media before removing owned application data.
   combined.removeEventListener('abort', stop);
@@ -446,6 +451,7 @@ export async function executeJourney(
     message,
     duration_ms: Date.now() - started,
     artifacts,
+    ...screens.snapshot(),
     ...(notes.length ? { ux_notes: notes } : {}),
     step_results: records
   };

@@ -29,12 +29,15 @@ export type UXNote = { step: number } & (
 export type ScenarioResult = {
   step_results?: ExecutionStepResult[];
   ux_notes?: UXNote[];
+  review_screens?: ReviewScreen[];
+  screen_capture_incomplete?: boolean;
   scenario_id: string;
   status: 'passed' | 'failed' | 'blocked' | 'error' | 'running';
   message: string;
   duration_ms: number;
   artifacts: Artifact[];
 };
+export type ReviewScreen = { step: number; sha256: string };
 export type Claim = { run: Run; lease_token: string; lease_expires_at: string };
 
 function record(value: unknown): value is Record<string, unknown> {

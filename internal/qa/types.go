@@ -129,16 +129,19 @@ type ExecutionStepResult struct {
 }
 
 type ScenarioResult struct {
-	StepResults []ExecutionStepResult `json:"step_results,omitempty"`
-	UXNotes     []UXNote              `json:"ux_notes,omitempty"`
-	ScenarioID  string                `json:"scenario_id"`
-	Status      string                `json:"status"`
-	Message     string                `json:"message"`
-	DurationMS  int64                 `json:"duration_ms"`
-	Artifacts   []Artifact            `json:"artifacts"`
+	ReviewScreens           []ReviewScreen        `json:"review_screens,omitempty"`
+	ScreenCaptureIncomplete bool                  `json:"screen_capture_incomplete,omitempty"`
+	StepResults             []ExecutionStepResult `json:"step_results,omitempty"`
+	UXNotes                 []UXNote              `json:"ux_notes,omitempty"`
+	ScenarioID              string                `json:"scenario_id"`
+	Status                  string                `json:"status"`
+	Message                 string                `json:"message"`
+	DurationMS              int64                 `json:"duration_ms"`
+	Artifacts               []Artifact            `json:"artifacts"`
 }
 
 type Run struct {
+	ScreenReviews  []ScreenReview   `json:"screen_reviews,omitempty"`
 	SavedJourneyID string           `json:"saved_journey_id,omitempty"`
 	Scopes         []PlanScope      `json:"plan_scopes,omitempty"`
 	Release        *RunDeployment   `json:"release,omitempty"`
@@ -346,6 +349,9 @@ func validateResults(scenarios []Scenario, results []ScenarioResult, progress bo
 			}
 		}
 		if err := validateUXNotes(result.UXNotes, result.StepResults); err != nil {
+			return "", err
+		}
+		if err := validateReviewScreens(result.ReviewScreens, result.StepResults); err != nil {
 			return "", err
 		}
 		if len(result.Message) > 4000 || result.DurationMS < 0 || result.DurationMS > 3_600_000 || len(result.Artifacts) > 20 {

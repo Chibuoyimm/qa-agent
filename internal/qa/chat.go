@@ -98,9 +98,16 @@ func scanChatTurn(row rowScanner) (ChatTurn, error) {
 	return turn, nil
 }
 
-func ValidateChatRequest(id, prompt string) error {
+func validateRequestID(id string) error {
 	if len(id) != 32 || strings.IndexFunc(id, func(r rune) bool { return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') }) != -1 {
 		return fmt.Errorf("%w: request_id must be 32 lowercase hexadecimal characters", ErrInvalid)
+	}
+	return nil
+}
+
+func ValidateChatRequest(id, prompt string) error {
+	if err := validateRequestID(id); err != nil {
+		return err
 	}
 	if len(strings.TrimSpace(prompt)) == 0 || len(prompt) > 4000 {
 		return fmt.Errorf("%w: message must be 1–4000 bytes", ErrInvalid)
