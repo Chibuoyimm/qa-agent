@@ -52,6 +52,8 @@ Each check keeps up to eight distinct notes, with repeated matches for the same 
 
 Notes never change approved expectations, failure counts or release decisions. **Recheck a deployment** evaluates the wording again and keeps the earlier report intact. Runs recorded before this feature retain their original results.
 
+For feedback on the rest of the interface, open **Results → Visual UX review → Choose screens**. Check the [sharing and masking details](testing-workspace.md#visual-ux-review) before you send anything. When a review has finished, the request card and local **Explain result** answer include the latest review. The report keeps earlier attempts. Repeating a review uses the same captured evidence. Rechecking the deployment starts a new run with fresh evidence.
+
 ## Storage and sharing
 
 Each project has durable testing requests in PostgreSQL and a separate legacy conversation. Messages, validated proposals and run references survive browser reload and API restart. This is still the trusted operator-token pilot, not individual user accounts or tenant isolation. Worker tokens cannot access chat endpoints. The browser stores neither the operator token nor chat credentials in local/session storage.

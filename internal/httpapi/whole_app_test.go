@@ -122,23 +122,39 @@ func TestWholeApp(t *testing.T) {
 	tracking := qa.ScenarioInput{Name: "Track delivery", ExpectedOutcome: "The shipment is Delivered.", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "click", TestID: "track"}, {Action: "assert_text", TestID: "shipping", Value: &delivery}}}
 	model, err := planner.New("fixture", "managed", transportFunc(func(r *http.Request) (*http.Response, error) {
 		var payload struct {
-			Input string
+			Input json.RawMessage
 			Text  struct{ Format struct{ Name string } }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			return nil, err
 		}
-		if strings.Contains(payload.Input, secret) {
+		var input string
+		if payload.Text.Format.Name != "qa_screen_review" {
+			if err := json.Unmarshal(payload.Input, &input); err != nil {
+				return nil, err
+			}
+		}
+		if bytes.Contains(payload.Input, []byte(secret)) {
 			t.Error("repository token sent to the model")
 		}
 		file := "orders.ts"
-		if strings.Contains(payload.Input, "checkout.tsx") {
+		if strings.Contains(input, "checkout.tsx") {
 			file = "checkout.tsx"
 		}
 		var output any
 		switch payload.Text.Format.Name {
+		case "qa_screen_review":
+			if bytes.Count(payload.Input, []byte("data:image/png;base64,")) != 1 || bytes.Contains(payload.Input, []byte("checkout.tsx")) {
+				return nil, fmt.Errorf("expected only one selected preview")
+			}
+			output = qa.ScreenAssessment{
+				ScreenLabels: []string{"Order confirmation"},
+				Findings: []qa.ScreenFinding{{Screen: 1, Category: "navigation", Priority: "medium",
+					Title: "The receipt lacks a next step", Observation: "Only the order confirmation is visible.",
+					Impact: "It is unclear where to track the order.", Suggestion: "Offer a link to track the shipment."}},
+			}
 		case "qa_sign_in":
-			if !strings.Contains(payload.Input, "My orders") || !strings.Contains(payload.Input, "orders.ts") || !strings.Contains(payload.Input, "Source index 1") {
+			if !strings.Contains(input, "My orders") || !strings.Contains(input, "orders.ts") || !strings.Contains(input, "Source index 1") {
 				t.Error("missing sign-in evidence from both repositories")
 			}
 			output = map[string]any{"options": []planner.SignInOption{{Source: 1, Method: "password", Path: "/login", Identifier: "Account email", Password: "Password", Submit: "Continue", SuccessRole: "heading", SuccessName: "My orders"}}}
@@ -146,29 +162,29 @@ func TestWholeApp(t *testing.T) {
 			output = map[string]any{"facts": []string{"orders.ts describes guest cancellation"}}
 		case "qa_resolved_journey":
 			phase := "Cancel order"
-			if !strings.Contains(payload.Input, "Provide a pending guest order and its cancellation reference.") {
+			if !strings.Contains(input, "Provide a pending guest order and its cancellation reference.") {
 				t.Error("preparation dropped the saved setup requirement")
 			}
 			output = map[string]any{"scenarios": []qa.ScenarioInput{{Name: "Cancel a prepared guest order", ExpectedOutcome: "The order is cancelled", Steps: []qa.Step{{Action: "phase", Value: &phase}, {Action: "navigate", Path: "/orders/prepared"}, {Action: "assert_visible", TestID: "cancelled"}}}}, "questions": []string{}, "assumptions": []string{}}
 		case "qa_scenario_proposals":
-			if strings.Contains(payload.Input, "can we test sign in?") {
-				if !strings.Contains(payload.Input, "My orders") || !strings.Contains(payload.Input, "orders.ts describes guest cancellation") {
+			if strings.Contains(input, "can we test sign in?") {
+				if !strings.Contains(input, "My orders") || !strings.Contains(input, "orders.ts describes guest cancellation") {
 					t.Error("a focused request must use both connected repositories")
 				}
 				output = map[string]any{"scenarios": []qa.ScenarioInput{}, "questions": []string{"Which worker-local secret references supply the email and password?", "What exact pathname and locator should I use?", "Who can see private orders?"}, "assumptions": []string{}}
-				if strings.Contains(payload.Input, "Focused source evidence") {
-					if !strings.Contains(payload.Input, "Orders must show Order confirmed") {
+				if strings.Contains(input, "Focused source evidence") {
+					if !strings.Contains(input, "Orders must show Order confirmed") {
 						t.Error("second pass omitted the actual implementation")
 					}
 					output = map[string]any{"scenarios": []qa.ScenarioInput{}, "questions": []string{"Which worker-local secret references supply the email and password?", "Who can see private orders?"}, "assumptions": []string{}}
 				}
 				break
 			}
-			if !strings.Contains(payload.Input, "Provide a pending guest order and its cancellation reference.") {
+			if !strings.Contains(input, "Provide a pending guest order and its cancellation reference.") {
 				t.Error("new request did not use saved journey requirements")
 			}
 			output = map[string]any{"scenarios": []qa.ScenarioInput{}, "questions": []string{"Which guest order should be used?"}, "assumptions": []string{}}
-			if strings.Contains(payload.Input, "prepared cancellation reference") {
+			if strings.Contains(input, "prepared cancellation reference") {
 				output = map[string]any{"scenarios": []qa.ScenarioInput{{Name: "Cancel the prepared order", ExpectedOutcome: "The order is cancelled", Steps: []qa.Step{{Action: "navigate", Path: "/orders/prepared"}, {Action: "assert_visible", TestID: "cancelled"}}}}, "questions": []string{}, "assumptions": []string{}}
 			}
 		case "qa_repository_files":
@@ -178,29 +194,29 @@ func TestWholeApp(t *testing.T) {
 			}
 			output = map[string]any{"paths": paths, "reason": "Checkout flow"}
 		case "qa_repository_journeys":
-			if strings.Contains(payload.Input, "src/shipping.ts") {
+			if strings.Contains(input, "src/shipping.ts") {
 				file = "src/shipping.ts"
 			}
-			if !strings.Contains(payload.Input, "Order confirmed") {
+			if !strings.Contains(input, "Order confirmed") {
 				t.Error("missing actual source content")
 			}
 			output = map[string]any{"journeys": []qa.InferredJourney{{Name: "Order confirmation", Evidence: "From / click checkout, then status shows Order confirmed on /receipt", Paths: []string{file}}, {Name: "Track a shipment", Evidence: "From / click track, expect shipping to say Delivered.", Paths: []string{file}}, {Name: "Cancel a guest order", Evidence: "A customer can cancel a pending order if its guest reference is available.", Paths: []string{file}}}, "gaps": []string{"Guest cancellation has no documented expected result"}}
 		case "qa_whole_app_plan":
-			if !strings.Contains(payload.Input, "shop/backend") || !strings.Contains(payload.Input, "shop/frontend") {
+			if !strings.Contains(input, "shop/backend") || !strings.Contains(input, "shop/frontend") {
 				t.Error("planner missing a project repository")
 			}
 			coverage := [][]string{{"R1.J1", "R2.J1"}, {"R1.J2", "R2.J2"}}
-			if strings.Contains(payload.Input, "unrecognised evidence fixture") {
+			if strings.Contains(input, "unrecognised evidence fixture") {
 				coverage[0][0] = "R99.J23"
 			}
 			setup := qa.SetupJourney{Name: "Cancel a guest order", ExpectedOutcome: "The pending order is cancelled.", MissingSetup: []string{"Provide a pending guest order and its cancellation reference."}, SourceRefs: []string{"R1.J3", "R2.J3"}}
 			scenarios := []qa.ScenarioInput{scenario, tracking}
 			switch {
-			case strings.Contains(payload.Input, "setup-only fixture"):
+			case strings.Contains(input, "setup-only fixture"):
 				scenarios, coverage = []qa.ScenarioInput{}, [][]string{}
-			case strings.Contains(payload.Input, "invalid setup reference fixture"):
+			case strings.Contains(input, "invalid setup reference fixture"):
 				setup.SourceRefs = []string{"R8.J4"}
-			case strings.Contains(payload.Input, "empty setup requirement fixture"):
+			case strings.Contains(input, "empty setup requirement fixture"):
 				setup.MissingSetup = []string{}
 			}
 			output = map[string]any{"scenarios": scenarios, "questions": []string{}, "assumptions": []string{}, "coverage": coverage, "needs_setup": []qa.SetupJourney{setup}}

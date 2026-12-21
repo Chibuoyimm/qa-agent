@@ -44,6 +44,8 @@ Set `QA_ARTIFACT_DIR` to the same absolute directory for API and worker so brows
 
 **Results** also shows [UX notes](docs/chat.md#ux-notes-on-error-messages) when the browser spots developer-facing error messages. A check can pass and still suggest clearer wording. These local observations leave the release decision unchanged.
 
+For a broader [visual UX review](docs/testing-workspace.md#visual-ux-review), open a finished report and choose **Choose screens**. Inspect the masked previews, remove sensitive images and pick a model that accepts images. Sending the selection uses that connection. Each suggestion links to the screen and browser step that prompted it. Browser checks never send screens to a model on their own.
+
 ## Release pipelines
 
 Use `bin/qa release --manifest release.json --timeout 10m --json` to wait for a deployment, import its exact frontend/backend revisions, run approved checks, and return the gate. The **Settings → Releases** page shows the deployment URL, commits, frozen expectations, and findings. A stable deployment key lets pipeline retries resume the original run without executing actions again. See [the manifest, API, and GitHub Actions setup](docs/deployment-qa.md), including a reusable workflow example.
@@ -79,7 +81,7 @@ make integration
 
 `make integration` builds the API and CLI, starts a disposable PostgreSQL container and healthy/faulty sample servers on temporary ports, and runs real Chromium checks. It verifies deployment records and gates, retry reuse, run-specific targets, saved source review, missing secrets, approval rejection, cancellation, persistence across API restart, CLI exit codes, and the web-to-worker flow. It removes the processes/container it creates and retains synthetic evidence in ignored `artifacts/integration-*` directories. Database unit/integration tests use temporary schemas and remove them afterward.
 
-The GitHub Actions workflow runs the same checks on pushes and pull requests. No paid model calls or customer credentials are required. Browser evidence includes screenshots and videos; the UI currently displays worker-local paths rather than hosting those files.
+The GitHub Actions workflow runs the same checks on pushes and pull requests. No paid model calls or customer credentials are required. The browser integration uses a simulated model response to verify screen selection, the link to the exact preview and the saved explanation.
 
 ## Structure
 

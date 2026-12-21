@@ -97,6 +97,7 @@ try {
     env: {...process.env, TEST_DATABASE_URL:env.DATABASE_URL, QA_VERIFY_WHOLE_APP_BROWSER:'1', QA_WHOLE_APP_WEB_DIR:builtWeb},
   });
   observations.push({name:'Empty project to connected frontend and backend, source discovery, one reviewed plan and two passing browser journeys',status:'passed'});
+  observations.push({name:'Selected masked screen reviewed with a model fixture, linked to the correct browser step and included in the saved explanation without changing the gate',status:'passed'});
   observations.push({name:'Technical error copy produces a UX note without blocking a pass. Clearer copy removes it on recheck and preserves the original evidence.',status:'passed'});
   let server = await start('api', resolve(evidence, 'server'), [], env);
   const good = await start('sample-healthy', process.execPath, ['sample/server.js'], { ...env, PORT: String(goodPort), QA_SAMPLE_DEFECT: '0' });
