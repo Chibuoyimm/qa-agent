@@ -94,7 +94,10 @@ Fresh-data preparation happens only inside an approved run. Automatic pre-plan e
 - `capture_id` waits for a known URL prefix ending `/` and stores the single identifier segment in `save_as`. It waits for the URL to change from the page before the preceding click/navigation, so a creation route such as `/requests/new` cannot be mistaken for the new record ID.
 - `capture_json` reads an identifier JSON pointer (`id` or `*_id`) from a same-origin GET and saves it in `save_as`.
 - Later paths and literal fill values may use `{{identifier}}`; `{{run_id}}` is predefined. References must be declared earlier and cannot be overwritten.
-- `assert_path` checks an exact same-origin path. `assert_absent` checks a named control is hidden or absent. `select_option` uses the native option value.
+- `assert_path` matches the exact pathname on the approved origin. A redirect to `/login?returnTo=%2Fapp` matches `/login`. Query parameters and fragments are ignored during this comparison and remain prohibited in the expected path. Record ID capture still requires a URL without either.
+- `assert_invalid` requires one visible field selected by label, role and accessible name, or test ID. It checks the browser’s native invalid state or `aria-invalid="true"`.
+- `assert_alert` takes only an exact message in `value`. It waits for this text in a visible alert or a visible element inside it. This works when an alert has no accessible name or includes a separate reference number. A matching paragraph elsewhere on the page cannot satisfy the check.
+- `assert_absent` checks a named control is hidden or absent. `select_option` uses the native option value.
 - `assert_json` checks a scalar JSON pointer against a fixed `value`, or an earlier identifier via `value_ref`. `assert_json_number` compares a fixed decimal exactly, including API decimal strings with trailing zeros. Observed business values cannot become dynamic expectations.
 
 Read-only JSON checks run through the browser with the current actor’s authenticated cookies, reject redirects, and limit the response to 64 KiB. Navigate the actor to the target app before reading JSON. Paths stay on the approved target origin. They do not persist raw responses, credentials or captured identifier values in results.

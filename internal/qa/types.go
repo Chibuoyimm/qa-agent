@@ -255,9 +255,13 @@ func validateStep(s Step) error {
 		if s.SecretEnv != nil && !validSecretEnv(*s.SecretEnv) {
 			return errors.New("secret_env must be a QA_TEST_ environment name")
 		}
-	case "click", "assert_visible", "assert_absent":
+	case "click", "assert_visible", "assert_absent", "assert_invalid":
 		if s.Path != "" || !s.validTarget() || s.Value != nil || s.SecretEnv != nil {
 			return errors.New("action requires only one valid target")
+		}
+	case "assert_alert":
+		if !scalarTargetOnly(s) || s.Path != "" || s.Value == nil || strings.TrimSpace(*s.Value) == "" || len(*s.Value) > 4000 || !validObservationText(*s.Value, 4000) {
+			return errors.New("assert_alert requires only a nonempty exact message in value")
 		}
 	case "assert_text", "select_option":
 		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || len(*s.Value) > 4000 {

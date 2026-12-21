@@ -14,6 +14,19 @@ test('worker rejects unsafe navigation and extraneous step fields', () => {
   assert.throws(() => parseClaim(claim([{ action: 'click', test_id: 'ok', value: 'extra' }, { action: 'assert_visible', test_id: 'ok' }])), /fields/);
 });
 
+test('form checks distinguish an exact alert message from an invalid control', () => {
+  const alert = { action: 'assert_alert', value: 'Check this field.' };
+  const invalid = { action: 'assert_invalid', locator: { label: 'Email' } };
+  assert.deepEqual(parseClaim(claim([invalid, alert])).run.scenarios[0].steps, [invalid, alert]);
+  for (const step of [
+    { ...alert, value: '   ' }, { ...alert, value: 'x'.repeat(4001) },
+    { ...alert, test_id: 'error' }, { ...alert, locator: invalid.locator },
+    { ...alert, secret_env: 'QA_TEST_PASSWORD' }, { ...alert, path: '/any' },
+    { action: 'assert_invalid' }, { ...invalid, value: 'true' }, { ...invalid, test_id: 'other' },
+    { action: 'assert_path', path: '/login?returnTo=/app' }
+  ]) assert.throws(() => parseClaim(claim([step])));
+});
+
 test('allowed origins must be exact HTTP(S) origins', () => {
   assert.deepEqual([...parseAllowedOrigins('http://127.0.0.1:4174,https://sample.test')], ['http://127.0.0.1:4174', 'https://sample.test']);
   assert.throws(() => parseAllowedOrigins('http://127.0.0.1:4174/path'));

@@ -1,8 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt } from './workspace.ts'
+import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
+test('form assertions keep the actual field and alert when reviewed or edited', async () => {
+  const { validateScenario, defaultStep } = await import('./api.ts')
+  const email = { action: 'assert_invalid', locator: { label: 'Email address' } } as const
+  const message = { ...defaultStep('assert_alert'), value: 'Enter an email address.' }
+  const check = { name: 'Empty email', description: '', expected_outcome: 'Show the email error', approved: true, steps: [email, message] }
+  const saved = validateScenario(check)
+  assert.deepEqual(saved.steps, check.steps)
+  assert.match(stepLabel(saved.steps[0]), /Email address.*invalid/)
+  assert.match(stepLabel(saved.steps[1]), /Enter an email address\./)
+  assert.notEqual(assertionKey(saved.steps), assertionKey([email, { ...message, value: 'Something else' }]))
+  for (const step of [
+    { ...message, value: ' ' }, { ...message, value: '😀'.repeat(1001) }, { ...message, locator: email.locator },
+    { ...message, secret_env: 'QA_TEST_USER' }, { ...email, value: 'x' }, defaultStep('assert_invalid'),
+    { action: 'assert_path', path: '/login?returnTo=/app' }
+  ]) assert.throws(() => validateScenario({ ...check, steps: [step] }))
+})
 test('partial answers preserve their question numbers and ignore empty responses', () => {
   assert.equal(planAnswerPrompt(['', '  ', '\n']), '')
   assert.deepEqual(planAnswerPrompt([' /dashboard ', '', 'Check the heading\nand the balance.']).split('\n').slice(1), [

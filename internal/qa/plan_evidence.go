@@ -108,7 +108,7 @@ func (s *Store) PlanningChecks(ctx context.Context, project Project, request str
 		// from a temporary account is never a reusable project credential.
 		for i, step := range check.Steps {
 			switch step.Action {
-			case "assert_text", "assert_json", "assert_json_number":
+			case "assert_text", "assert_alert", "assert_json", "assert_json_number":
 			default:
 				check.Steps[i].Value = nil
 			}

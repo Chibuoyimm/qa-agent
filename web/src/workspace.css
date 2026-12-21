@@ -166,6 +166,8 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .plan-editor .field-label, .assertion-editor label { display: grid; gap: 5px; font-size: 14px; margin: 10px 0 6px; }
 .plan-editor .field-label:first-child { margin-top: 0; }
 .plan-editor textarea, .assertion-editor input { width: 100%; }
+.plan-editor textarea { field-sizing: content; min-height: 4.5em; max-height: 16em; }
+.assertion-editor input[aria-invalid="true"] { border-color: #b63528; }
 .plan-editor details, .request-preview, .assertion-editor, .revised-confirmation { margin: 12px 0; font-size: 14px; }
 .plan-editor details:last-child { margin-bottom: 0; }
 .review-plan :is(input,button,select,textarea,summary) { scroll-margin-top: 80px; }

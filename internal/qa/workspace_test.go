@@ -272,6 +272,37 @@ func TestOutcomeEditCannotApproveUnchangedAssertions(t *testing.T) {
 	}
 }
 
+func TestPlanningKeepsAlertExpectationsWithoutReusingFormInput(t *testing.T) {
+	store, _ := testStore(t)
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Sign in", BaseURL: "http://localhost:4174"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, message := "invalid-example", "Please enter a valid email."
+	_, err = store.CreateScenario(ctx, project.ID, qa.ScenarioInput{
+		Name: "Sign in rejects a malformed email", ExpectedOutcome: "The email error appears", Approved: true,
+		Steps: []qa.Step{
+			{Action: "navigate", Path: "/login"},
+			{Action: "fill", TestID: "email", Value: &input},
+			{Action: "click", TestID: "submit"},
+			{Action: "assert_invalid", TestID: "email"},
+			{Action: "assert_alert", Value: &message},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := store.PlanningChecks(ctx, project, "test sign in")
+	if err != nil || len(prior) != 1 || len(prior[0].Steps) != 5 {
+		t.Fatalf("missing prior sign-in check: %v", err)
+	}
+	steps := prior[0].Steps
+	if steps[1].Value != nil || steps[3].TestID != "email" || steps[4].Value == nil || *steps[4].Value != message {
+		t.Fatal("planning should retain the field and alert expectation and omit private inputs")
+	}
+}
+
 func TestVerifiedAccessRequiresSuccessfulScopedDiscovery(t *testing.T) {
 	store, _ := testStore(t)
 	ctx := context.Background()

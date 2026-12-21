@@ -23,6 +23,39 @@ func TestScenarioValidation(t *testing.T) {
 	}
 }
 
+func TestFormAssertions(t *testing.T) {
+	message, blank := "Enter a valid email.", "   "
+	email := &ElementLocator{Label: "Email"}
+	check := func(step Step) error {
+		_, err := ValidateScenario(ScenarioInput{Name: "Invalid email", ExpectedOutcome: "Email rejected", Approved: true, Steps: []Step{step}})
+		return err
+	}
+	for _, step := range []Step{
+		{Action: "assert_invalid", Locator: email},
+		{Action: "assert_invalid", TestID: "email"},
+		{Action: "assert_alert", Value: &message},
+	} {
+		if err := check(step); err != nil {
+			t.Errorf("rejected %s: %v", step.Action, err)
+		}
+	}
+	for _, step := range []Step{
+		{Action: "assert_invalid"},
+		{Action: "assert_invalid", Locator: email, Value: &message},
+		{Action: "assert_invalid", Locator: email, TestID: "email"},
+		{Action: "assert_alert"},
+		{Action: "assert_alert", Value: &blank},
+		{Action: "assert_alert", Value: &message, Locator: email},
+		{Action: "assert_alert", Value: &message, SecretEnv: &message},
+		{Action: "assert_alert", Value: &message, Path: "/login"},
+		{Action: "assert_path", Path: "/login?next=/app"},
+	} {
+		if err := check(step); err == nil {
+			t.Errorf("accepted invalid step %+v", step)
+		}
+	}
+}
+
 func TestResultPrecedenceAndArtifacts(t *testing.T) {
 	scenarios := []Scenario{{ID: "one"}, {ID: "two"}}
 	results := []ScenarioResult{{ScenarioID: "one", Status: "failed"}, {ScenarioID: "two", Status: "blocked"}}

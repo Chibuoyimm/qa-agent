@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -159,7 +159,8 @@ export const defaultStep = (action: StepAction): Step => {
     case 'fill': return { action, test_id: '', value: '' }
     case 'click': return { action, test_id: '' }
     case 'assert_text': return { action, test_id: '', value: '' }
-    case 'assert_visible': case 'assert_absent': return { action, test_id: '' }
+    case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
+    case 'assert_alert': return { action, value: '' }
     case 'phase': case 'use_actor': case 'prepare_fixture': case 'cleanup_fixture': return { action, value: '' }
     case 'assert_path': return { action, path: '/' }
     case 'capture_id': return { action, path: '/', save_as: '' }
@@ -361,6 +362,11 @@ export function validateJourneyBindings(steps: Step[]) {
  if(steps.length>50&&!steps.some(s=>['phase','use_actor','prepare_fixture'].includes(s.action)))throw new Error('Ordinary checks support up to fifty steps.')
 }
 
+export function validAlertMessage(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && new TextEncoder().encode(value).length <= 4000 &&
+    !/[\x00-\x08\x0a-\x1f]/.test(value)
+}
+
 export function validateScenario(input: unknown): ScenarioInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Each scenario must be a JSON object.')
   const data = input as Record<string, unknown>
@@ -376,8 +382,14 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
     if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_path'].includes(String(action))) return validateJourneyStep(step)
+    if (action === 'assert_alert') {
+      if (Object.keys(step).some(key => key !== 'action' && key !== 'value') || !validAlertMessage(step.value)) {
+        throw new Error(`Step ${index + 1} needs only the exact alert message on one line (up to 4,000 bytes).`)
+      }
+      return { action, value: step.value }
+    }
     const fields = action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
     const extraField = Object.keys(step).find(key => !fields.includes(key))
     if (extraField) throw new Error(`Step ${index + 1}: remove “${extraField}” for ${action}.`)

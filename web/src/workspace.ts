@@ -83,6 +83,8 @@ export function stepLabel(step: Step): string {
     case 'capture_json': return `Save ${step.json_pointer} as ${step.save_as}`
     case 'assert_json': case 'assert_json_number': return `Check saved ${step.json_pointer} equals ${step.value_ref ? `the saved ${step.value_ref}` : step.value}`
     case 'assert_path': return `Check that the page is ${step.path}`
+    case 'assert_invalid': return `Check that the form flags ${target} as invalid`
+    case 'assert_alert': return `Check for the alert “${step.value}”`
     case 'assert_absent': return `Check that ${target} is absent`
     case 'select_option': return `Choose ${step.value} in ${target}`
     case 'navigate': return `Open ${step.path}`

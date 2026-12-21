@@ -4,7 +4,7 @@ export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox',
 export type ElementLocator = { within_dialog?: string; role?: typeof locatorRoles[number]; name?: string; label?: string };
 
 export type Step = {
-  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number';
+  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number';
   save_as?: string;
   json_pointer?: string;
   value_ref?: string;
@@ -71,7 +71,7 @@ export function parseScenario(candidate: unknown): Scenario {
     throw new Error('Invalid scenario snapshot');
   }
   const steps: Step[] = candidate.steps.map((step) => {
-    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number'].includes(String(step.action))) {
+    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_alert', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number'].includes(String(step.action))) {
       throw new Error('Invalid step snapshot');
     }
     const action = step.action as Step['action'];
@@ -79,6 +79,13 @@ export function parseScenario(candidate: unknown): Scenario {
     if (action === 'navigate') {
       if (!onlyFields(step, ['action', 'path']) || typeof step.path !== 'string' || step.path.length > 2048 || !step.path.startsWith('/') || step.path.startsWith('//') || /[?#\\]/.test(step.path) || step.path.includes('..') || new URL(step.path, 'http://example.test').origin !== 'http://example.test') throw new Error('Invalid navigation path');
       return { action, path: step.path };
+    }
+    if (action === 'assert_alert') {
+      if (!onlyFields(step, ['action', 'value']) || typeof step.value !== 'string' || !step.value.trim() ||
+          Buffer.byteLength(step.value) > 4000 || /[\x00-\x08\x0a-\x1f]/.test(step.value)) {
+        throw new Error('An alert check requires only the exact message');
+      }
+      return { action, value: step.value };
     }
     let target: Pick<Step, 'test_id' | 'locator'>;
     if (step.locator != null) {

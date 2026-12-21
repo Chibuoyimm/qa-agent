@@ -15,7 +15,7 @@ import {
   type ExecutionStepResult,
   type Artifact
 } from './contract.js';
-import { stepLocator } from './locator.js';
+import { alertMessage, stepLocator } from './locator.js';
 import { RunFixture, type FixtureProfile } from './fixtures.js';
 
 const TIMEOUT = 8000;
@@ -152,11 +152,12 @@ export async function executeJourney(
     while (Date.now() < deadline) {
       combined.throwIfAborted();
       const current = new URL(page.url());
-      if (current.origin === base.origin && !current.search && !current.hash) {
-        if (!capture && current.pathname === target) return;
+      // A redirect can carry a return destination. Only the pathname is
+      // asserted. Capturing a new record still requires a bare, unambiguous URL.
+      if (!capture && current.origin === base.origin && current.pathname === target) return;
+      if (capture && current.origin === base.origin && !current.search && !current.hash) {
         const id = current.pathname.slice(target.length);
         if (
-          capture &&
           current.pathname.startsWith(target) &&
           current.href !== precedingURLs.get(actor) &&
           identifier.test(id)
@@ -295,19 +296,36 @@ export async function executeJourney(
               throw new Failed('A forbidden control remained visible');
             }
             break;
+          case 'assert_invalid': {
+            const invalid = page.locator('input:invalid, select:invalid, textarea:invalid, [aria-invalid="true" i]');
+            try {
+              await target!.waitFor({ state: 'visible', timeout: TIMEOUT });
+              await target!.and(invalid).waitFor({ state: 'visible', timeout: TIMEOUT });
+            } catch {
+              throw new Failed('The field was not visibly marked invalid');
+            }
+            break;
+          }
+          case 'assert_alert':
           case 'assert_text': {
-            let observed = '';
+            const alert = step.action === 'assert_alert';
+            const subject = alert ? alertMessage(page, step.value!) : target!;
+            // Text selectors also see hidden descendants. Require the rendered
+            // text to match, retaining the alert selector's whitespace rules.
+            const text = (value: string) => alert ? value.replace(/\s+/g, ' ').trim() : value;
+            const expected = text(step.value!);
+            let matched = false;
             const deadline = Date.now() + TIMEOUT;
             while (Date.now() < deadline) {
               combined.throwIfAborted();
               try {
-                observed = await target!.innerText({ timeout: 500 });
-                if (observed === step.value) break;
+                matched = text(await subject.innerText({ timeout: 500 })) === expected;
+                if (matched) break;
               } catch {}
               await page.waitForTimeout(100);
             }
-            if (observed !== step.value)
-              throw new Failed('Text did not match the approved expected value');
+            if (!matched)
+              throw new Failed(alert ? 'Expected one visible alert with the exact message' : 'Text did not match the approved expected value');
             break;
           }
           case 'capture_json': {

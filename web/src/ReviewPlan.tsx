@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Pencil, Play, SlidersHorizontal } from 'lucide-react'
 import ScenarioEditor from './ScenarioEditor'
-import { api, newRequestID, validateScenario, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
+import { api, newRequestID, validAlertMessage, validateScenario, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
 import { assertionKey, assertionSummary, checkCount, errorText, journeyStages, journeySummary, requiresPlanRevision, scenarioInput, stepLabel, targetLabel } from './workspace'
 
 export type PlanRunSettings = { target: string; mode: Run['mode'] }
@@ -35,6 +35,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
   })
   const [reviewed, setReviewed] = useState(false)
   const needsRevision = selected.some(i => unresolved.includes(i) || requiresPlanRevision(turn.proposal!.scenarios[i], drafts[i]))
+  const invalidAlert = selected.find(i => drafts[i].steps.some(step => step.action === 'assert_alert' && !validAlertMessage(step.value)))
   const edited = selected.some(i => JSON.stringify(scenarioInput(turn.proposal!.scenarios[i])) !== JSON.stringify(drafts[i]))
   useEffect(() => setReviewed(false), [drafts, selected])
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -104,8 +105,11 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
 
   function renderAssertion(draft: ScenarioInput, index: number, stepIndex: number) {
     const step = draft.steps[stepIndex]
-    if (step.action === 'assert_text') return <label key={stepIndex}>Exact text for {step.test_id || targetLabel(step)}
-      <input value={step.value ?? ''} disabled={saving} onChange={event => editAssertion(index, stepIndex, event.target.value)} />
+    if (step.action === 'assert_text' || step.action === 'assert_alert') return <label key={stepIndex}>
+      {step.action === 'assert_alert' ? 'Expected alert message' : `Exact text for ${step.test_id || targetLabel(step)}`}
+      <input value={step.value ?? ''} disabled={saving}
+        aria-invalid={step.action === 'assert_alert' && !validAlertMessage(step.value)}
+        onChange={event => editAssertion(index, stepIndex, event.target.value)} />
     </label>
     return step.action.startsWith('assert_') ? <p key={stepIndex}>{stepLabel(step)}</p> : null
   }
@@ -114,7 +118,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
   const runLabel = completeJourney ? 'journey' : checkCount(count)
   const actionLabel = approval ? `Run ${runLabel} again` : `Approve & run ${runLabel}`
   const locked = busy || saving
-  const blocked = !approval && (!count || needsRevision || (edited && !reviewed))
+  const blocked = !approval && (!count || needsRevision || invalidAlert !== undefined || (edited && !reviewed))
   const policyLabel = settings.mode === 'blocking' ? 'Block release on failure' : 'Report findings'
 
   return <section className="review-plan" id={`review-${turn.id}`} tabIndex={-1} aria-label={approval ? 'Approved plan' : 'Review the plan'}>
@@ -145,7 +149,10 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
       {targetsError && <p role="alert">{targetsError}</p>}
     </div>}
     {error && <div className="error-banner" role="alert">{error}</div>}
-    {edited && !approval && !needsRevision && <label className="revised-confirmation">
+    {!approval && invalidAlert !== undefined && <p className="plan-revision" role="status">
+      Enter the exact alert message for check {invalidAlert + 1} on one line before approving.
+    </p>}
+    {edited && !approval && !needsRevision && invalidAlert === undefined && <label className="revised-confirmation">
       <input type="checkbox" checked={reviewed} disabled={locked} onChange={event => setReviewed(event.target.checked)} />
       I reviewed the updated outcomes and browser assertions.
     </label>}
