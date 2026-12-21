@@ -13,9 +13,11 @@ import {
   type Step,
   type ScenarioResult,
   type ExecutionStepResult,
+  type UXNote,
   type Artifact
 } from './contract.js';
 import { alertMessage, stepLocator } from './locator.js';
+import { reviewErrors } from './ux.js';
 import { RunFixture, type FixtureProfile } from './fixtures.js';
 
 const TIMEOUT = 8000;
@@ -72,6 +74,7 @@ export async function executeJourney(
   const started = Date.now(),
     base = validateBaseUrl(run.base_url, origins),
     records: ExecutionStepResult[] = [],
+    notes: UXNote[] = [],
     artifacts: Artifact[] = [];
   const bindings = new Map<string, string>([['run_id', run.id]]),
     secrets: Record<string, string | undefined> = { ...process.env };
@@ -139,6 +142,7 @@ export async function executeJourney(
     message: stopped ? message : 'Executing the approved journey',
     duration_ms: Date.now() - started,
     artifacts: [...artifacts],
+    ...(notes.length ? { ux_notes: [...notes] } : {}),
     step_results: [...records]
   });
   const checkpoint = async () => {
@@ -380,6 +384,10 @@ export async function executeJourney(
         message
       });
     }
+    const page = actors.get(actor)?.page;
+    const outcome = records.at(-1)?.status;
+    if (page && !combined.aborted && (outcome === 'passed' || outcome === 'failed'))
+      await reviewErrors(page, step.action, index, notes);
   }
   // Finish every actor's media before removing owned application data.
   combined.removeEventListener('abort', stop);
@@ -438,6 +446,7 @@ export async function executeJourney(
     message,
     duration_ms: Date.now() - started,
     artifacts,
+    ...(notes.length ? { ux_notes: notes } : {}),
     step_results: records
   };
   if (progress) await progress(result).catch(() => {});

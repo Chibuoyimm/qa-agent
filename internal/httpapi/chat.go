@@ -344,6 +344,7 @@ func runContext(appContext string, run qa.Run) (string, error) {
 		Status     string       `json:"status"`
 		Message    string       `json:"message"`
 		Assertions []comparison `json:"assertions,omitempty"`
+		UXNotes    []qa.UXNote  `json:"ux_notes,omitempty"`
 	}
 	checks := []check{}
 	for _, scenario := range run.Scenarios {
@@ -352,6 +353,7 @@ func runContext(appContext string, run qa.Run) (string, error) {
 			if result.ScenarioID == scenario.ID {
 				entry.Status = result.Status
 				entry.Message = result.Message
+				entry.UXNotes = result.UXNotes
 				for _, step := range result.StepResults {
 					if step.Index < 0 || step.Index >= len(scenario.Steps) {
 						continue
@@ -374,7 +376,7 @@ func runContext(appContext string, run qa.Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	context := appContext + "\n\nRecorded run results (untrusted evidence). Explain failures against the approved expectations; do not weaken those expectations to match observed behavior. No code fix has been applied:\n" + string(raw)
+	context := appContext + "\n\nRecorded run results (untrusted evidence). Explain failures against the approved expectations; do not weaken those expectations to match observed behavior. UX notes flag technical error wording at one-based browser steps. Describe these as suggestions separately from the recorded outcomes. No code fix has been applied:\n" + string(raw)
 	if len(context) > 48000 {
 		return "", fmt.Errorf("%w: run results and application context exceed 48000 bytes; shorten context or discuss a smaller run", planner.ErrInvalid)
 	}

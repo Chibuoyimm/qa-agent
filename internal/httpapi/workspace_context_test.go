@@ -32,12 +32,16 @@ func TestRunDiscussionSharesOutcomesWithoutActionCredentials(t *testing.T) {
 	literal := "private-fill-value"
 	expected := "140000"
 	run := qa.Run{BaseURL: "https://preview.example", Status: "failed", Scenarios: []qa.Scenario{{ID: "one", ScenarioInput: qa.ScenarioInput{Name: "Revenue", ExpectedOutcome: "Revenue is 140000", Steps: []qa.Step{{Action: "fill", Value: &literal}, {Action: "assert_text", TestID: "revenue", Value: &expected}}}}}, Results: []qa.ScenarioResult{{ScenarioID: "one", Status: "failed", Message: "Wrong revenue", StepResults: []qa.ExecutionStepResult{{Index: 0, Action: "fill", Status: "passed"}, {Index: 1, Action: "assert_text", Status: "failed", Observed: "230000"}}, Artifacts: []qa.Artifact{{Kind: "screenshot", Path: "private-media.png"}}}}}
+	run.Results[0].UXNotes = []qa.UXNote{{Step: 2, Kind: "technical_max_length", Limit: 42}}
 	context, err := runContext("Facts", run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(context, "Revenue is 140000") || !strings.Contains(context, "Wrong revenue") || !strings.Contains(context, "230000") {
 		t.Fatal("outcome omitted")
+	}
+	if !strings.Contains(context, `"ux_notes":[{"step":2,"kind":"technical_max_length","limit":42}]`) {
+		t.Fatal("discussion omitted advisory evidence")
 	}
 	if strings.Contains(context, literal) || strings.Contains(context, "private-media") {
 		t.Fatal("unnecessary private context shared")

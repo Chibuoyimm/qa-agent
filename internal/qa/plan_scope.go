@@ -191,11 +191,13 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 	lines := []string{fmt.Sprintf("Recorded result on %s · %s · %s", run.BaseURL, run.Status, run.CreatedAt.In(time.FixedZone("WAT", 3600)).Format("2 Jan 2006, 15:04 MST"))}
 	for _, sc := range run.Scenarios {
 		label := "No completed result"
+		var notes []UXNote
 		for _, r := range run.Results {
 			if r.ScenarioID != sc.ID {
 				continue
 			}
 			label = r.Status
+			notes = r.UXNotes
 			if r.Status == "failed" || r.Status == "error" || r.Status == "blocked" {
 				label += " · " + r.Message
 				for _, step := range r.StepResults {
@@ -208,6 +210,9 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 			break
 		}
 		lines = append(lines, sc.Name+" — "+label+". Expected outcome · "+sc.ExpectedOutcome)
+		for _, note := range notes {
+			lines = append(lines, fmt.Sprintf("UX note · Step %d · %s", note.Step, note.summary()))
+		}
 	}
 	for _, scope := range run.Scopes {
 		if scope.UnknownSelection {

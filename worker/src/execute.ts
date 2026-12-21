@@ -5,7 +5,8 @@ import { openGuardedPage } from './browser-context.js';
 import { executeJourney } from './journey.js';
 import type { FixtureProfile } from './fixtures.js';
 import { stepLocator } from './locator.js';
-import { safePart, validateBaseUrl, type Artifact, type Run, type Scenario, type ScenarioResult, type ExecutionStepResult, type Step } from './contract.js';
+import { reviewErrors } from './ux.js';
+import { safePart, validateBaseUrl, type Artifact, type Run, type Scenario, type ScenarioResult, type ExecutionStepResult, type Step, type UXNote } from './contract.js';
 
 const STEP_TIMEOUT_MS = 8000;
 const SCENARIO_TIMEOUT_MS = 60000;
@@ -35,7 +36,7 @@ async function assertText(page: Page, step: Step, expected: string): Promise<voi
   throw new AssertionFailure('Text did not match the approved expected value', observed.slice(0, 1000));
 }
 
-export async function executeSteps(page: Page, scenario: Scenario, base: URL, signal: AbortSignal, results: ExecutionStepResult[] = []): Promise<void> {
+export async function executeSteps(page: Page, scenario: Scenario, base: URL, signal: AbortSignal, results: ExecutionStepResult[] = [], notes?: UXNote[]): Promise<void> {
   for (const [index, step] of scenario.steps.entries()) {
     const started = Date.now();
     try {
@@ -70,6 +71,11 @@ export async function executeSteps(page: Page, scenario: Scenario, base: URL, si
         message: error instanceof AssertionFailure ? error.message : error instanceof MissingSecret ? 'Test access is unavailable' : 'Browser action could not complete',
         ...(error instanceof AssertionFailure && error.observed ? { observed: error.observed } : {}) });
       throw error;
+    } finally {
+      // Discovery can reuse these steps for access without collecting run evidence.
+      const status = results.at(-1)?.status;
+      if (notes && !signal.aborted && (status === 'passed' || status === 'failed'))
+        await reviewErrors(page, step.action, index, notes);
     }
   }
 }
@@ -79,6 +85,7 @@ export async function executeScenario(browser: Browser, run: Run, scenario: Scen
   const started = Date.now();
   const artifacts: Artifact[] = [];
   const stepResults: ExecutionStepResult[] = [];
+  const notes: UXNote[] = [];
   const base = validateBaseUrl(run.base_url, allowedOrigins);
   if (scenario.steps.some(step => step.secret_env && !process.env[step.secret_env])) {
     return { scenario_id: scenario.id, status: 'blocked', message: 'A referenced QA_TEST_ secret is unavailable', duration_ms: Date.now() - started, artifacts };
@@ -101,7 +108,7 @@ export async function executeScenario(browser: Browser, run: Run, scenario: Scen
     });
     context = guarded.context;
     page = guarded.page;
-    await executeSteps(page, scenario, base, combined, stepResults);
+    await executeSteps(page, scenario, base, combined, stepResults, notes);
     if (guarded.violation()) throw new Error(guarded.violation());
   } catch (error) {
     if (guarded?.violation()) {
@@ -135,7 +142,8 @@ export async function executeScenario(browser: Browser, run: Run, scenario: Scen
     }
   }
   if (guarded?.violation()) { status = 'error'; message = guarded.violation(); }
-  return { scenario_id: scenario.id, status, message, duration_ms: Date.now() - started, artifacts, step_results: stepResults };
+  return { scenario_id: scenario.id, status, message, duration_ms: Date.now() - started, artifacts, step_results: stepResults,
+    ...(notes.length ? { ux_notes: notes } : {}) };
 }
 
 export function errorResult(scenario: Scenario, message: string): ScenarioResult {

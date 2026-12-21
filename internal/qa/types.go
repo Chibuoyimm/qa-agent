@@ -130,6 +130,7 @@ type ExecutionStepResult struct {
 
 type ScenarioResult struct {
 	StepResults []ExecutionStepResult `json:"step_results,omitempty"`
+	UXNotes     []UXNote              `json:"ux_notes,omitempty"`
 	ScenarioID  string                `json:"scenario_id"`
 	Status      string                `json:"status"`
 	Message     string                `json:"message"`
@@ -343,6 +344,9 @@ func validateResults(scenarios []Scenario, results []ScenarioResult, progress bo
 			if step.Status != "passed" {
 				stopped = true
 			}
+		}
+		if err := validateUXNotes(result.UXNotes, result.StepResults); err != nil {
+			return "", err
 		}
 		if len(result.Message) > 4000 || result.DurationMS < 0 || result.DurationMS > 3_600_000 || len(result.Artifacts) > 20 {
 			return "", fmt.Errorf("%w: result message, duration, or artifacts exceed limits", ErrInvalid)

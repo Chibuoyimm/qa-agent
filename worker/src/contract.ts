@@ -21,8 +21,14 @@ export type ExecutionStepResult = {
   index: number; action: Step['action']; status: 'passed' | 'failed' | 'blocked' | 'error' | 'not_run';
   duration_ms: number; message?: string; observed?: string;
 };
+// One-based step number, plus only facts safe to keep from the rendered message.
+export type UXNote = { step: number } & (
+  | { kind: 'technical_max_length' | 'technical_min_length'; limit: number }
+  | { kind: 'technical_type' | 'exception' | 'raw_error'; limit?: never }
+);
 export type ScenarioResult = {
   step_results?: ExecutionStepResult[];
+  ux_notes?: UXNote[];
   scenario_id: string;
   status: 'passed' | 'failed' | 'blocked' | 'error' | 'running';
   message: string;
