@@ -120,13 +120,15 @@ try {
   await checkLayout('options');
   await scope.selectOption({label:'Focused checks'});
   assert.equal(await data.count(),0);
-  assert.equal(await page.locator('.ai-consent input').isChecked(),false,'Scope changes reset consent');
+  assert.equal(await page.locator('.ai-consent input').count(),0,'Focused checks send on submit without a checkbox');
+  assert.ok(await draft.isEnabled());
   await scope.selectOption({label:'Complete journey'});
   await data.waitFor();
   await scope.selectOption({label:'Whole app'});
   await options.click();
   await consent.waitFor();
   assert.equal(await consent.isChecked(),false);
+  assert.ok(await draft.isDisabled(), 'Returning to whole-app discovery needs a new source confirmation');
   await consent.check();
   await draft.click();
   const review = page.getByRole('region',{name:'Whole-app coverage'});

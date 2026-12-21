@@ -156,13 +156,16 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await page.getByRole('textbox',{name:/^Application context/}).filter({visible:true}).fill(retainedContext);
   await page.getByRole('textbox',{name:'Your message',exact:true}).fill('Test revenue reporting');
   const sourceBrowser = page.locator('.repository-browser:visible').filter({has:page.getByRole('heading',{name:'Saved snapshots'})});
-  const sourceConsent = page.getByRole('checkbox', { name: /I (agree to send|have reviewed)/ });
+  const sharing = page.getByRole('checkbox', {name: /I agree to send this message/});
+  const draft = page.getByRole('button', {name: 'Draft plan', exact: true});
+  assert.equal(await sharing.count(), 0);
+  assert.equal(await page.getByText('What will be shared?', {exact: true}).count(), 0);
+  assert.ok(await draft.isEnabled());
   for (const source of planSources) {
     const card = sourceBrowser.locator('article').filter({has:page.getByRole('heading', {name:source.repository, exact:true})});
     await card.getByRole('button', {name:'Review files'}).click();
-    await sourceConsent.check();
     await card.getByRole('button', {name:'Use this reviewed snapshot'}).click();
-    assert.equal(await sourceConsent.isChecked(), false, 'Selecting a source requires fresh consent');
+    assert.equal(await sharing.count(), 0);
     await card.getByRole('button', {name:'Hide files'}).click();
   }
   await sourceBrowser.getByText('4 snapshots selected', {exact:true}).waitFor();
@@ -172,8 +175,8 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await sourceBrowser.getByText('3 snapshots selected', {exact:true}).waitFor();
   await paymentsCard.getByRole('button',{name:'Review files'}).click();
   await paymentsCard.getByRole('button',{name:'Use this reviewed snapshot'}).click();
-  await page.getByRole('checkbox',{name:/I agree to send this message/}).check();
-  await page.getByRole('button',{name:'Draft plan',exact:true}).click();
+  assert.equal(calls, 0, 'Editing text and reviewing sources do not submit the draft');
+  await draft.click();
   await page.getByRole('button',{name:'Review and retry',exact:true}).waitFor({timeout:90000});
   const failedTaskID=new URLSearchParams(page.url().split('?')[1]).get('task');
   assert.equal((await api(`/api/projects/${app.id}/tasks/${failedTaskID}/chat`)).turns.at(-1).failure.code,'incomplete_response');
@@ -185,19 +188,20 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await page.getByRole('button',{name:'Review and retry',exact:true}).click();
   assert.equal(calls,1,'Reviewing a failed request does not automatically call a model');
   assert.equal(await page.getByRole('textbox',{name:'Your message',exact:true}).inputValue(),'Test revenue reporting');
-  assert.equal(await page.getByRole('checkbox',{name:/I agree to send this message/}).isChecked(),false,'Retry requires fresh consent');
+  assert.ok(await draft.isDisabled(), 'The one-time key has not been entered again');
   await page.locator('.chat-source-settings:visible > summary').click();
   assert.equal(await page.getByRole('textbox',{name:/^Application context/}).filter({visible:true}).inputValue(),retainedContext,'Browser-saved context survives failure and reload');
   await page.locator('.composer-options:visible > summary').click();
   assert.equal(await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).inputValue(),'','Provider keys must not be restored');
   await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).fill('workspace-transient-key');
-  await page.getByRole('checkbox',{name:/I agree to send this message/}).check();
-  await page.getByRole('button',{name:'Draft plan',exact:true}).click();
+  await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).press('Enter');
+  assert.ok(await draft.isEnabled(), 'Enter in a settings field does not submit the request');
+  await draft.click();
   await page.getByText('What is the approved revenue?',{exact:true}).waitFor({timeout:90000});
   await page.getByRole('textbox',{name:'Your message',exact:true}).fill('Paid 150000 less 10000 refunded equals 140000. Cancelled 90000 contributes nothing. Also check the order count and refund classification.');
   await page.getByLabel('OpenAI API key',{exact:true}).filter({visible:true}).fill('workspace-transient-key');
-  await page.getByRole('checkbox',{name:/I agree to send this message/}).check();
-  await page.getByRole('button',{name:'Draft plan',exact:true}).click();
+  assert.equal(await sharing.count(), 0);
+  await draft.click();
   await page.getByRole('heading',{name:'3 checks selected',exact:true}).waitFor();
   const plan = page.getByRole('region',{name:'Review the plan',exact:true});
   assert.equal(await page.getByRole('complementary',{name:'Recent requests'}).isVisible(),false,'Opening a plan gives the review the full width');
@@ -307,27 +311,21 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   assert.equal(saved.approvals.length,1);
   assert.equal(saved.approvals[0].scenario_ids.length,2);
   assert.equal(calls,3,'Only explicit drafting requests call a model; run, review, recheck and reload do not');
-  const sharing = page.getByRole('checkbox', {name: /I agree to send this message/});
-  const draft = page.getByRole('button', {name: 'Draft plan', exact: true});
   const key = page.getByLabel('OpenAI API key', {exact: true}).filter({visible: true});
   await page.getByRole('textbox', {name: 'Your message', exact: true}).fill('Explain this revenue result.');
   if (!await key.isVisible()) await page.locator('.composer-options:visible > summary').click();
   await key.fill('workspace-transient-key');
-  await sharing.check();
   assert.ok(await draft.isEnabled());
   // Attach one run, then replace it with another from the very same request.
   for (const run of [first, next]) {
     await page.goto(new URL(`#/results?project=${app.id}&task=${taskID}&run=${run.id}`, page.url()).href);
     await page.getByRole('button', {name: 'Discuss these results in Test'}).click();
     await page.getByRole('button', {name: 'Remove run context'}).waitFor();
-    assert.equal(await sharing.isChecked(), false, 'Each new attachment needs fresh consent');
-    assert.ok(await draft.isDisabled());
-    await sharing.check();
+    assert.equal(await sharing.count(), 0);
     assert.ok(await draft.isEnabled());
   }
   await page.getByRole('button', {name: 'Remove run context'}).click();
-  assert.equal(await sharing.isChecked(), false, 'Removing the attachment also clears consent');
-  assert.ok(await draft.isDisabled());
+  assert.ok(await draft.isEnabled());
   assert.equal(calls, 3, 'Changing attachments never sends a model request');
   await page.getByRole('button',{name:'Coverage',exact:true}).click();
   const draftText='Check the refund window after cancellation';
@@ -340,11 +338,11 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await draft.click();
   assert.ok(await message.evaluate(el=>el===document.activeElement),'An empty draft moves focus to the missing request');
   await message.fill(draftText);
-  await sharing.check();
+  assert.ok(await pickModel.isVisible(), 'The model stays next to the draft action after typing');
   await pickModel.click();
   assert.ok(await model.evaluate(el=>el===document.activeElement),'The shortcut opens the model field directly');
   await model.selectOption('other-fixture');
-  assert.equal(await sharing.isChecked(),false,'Review sharing again when changing models');
+  assert.equal(await sharing.count(),0);
   assert.equal(await message.inputValue(),draftText,'Changing models preserves the request');
   await page.locator('.composer-options:visible > summary').click();
   await page.getByRole('button',{name:'Change model, other-fixture',exact:true}).waitFor();

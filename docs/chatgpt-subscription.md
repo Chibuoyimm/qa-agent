@@ -18,7 +18,7 @@ Credentials default to the operating system's user configuration directory, unde
 
 Open **Settings → AI connections**, choose **ChatGPT subscription**, and click **Continue with ChatGPT**. Finish authentication and authorize ChatGPT plan usage in the browser tab. The callback listener is bound to `127.0.0.1` on a temporary port and expires after ten minutes. The QA panel checks completion and loads models available to the connected account. A successful identity login without plan permission cannot generate proposals. If Chrome blocks the local return page, return to the QA panel: its connected status and loaded model list confirm whether the callback actually completed. Do not bypass a browser security warning.
 
-Select the account and model, review the application context and any selected source snapshots or discovery observations, then consent and send a message in Test. Each request is pinned to the selected account. Changing the account or model clears consent and old drafts. Returned scenarios remain unapproved; review their business expectations before saving and approving them.
+Select the account and model, review any attached context, then choose **Draft plan** in Test. Each request uses the selected account. Switching accounts or models preserves the text without sending it. Review the proposed checks before approving them.
 
 Use **Manage usage** to open [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage). A quota or permission failure produces an error. The app does not automatically switch to a paid API key or another provider.
 

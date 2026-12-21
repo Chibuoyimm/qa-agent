@@ -113,10 +113,9 @@ details summary::marker { color: #7c7897; }
 .revised-confirmation, .exploration-options .inline-check { display: flex; align-items: flex-start; gap: 9px; line-height: 1.55; }
 .revised-confirmation input { margin: 2px 0 0; }
 .journey-controls select { display: block; width: 100%; margin-top: 7px; }
-.journey-controls p, .sharing-details p { font-size: 14px; color: var(--secondary); }
+.journey-controls p { font-size: 14px; color: var(--secondary); }
 .chat-composer .ai-consent { font-size: 14px; color: var(--secondary); line-height: 1.6; margin: 14px 0 6px; }
 .ai-consent input { margin-top: 2px; }
-.sharing-details { margin: 4px 0 15px 26px; font-size: 13px; color: var(--secondary); }
 summary { cursor: pointer; overflow-wrap: anywhere; }
 .chat-composer .ai-form-grid { grid-template-columns: minmax(0, 1fr); }
 .chat-composer .ai-settings { padding: 16px; }

@@ -118,7 +118,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const loginPending = chatgpt?.login?.status === 'pending'
 
 
-  // Sharing permission applies to the request and the exact report on screen.
+  // A repository or setup confirmation only covers the current draft and destination.
   useLayoutEffect(() => { setConsent(false) }, [conversation?.draftKey, conversation?.runContextId, model, provider, selectedProfileId, credentialMode])
 
   useLayoutEffect(() => {
@@ -276,7 +276,6 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const chosenModelAvailable = credentialMode === 'opencode' ? Boolean(openCode?.models.some(item => item.id === model)) : credentialMode === 'chatgpt' ? chatgptModels.some(item => item.slug === model) : Boolean(selectedProvider?.models.includes(model))
   const credentialReady = credentialMode === 'opencode' ? Boolean(openCode?.connected && !openCodeBusy) : credentialMode === 'chatgpt' ? Boolean(selectedProfile?.connected && selectedProfile.sharing && selectedProfileId && chatgpt?.active_profile_id === selectedProfileId && !chatgptModelsLoading) : credentialMode === 'managed' ? Boolean(selectedProvider?.managed_available) : Boolean(selectedProvider?.byok_available && providerKey.trim())
   const modelReady = configured && !chatgptBusy && !openCodeBusy && (credentialMode !== 'chatgpt' || !loginPending) && chosenModelAvailable && credentialReady
-  const canDraft = modelReady && !generating && Boolean(signInSearch?.sources.length || (prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId) && consent))
   useEffect(() => { onReady?.(configured && chosenModelAvailable && credentialMode === 'byok' ? 'per_request' : configured && credentialReady && chosenModelAvailable ? 'ready' : 'unavailable') }, [onReady, configured, credentialMode, credentialReady, chosenModelAvailable])
   useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setPrompt(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
   const reference = conversation?.saveJourney ? saveJourneyReference(prompt) : null
@@ -285,6 +284,11 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const replyingToSetup = Boolean(question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && reference===null && !clarify && !resultQuestion(prompt) && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
   const reviewOnly=Boolean(conversation?.reviewOnly || (replyingToSetup && question?.reviewOnly))
   const resolving = reviewOnly || setupReference !== null || replyingToSetup
+  // For ordinary messages, the user sends the selected context by submitting the draft.
+  const needsConfirmation = !signInSearch && (!conversation || wholeApp || resolving)
+  const canDraft = modelReady && (!needsConfirmation || consent) && Boolean(
+    signInSearch?.sources.length || (prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId))
+  )
   const [sources,setSources]=useState<ProjectSource[]|null>(null)
   const [sourceError,setSourceError]=useState('')
   const inspecting=Boolean(conversation?.taskContext && (wholeApp || resolving || clarify))
@@ -484,7 +488,6 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     if (!chosenModelAvailable) { setRequestError('Choose an available model.'); return }
     if (!signInSearch && (!prompt.trim() || prompt.length > 4000)) { setRequestError('Testing request must be 1–4000 characters.'); return }
     if ((!signInSearch && !repositorySearch && !conversation && !context.trim() && snapshotIds.length === 0 && !discoveryId) || context.length > 60000) { setRequestError('Add application context, a reviewed repository snapshot, or reviewed discovery observations.'); return }
-    if (!consent && !signInSearch) { setRequestError(`Confirm consent to send these fields to ${recipient}.`); return }
     if (credentialMode === 'managed' && !selectedProvider?.managed_available) { setRequestError('Managed access is unavailable on this server.'); return }
     if (credentialMode === 'byok' && (!selectedProvider?.byok_available || !providerKey.trim())) { setRequestError('Enter a provider key to use BYOK.'); return }
     if (credentialMode === 'chatgpt' && (!chatgpt?.enabled || !selectedProfile?.connected || !selectedProfile.sharing || chatgpt.active_profile_id !== selectedProfileId)) { setRequestError('Connect and select a ChatGPT account that can share requests.'); return }
@@ -1181,7 +1184,14 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               </div>
             </div>
           )}
-          <form hidden={generating && conversation?.taskContext} onSubmit={(event) => void generate(event)}>
+          <form
+            hidden={generating && conversation?.taskContext}
+            onSubmit={generate}
+            onKeyDown={(event) => {
+              // Enter in a settings field must not submit the message.
+              if (conversation && event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
+            }}
+          >
             {replyingToSetup && (
               <div className="flow-row">
                 <span>Replying about {question?.name || 'the missing setup'}</span>
@@ -1419,8 +1429,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               </details>
             )}
             {missingFixture && !noSources && !undecided && <p role="alert">Choose available test data before drafting.</p>}
-            {!emptyRequest && !waitingForSources && !undecided && !noSources && requestModel}
-            {!emptyRequest && !waitingForSources && !settingsOnly && !command && !undecided && !noSources && configured && (
+            {needsConfirmation && !emptyRequest && !waitingForSources && !settingsOnly && !command && !undecided && !noSources && configured && (
               <label className="ai-consent">
                 <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
                 <span>
@@ -1432,29 +1441,11 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                         ? `I agree to send my testing request and repository file names and sizes to ${recipient} to find relevant files. File contents and repository credentials are excluded from this AI request.`
                         : wholeApp
                           ? `I agree to send this request, project repository file lists, and relevant source contents to ${recipient} to discover journeys and draft a plan.`
-                          : conversation
-                            ? `I agree to send this message and its testing context to ${recipient}.`
-                            : selectedSources
-                              ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.`
-                              : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}
+                          : selectedSources
+                            ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.`
+                            : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}
                 </span>
               </label>
-            )}
-            {!emptyRequest && !undecided && !noSources && conversation && !command && configured && (
-              <details className="sharing-details">
-                <summary>What will be shared?</summary>
-                <p>
-                  {wholeApp && (
-                    <>
-                      Each project repository’s file inventory and relevant source files are shared for journey discovery. The
-                      planner also uses the project target and any saved browser access verification.{' '}
-                    </>
-                  )}
-                  Your message, up to eight recent drafting exchanges, saved journey requirements, application context, browser
-                  observations, approved access steps, run results, and any selected reviewed sources go to {recipient}. Messages
-                  and proposals are saved in this app. Connection keys are excluded.
-                </p>
-              </details>
             )}
             {conversation && !command && !configLoading && !configured && (
               <div className="connection-notice">
@@ -1541,7 +1532,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                           {conversation.options}
                         </details>
                       )}
-                      {emptyRequest && requestModel}
+                      {requestModel}
                     </>
                   )
                 ) : (
@@ -1569,7 +1560,12 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                     <ArrowRight size={17} />
                   </button>
                 ) : (
-                  <button className="button button-primary" type="submit" disabled={!canGenerate}>
+                  <button
+                    className="button button-primary"
+                    type="submit"
+                    title={conversation && !command && !needsConfirmation ? `Send this request and its context to ${recipient}` : undefined}
+                    disabled={!canGenerate}
+                  >
                     {submitLabel}
                     {command && command !== 'explain' && command !== 'save_journey' ? (
                       <Play size={16} />

@@ -241,7 +241,6 @@
   .chat-composer .ai-actions .composer-options:not([open]) + .request-model + .button { margin-left: auto; }
 }
 .chat-composer .request-model:hover { color: var(--accent); }
-.request-model + .ai-consent { margin-top: 6px; }
 .chat-composer .action-confirmation { display: flex; align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; }
 .action-confirmation svg { flex: none; }
 .chat-composer .action-preview { margin-bottom: 14px; border-radius: 12px; }

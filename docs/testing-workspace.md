@@ -8,7 +8,7 @@ The main navigation is **Test, Coverage, Results, Settings**. Conversations, app
 - **Whole app** starts a separate draft that finds journeys across the project’s connected repositories. Edit the prompt to add priorities. Switching between the two drafts preserves your text in this browser tab.
 - **Approved checks** shows the saved checks and the target. Clear any checks you want to skip, then run the selection in advisory mode. This path uses the saved assertions and makes no model request. Select up to 50 checks per run.
 
-The current model is visible next to **Draft plan** on desktop and above the request controls on smaller screens. Select the model name to change models or connections. After you type, the name appears beside the sharing confirmation. Changing models clears that confirmation and preserves your draft.
+The current model is visible next to **Draft plan** on desktop and above the request controls on smaller screens. Select the model name to change models or connections. Changing models preserves your draft. **Draft plan** sends the message and its context to the selected provider. Whole-app discovery and automatic setup still ask you to confirm access to source code.
 
 ## Test a journey
 
@@ -34,11 +34,11 @@ Use a dedicated test account. The worker reads `QA_TEST_EMAIL` and `QA_TEST_PASS
 
 Failed reports open with the first failed check, its stage and participant when recorded, expected and observed evidence, skipped steps and test-data cleanup. Screenshots, browser recordings and finding review are available there. Passing reports summarize verified outcomes. Expand the timeline for individual steps. Release-triggered reports link to the repository files and revisions recorded for that deployment. A teammate with workspace access can open the same snapshot from the copied link after unlocking their session. Older runs may lack step records. Missing evidence is reported explicitly. To serve media, the API and worker must share the same `QA_ARTIFACT_DIR`; use an absolute path when their working directories differ. Media requires the operator bearer token, supports range requests, and cannot escape that directory through symlinks. The UI loads authenticated blobs rather than putting tokens into media URLs.
 
-A finding review can record a decision, an optional owner and a note without changing the result or expectation. “Works as intended” requires a reason. Discussing a run in Test shares bounded recorded outcomes and assertion comparisons with the selected provider after consent. It does not apply a code fix.
+A finding review can record a decision, an optional owner and a note without changing the result or expectation. “Works as intended” requires a reason. Choosing **Draft plan** with a report attached shares a limited set of outcomes and assertion comparisons with the selected provider. It does not apply a code fix.
 
 Results use the journey/request name, and history groups rechecks with their source runs. Search by journey, request title or check name, or filter groups by outcome. “What changed?” compares each result with the source: fixed, still failing, new failure, passing, or unverified. The original finding’s review and owner remain visible as context; a recheck can have its own review.
 
-Discussing a report attaches that specific attempt. Adding, replacing, or removing the report clears sharing consent. Removing the attachment keeps your message in its current draft. A failed-only rerun uses its frozen failed checks even when a newer attempt exists. Starting a new request clears the attachment.
+Discussing a report attaches that specific attempt. Adding, replacing, or removing the report does not send a request. Removing the attachment keeps your message in its current draft. A failed-only rerun uses its frozen failed checks even when a newer attempt exists. Starting a new request clears the attachment.
 
 After deploying a fix, choose **Recheck a deployment** and provide the actual allowed app origin. Rechecks copy the original approved snapshot verbatim, retain a link to the original run, and can use a different deployment target. Both API and worker allowlists still apply. Rechecking does not mutate the app's default target or weaken assertions.
 

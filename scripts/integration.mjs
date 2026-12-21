@@ -437,7 +437,8 @@ try {
     await page.getByText('hello',{exact:true}).filter({visible:true}).waitFor();
     await page.getByRole('button',{name:'Use this reviewed snapshot',exact:true}).click();
     await page.getByRole('button',{name:/Remove fixture\/app at .* from plan/}).waitFor();
-    assert.equal(await page.getByRole('checkbox',{name:/I agree to send this message/}).isChecked(),false);
+    assert.equal(await page.getByRole('checkbox',{name:/I agree to send this message/}).count(),0);
+    assert.equal(await testMessage.inputValue(),'Test login', 'Selecting a reviewed snapshot keeps the draft');
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button',{name:'Repositories',exact:true}).click();
     const selection = page.getByLabel('File selection', { exact: true }).filter({ visible: true });
@@ -448,7 +449,7 @@ try {
     await page.getByLabel('Exact file paths', { exact: false }).filter({ visible: true }).waitFor();
     await page.unroute('**/repositories/search');
     await page.unroute('**/repositories/synthetic-file-search');
-    observations.push({ name: 'Request text follows source search, keys clear, and returned files require review and sharing consent (synthetic provider)', status: 'passed' });
+    observations.push({ name: 'Source search requires confirmation, clears keys and returns reviewed files to the draft (synthetic provider)', status: 'passed' });
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'App & access', exact: true }).click();
     const proposal = { ...templates[0], name: 'Proposed independent revenue check', approved: false };
