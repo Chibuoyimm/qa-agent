@@ -73,6 +73,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/projects/{id}/tasks/{task_id}/chat", a.authorize(a.apiToken, a.chatProposal))
 	mux.Handle("POST /api/projects/{id}/tasks/{task_id}/runs", a.authorize(a.apiToken, a.taskRun))
 	mux.Handle("POST /api/runs/{run_id}/recheck", a.authorize(a.apiToken, a.recheckRun))
+	mux.Handle("GET /api/runs/{run_id}/screens/{digest}", a.authorize(a.apiToken, a.previewScreen))
+	mux.Handle("POST /api/runs/{run_id}/screen-reviews", a.authorize(a.apiToken, a.reviewScreens))
 	mux.Handle("GET /api/runs/{run_id}/reviews", a.authorize(a.apiToken, a.findingReviews))
 	mux.Handle("POST /api/runs/{run_id}/reviews", a.authorize(a.apiToken, a.reviewFinding))
 	mux.Handle("GET /api/runs/{run_id}/artifacts/{scenario_id}/{index}", a.authorize(a.apiToken, a.artifact))
@@ -124,7 +126,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/worker/discoveries/{id}/complete", a.authorize(a.workerToken, a.completeDiscovery))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deadline := 25 * time.Second
-		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/proposals") || strings.HasSuffix(r.URL.Path, "/access/sign-in") || strings.HasSuffix(r.URL.Path, "/chat") || strings.Contains(r.URL.Path, "/source-surveys/")) {
+		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/proposals") || strings.HasSuffix(r.URL.Path, "/access/sign-in") || strings.HasSuffix(r.URL.Path, "/chat") || strings.HasSuffix(r.URL.Path, "/screen-reviews") || strings.Contains(r.URL.Path, "/source-surveys/")) {
 			deadline = 370 * time.Second
 			if strings.Contains(r.URL.Path, "/tasks/") && strings.HasSuffix(r.URL.Path, "/chat") {
 				deadline = qa.SetupResolutionTimeout + 5*time.Second
