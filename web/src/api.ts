@@ -125,7 +125,7 @@ export async function api<T>(token: string, path: string, options: RequestInit =
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new ApiError('Could not reach the API. Check that the server is running on 127.0.0.1:8080.', 0)
+    throw new ApiError('Couldn’t reach the workspace. Check your connection and try again.', 0)
   }
 
   if (!response.ok) {

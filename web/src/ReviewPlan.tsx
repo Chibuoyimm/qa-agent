@@ -117,7 +117,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
   const blocked = !approval && (!count || needsRevision || (edited && !reviewed))
   const policyLabel = settings.mode === 'blocking' ? 'Block release on failure' : 'Report findings'
 
-  return <section className="review-plan" aria-label={approval ? 'Approved plan' : 'Review the plan'}>
+  return <section className="review-plan" id={`review-${turn.id}`} tabIndex={-1} aria-label={approval ? 'Approved plan' : 'Review the plan'}>
     <header className="plan-decision">
       <div><div className="eyebrow">{approval ? 'APPROVED PLAN' : 'REVIEW THE PLAN'}</div>
         <h3 aria-live="polite">{checkCount(count)} {approval ? 'approved' : 'selected'}</h3>
