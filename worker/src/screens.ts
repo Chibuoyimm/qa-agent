@@ -1,12 +1,32 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import type { ExecutionStepResult, ReviewScreen, Step } from './contract.js';
 
 const browserAssertions = new Set<Step['action']>([
   'assert_visible', 'assert_text', 'assert_invalid', 'assert_alert', 'assert_path', 'assert_absent'
 ]);
+
+// Playwright's mask covers the element's box. A long, unbroken account ID
+// can paint past that box. Hide the matching text for the screenshot only,
+// keeping its layout and the normal locator masks in place.
+async function maskedScreenshot(page: Page, fields: Locator, privateText: Locator) {
+  const marker = 'data-qa-mask-' + randomUUID();
+  try {
+    await privateText.evaluateAll((elements, name) => {
+      for (const el of elements) el.setAttribute(name, '');
+    }, marker);
+    return await page.screenshot({
+      type: 'png', mask: [fields, privateText], maskColor: '#dce2ee', timeout: 2500,
+      style: `[${marker}] { opacity: 0 !important; transition: none !important; }`
+    });
+  } finally {
+    await page.locator(`[${marker}]`).evaluateAll((elements, name) => {
+      for (const el of elements) el.removeAttribute(name);
+    }, marker);
+  }
+}
 
 // These are separate from the original local screenshots and videos. Only
 // these masked PNGs are eligible for a manual or opted-in project review.
@@ -31,22 +51,23 @@ export class ReviewScreens {
       return;
     }
     try {
-      const mask = [page.locator(
+      const fields = page.locator(
         'input:not([type=button i],[type=submit i],[type=reset i],[type=checkbox i],[type=radio i],[type=hidden i]),' +
         'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],' +
-        '[role=combobox],[data-qa-private],iframe,frame,object,embed'
-      )];
+        '[role=combobox],iframe,frame,object,embed'
+      );
       const values = new Set<string>();
       for (const step of steps.slice(0, index + 1)) {
         const value = step.secret_env && secrets[step.secret_env];
         if (value) values.add(value);
       }
-      for (const value of values) mask.push(page.getByText(value));
       // A signed-in page can echo account details outside form fields.
       // Mask common opaque IDs as well as email, including on other pages.
-      mask.push(page.getByText(/[^\s@]{1,64}@[^\s@]{1,255}\.[a-z]{2,}/i));
-      mask.push(page.getByText(/[a-f0-9]{24,}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i));
-      const bytes = await page.screenshot({ type: 'png', mask, maskColor: '#dce2ee', timeout: 2500 });
+      let privateText = page.locator('[data-qa-private]')
+        .or(page.getByText(/[^\s@]{1,64}@[^\s@]{1,255}\.[a-z]{2,}/i))
+        .or(page.getByText(/[a-f0-9]{24,}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i));
+      for (const value of values) privateText = privateText.or(page.getByText(value));
+      const bytes = await maskedScreenshot(page, fields, privateText);
       if (bytes.length > 3 * 1024 * 1024) {
         this.incomplete = true;
         return;

@@ -41,6 +41,31 @@ test('review captures hide field values, private regions and echoed credentials 
   assert.deepEqual(unavailable.snapshot(), {screen_capture_incomplete:true});
 });
 
+test('review masks also hide the part of a long account ID painted outside its heading', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'qa-overflow-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const steps = [{ action: 'assert_visible' }];
+  const capture = async (suffix, message) => {
+    await page.setContent(`<h1 style="width:320px; white-space:nowrap; font:24px monospace">
+      Welcome, 59fc3544a904e50bda25f9cb75af${suffix}</h1><p>${message}</p>`);
+    assert.ok(await page.locator('h1').evaluate(el => el.scrollWidth > el.clientWidth));
+    const markup = await page.content();
+    const before = await page.screenshot();
+    const review = new ReviewScreens(dir);
+    await review.observe(page, steps, { index: 0, action: 'assert_visible', status: 'passed' }, {});
+    assert.equal(await page.content(), markup, 'temporary masks are removed');
+    const after = await page.screenshot();
+    assert.ok(before.equals(after), 'the live page stays unchanged');
+    return review.snapshot().review_screens[0].sha256;
+  };
+  const first = await capture('1111', 'No requests yet');
+  assert.equal(await capture('9999', 'No requests yet'), first, 'the suffix cannot affect shared pixels');
+  assert.notEqual(await capture('9999', 'New request'), first, 'nearby content stays visible');
+});
+
 test('mask independent account text, cap intermediate images and reserve space for the last assertion', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'qa-screen-limit-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
