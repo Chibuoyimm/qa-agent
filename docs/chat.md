@@ -1,14 +1,14 @@
 # Testing conversations
 
-Open **Test** inside a project and describe what should happen. **AI connection** shows the selected provider and model. The app can use ChatGPT, OpenCode Go, a configured model or a one-time provider key. The operator configures which options are available.
+Open **Test** inside a project and describe what should happen. Select the model name in the request to change models or connections. Switching models keeps your draft and clears the sharing confirmation. The app can use ChatGPT, OpenCode Go, a configured model or a one-time provider key. The operator configures which options are available.
 
-For a feature request, **App access & exploration** controls whether the browser explores up to three pages before planning. You can also add context or select reviewed repository snapshots and browser observations under **Review source context**. Only whole-app discovery and automatic setup require connected repositories.
+For a feature request, **Options → App access & exploration** controls whether the browser explores up to three pages before planning. You can also add context or select reviewed repository snapshots and browser observations under **Add context**. Only whole-app discovery and automatic setup require connected repositories.
 
 Review expected outcomes, browser assertions and the target before approving a selection together. An edited expectation needs a corresponding change to the assertions. **Recent requests** returns you to the current decision. Earlier plan versions remain in the conversation.
 
 ## Whole-app requests
 
-Type **“test the whole app end to end”**. The request automatically selects **Discover journeys across all project repositories**. You can also select this option for a differently worded request. Connect repositories once under **Settings → Repositories**. GitHub and Azure Repos, multiple frontends, and multiple backends can participate in the same plan.
+Choose **Whole app** or type **“test the whole app end to end”** under **New request**. A new request can also use **Test scope → Whole app** with different wording. Each mode keeps its own draft. Connect repositories once under **Settings → Repositories**. GitHub and Azure Repos, multiple frontends, and multiple backends can participate in the same plan.
 
 After consent, the agent inventories each repository at its configured ref, reads relevant files at a fixed commit, and infers user journeys. It combines related frontend and backend evidence in one plan. The review shows the files used, which journeys have proposed checks, and which journeys or requirements still lack coverage. A saved import used in place of a live read is labelled. The plan uses the project’s configured app URL and can reuse its saved browser access verification. Journeys that require another deployment should be flagged during review. Select the checks to approve and run together, then open results for the outcome of each check.
 
@@ -18,7 +18,7 @@ After consent, the agent inventories each repository at its configured ref, read
 
 ## Commands and results
 
-In **Test**, “run a full check” asks whether to discover a new plan or repeat the approved checks. **Run all approved checks** launches the project’s existing approved checks without a model call. Empty selections and more than 50 approved checks produce an error. The older standalone conversation still treats “full check” as the approved suite.
+In **Test**, “run a full check” asks whether to discover a new plan or repeat the approved checks. The **Approved checks** view lets you choose up to 50 saved checks per run. Typing “run all approved checks” offers to launch the full approved suite without a model call, subject to the same limit. The older standalone conversation still treats “full check” as the approved suite.
 
 “Save the offer acceptance journey” saves a matching plan item. “Run the offer acceptance journey” uses its saved version. Ambiguous names open a picker. The app asks for setup or approval when necessary. With a result attached or available in the current request, “What did we test?” and “Why did this fail?” summarize the recorded evidence locally. **Explain result** sends no data to a model and starts no browser test.
 

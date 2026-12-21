@@ -373,7 +373,8 @@ try {
     await page.getByRole('button',{name:'Open workspace',exact:true}).click();
     await page.getByRole('combobox',{name:'Current app',exact:true}).selectOption(uiApp.id);
     await page.getByRole('button',{name:'Test',exact:true}).click();
-    await page.getByRole('button',{name:/^Run all approved checks \(\d+\)$/}).click();
+    await page.getByRole('button',{name:/^Approved checks 1$/}).click();
+    await page.getByRole('button',{name:'Run 1 check',exact:true}).click();
     await page.getByText('1 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:90000});
     await page.getByRole('button',{name:'Open results and evidence',exact:true}).click();
     await page.getByRole('heading',{name:'1 check · passed',exact:true}).waitFor();
@@ -406,10 +407,9 @@ try {
       await route.fulfill({ json: { snapshot: foundSnapshot, reason: 'Login implementation selected.', candidates: 4, excluded: 2 } });
     });
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Test', exact: true }).click();
-    await page.getByRole('button', { name: 'New test request', exact: true }).click();
     const testMessage = page.getByRole('textbox', {name:'Your message',exact:true});
     await testMessage.fill('Test login');
-    await page.getByText('Review source context',{exact:true}).filter({visible:true}).click();
+    await page.locator('.chat-source-settings:visible > summary').click();
     await page.getByRole('button',{name:'Find relevant source',exact:true}).click();
     assert.equal(await page.getByLabel('File selection', { exact: true }).filter({ visible: true }).inputValue(), 'agent');
     assert.equal(await page.getByLabel('Exact file paths', { exact: false }).filter({ visible: true }).count(), 0);

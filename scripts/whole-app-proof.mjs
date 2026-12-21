@@ -57,7 +57,7 @@ try {
   const prompt = 'test the whole app end to end';
   const message = page.getByRole('textbox',{name:'Your message',exact:true});
   const consent = page.getByRole('checkbox',{name:/I agree to send this request, project repository file lists/});
-  const draft = page.getByRole('button',{name:'Draft test plan',exact:true});
+  const draft = page.getByRole('button',{name:'Draft plan',exact:true});
   await message.waitFor();
   await checkLayout('start');
   await page.getByRole('button',{name:'Coverage',exact:true}).click();

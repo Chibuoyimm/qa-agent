@@ -2,6 +2,14 @@
 
 The main navigation is **Test, Coverage, Results, Settings**. Conversations, approvals and runs are persisted by the API. A browser refresh clears the operator access token but retains the task URL and server-side history. Draft messages and review edits use tab-local session storage; provider keys and the operator token are never stored there. Model preferences contain only provider, access mode, model and profile identifiers.
 
+## Choose what to test
+
+- **New request** accepts a feature, a journey, or an expected outcome. Choose **Options** for an existing journey, the sign-in check, or exploration settings. **Add context** lets you include requirements or reviewed sources.
+- **Whole app** starts a separate draft that finds journeys across the project’s connected repositories. Edit the prompt to add priorities. Switching between the two drafts preserves your text in this browser tab.
+- **Approved checks** shows the saved checks and the target. Clear any checks you want to skip, then run the selection in advisory mode. This path uses the saved assertions and makes no model request. Select up to 50 checks per run.
+
+The current model is visible next to **Draft plan** on desktop and above the request controls on smaller screens. Select the model name to change models or connections. After you type, the name appears beside the sharing confirmation. Changing models clears that confirmation and preserves your draft.
+
 ## Test a journey
 
 1. In **Settings → App & access**, choose public access or **Sign-in required** and verify the browser. You can leave while the worker checks access. A failed verification keeps the previous verified default in place.
@@ -61,7 +69,7 @@ The runner supports navigation, fill, click, native select changes, visible/abse
 
 ## Complete journeys
 
-In Test, enable **Plan a complete journey**. Describe the business outcome for all participants, attach reviewed source context or browser observations, and select a fresh-data profile if an engineer has configured one for this exact target origin. The agent returns one ordered plan with named stages, participant aliases, fixed expectations, and preparation/cleanup steps. Missing routes, controls or expectations become questions before approval. Review the entire plan, then choose **Approve & run journey** once.
+In **Test → New request**, enter the request and choose **Complete journey** under **Test scope**. Describe the business outcome for all participants, attach reviewed source context or browser observations, and select a fresh-data profile if an engineer has configured one for this exact target origin. The agent returns one ordered plan with named stages, participant aliases, fixed expectations, and preparation/cleanup steps. Missing routes, controls or expectations become questions before approval. Review the entire plan, then choose **Approve & run journey** once.
 
 The worker keeps a separate browser context for each participant. Switching back preserves that participant’s cookies and session. Created IDs flow forward automatically; amounts, currencies, statuses and other business expectations stay fixed. A failed required step stops later dependent steps, which appear as **Not run**. Results group the recorded steps by stage and retain separate participant recordings. **Run journey again** uses the same approved definition with a new run ID and fresh browser sessions; a selected profile prepares fresh owned data each time.
 
