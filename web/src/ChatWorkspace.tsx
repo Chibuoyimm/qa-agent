@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, MessageSquare, Play, RefreshCw, ShieldCheck, Square } from 'lucide-react'
 import AiProposals from './AiProposals'
+import PlanEvidence from './PlanEvidence'
 import PlanningRecovery from './PlanningRecovery'
 import { api, formatDate, isActive, providerName, type ChatPage, type ChatRunAction, type ChatTurn, type Project, type Run, type Scenario, type ScenarioInput } from './api'
 
@@ -152,10 +153,11 @@ export default function ChatWorkspace({ token, project, scenarios, onReview, onO
           <div className="chat-agent-message"><div className="chat-agent-label"><MessageSquare size={16} /><strong>QA Agent</strong>{turn.proposal && <small>{providerName(turn.proposal.provider)} · {turn.proposal.model}</small>}</div>
             {turn.status === 'error' ? <PlanningRecovery turn={turn} disabled={busy} onRetry={text => setPrefill({text, id: Date.now()})} /> : turn.status === 'pending' ? <p><LoaderCircle size={15} className="spin" />Working on your request…</p> : <p>{turn.reply}</p>}
             {turn.proposal && <>
+              {turn.proposal.evidence && <PlanEvidence proposal={turn.proposal} />}
               {turn.proposal.questions.length > 0 && <div className="chat-questions"><strong>Details I need</strong><ol>{turn.proposal.questions.map((question, i) => <li key={i}>{question}</li>)}</ol></div>}
               {turn.proposal.scenarios.map((draft, i) => <section className="chat-draft" key={i}><span className="approval-label is-unapproved">DRAFT · REVIEW REQUIRED</span><h3>{draft.name}</h3><p>{draft.expected_outcome}</p><div><small>{draft.steps.length} browser steps</small><button className="button button-outline" onClick={() => onReview({ ...draft, approved: false })}>Review check <ArrowRight size={14} /></button></div></section>)}
               {turn.proposal.assumptions.length > 0 && <details className="chat-assumptions"><summary>Assumptions to review ({turn.proposal.assumptions.length})</summary><ul>{turn.proposal.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}
-              {(turn.proposal.repository_snapshots?.length || turn.proposal.discovery_id) ? <details className="chat-assumptions"><summary>Context sources</summary>{turn.proposal.repository_snapshots?.map(source => <p key={source.id}>{source.repository} · {source.role} · {source.commit_sha.slice(0, 12)}</p>)}{turn.proposal.discovery_id && <p>Discovery: {turn.proposal.discovery_id}</p>}</details> : null}
+              {!turn.proposal.evidence && (turn.proposal.repository_snapshots?.length || turn.proposal.discovery_id) ? <details className="chat-assumptions"><summary>Context sources</summary>{turn.proposal.repository_snapshots?.map(source => <p key={source.id}>{source.repository} · {source.role} · {source.commit_sha.slice(0, 12)}</p>)}{turn.proposal.discovery_id && <p>Discovery: {turn.proposal.discovery_id}</p>}</details> : null}
             </>}
             {turn.run_id && <ChatRunCard token={token} runId={turn.run_id} disabled={busy} onOpen={onOpenRun} onRerun={id => runFromButton('Rerun failed checks', 'rerun_failed', id)} />}
           </div>

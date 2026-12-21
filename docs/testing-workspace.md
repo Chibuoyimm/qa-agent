@@ -4,7 +4,7 @@ The main navigation is **Test, Coverage, Results, Settings**. Conversations, app
 
 ## Choose what to test
 
-- **New request** accepts a feature, a journey, or an expected outcome. Choose **Options** for an existing journey, the sign-in check, or exploration settings. **Add context** lets you include requirements or reviewed sources.
+- **New request** accepts a feature, a journey, or an expected outcome. Choose **Options** for an existing journey, the sign-in check, or exploration settings. QA Agent checks the repositories, setup and previous approved tests for this project. **Add context** lets you include requirements or a specific revision.
 - **Whole app** starts a separate draft that finds journeys across the project’s connected repositories. Edit the prompt to add priorities. Switching between the two drafts preserves your text in this browser tab.
 - **Approved checks** shows the saved checks and the target. Clear any checks you want to skip, then run the selection in advisory mode. This path uses the saved assertions and makes no model request. Select up to 50 checks per run.
 
@@ -12,9 +12,9 @@ The current model is visible next to **Draft plan** on desktop and above the req
 
 ## Test a journey
 
-1. In **Settings → App & access**, choose public access or **Sign-in required** and verify the browser. You can leave while the worker checks access. A failed verification keeps the previous verified default in place.
-2. In Test, describe the business behavior. A draft can be saved while setup is pending. Choose a journey if useful. **Find relevant source** carries your request into the repository search. Review the imported revision and select the reviewed snapshot to share when you return. Bounded browser exploration can supply observed paths and controls. In one-time key mode, enter the key on the request that uses it.
-3. Answer directly under each question, then choose **Update plan** or **Draft plan**. Partial answers are fine. You can also [reply in chat](chat.md#answer-questions-about-a-plan). Known access paths, controls and worker-local secret references follow the discovery automatically. Literal access fill values are excluded from model context.
+1. In **Test**, describe the behavior in your own words and choose **Draft plan**. In one-time key mode, enter the key for this request. **Find relevant source** is optional.
+2. Expand the evidence summary to check which source files, browser observations and previous tests informed the plan. If private access is missing, use **Set up sign-in**. A failed verification keeps the previous verified default in place.
+3. If a business decision is still open, answer directly under the question, then choose **Update plan** or **Draft plan**. Partial answers are fine. You can also [reply in chat](chat.md#answer-questions-about-a-plan). Never paste credentials into the chat.
 4. Review the target, release policy and proposed outcomes. Complete journeys summarize the participants and test data, with exact assertions grouped by stage. Editing prose alone blocks approval until the plan is revised. Use “Revise plan in chat” for a new requirement, or edit an exact checked value directly; this updates its executable assertion and expectation summary. Revised checks require a fresh review before approval, including after reload. Deselect checks as needed, then approve and run the selected plan. Batch approval is atomic and idempotent, so a network retry reuses the saved checks.
 5. Follow the run in the conversation or open its full report. Blocked checks, execution errors and unfinished checks remain separate from assertion failures.
 

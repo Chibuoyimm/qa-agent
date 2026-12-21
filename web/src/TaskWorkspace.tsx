@@ -8,6 +8,7 @@ import { Route, SlidersHorizontal, ArrowRight, LoaderCircle, Plus, ClipboardList
 import WholeAppReview, { SetupJourneys } from './WholeAppReview'
 import JourneyProgress from './JourneyProgress'
 import PlanningRecovery from './PlanningRecovery'
+import PlanEvidence from './PlanEvidence'
 import AiProposals from './AiProposals'
 import ReviewPlan, { type PlanRunSettings } from './ReviewPlan'
 import { api, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
@@ -177,7 +178,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
           })
           discovery = await api<Discovery>(token, `/api/discoveries/${discovery.id}`, { signal: options.signal })
         }
-        if (discovery.status !== 'completed') throw new Error(discovery.error || 'App exploration did not complete. Check app access or disable exploration to supply your own context.')
+        if (discovery.status === 'cancelled') throw new Error('App exploration was cancelled. No plan was sent.')
+        if (discovery.status === 'completed') input.discovery_id = discovery.id
       }
       let batchKey = ''
       if (!input.resolve_and_run && input.whole_app) {
@@ -206,7 +208,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
         setScan({sources,current:sources.length})
         input.survey_batch = batch
       }
-      setProgress(input.explain_run ? 'Reading the recorded result…' : input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Reading the context and preparing checks…')
+      setProgress(input.explain_run ? 'Reading the recorded result…' : input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Checking repositories, app access and previous tests…')
       const retryKey = JSON.stringify([id, input, initialRunContext])
       const requestID = input.resolve_and_run && journeyRetry.current?.key === retryKey ? journeyRetry.current.id : newRequestID()
       if (input.resolve_and_run) journeyRetry.current = {key:retryKey, id:requestID}
@@ -330,12 +332,13 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const pendingSetup = activePlan?.proposal?.whole_app?.needs_setup?.filter((_,i)=>
     !journeys.some(j=>j.saved_plan?.turn_id===activePlan.id && j.saved_plan.item==='setup:'+i && j.saved_state!=='setup')) ?? []
   const readyForReview = journeys.filter(j=>j.saved_plan?.turn_id===activePlan?.id && j.saved_plan?.item.startsWith('setup:') && j.saved_state==='review')
-  const currentDecision = latest?.proposal?.questions.length || latest?.status==='error' || latest?.status==='pending' ? latest :
+  const currentDecision = latest?.proposal?.questions.length || latest?.proposal?.setup_actions?.length || latest?.status==='error' || latest?.status==='pending' ? latest :
     [...turns].reverse().find(t=>t.run_id || t.proposal?.scenarios.length || t.proposal?.whole_app || t.journey_setup)
   const selection = currentDecision?.proposal?.scenarios.length ?? 0
   const reviewChecks = selection > 0 && !currentDecision?.proposal?.questions.length
   const decisionLabel = currentDecision?.status==='pending' ? 'Preparing your plan' : currentDecision?.status==='error' ? 'Planning needs attention'
     : currentDecision?.proposal?.questions.length ? questionCount === 1 ? 'Waiting for your answer' : 'Waiting for your answers'
+    : currentDecision?.proposal?.setup_actions?.length ? selection ? checkCount(selection) + ' ready · Some setup needed' : 'Setup required'
     : currentDecision?.journey_setup ? 'Setup required' : currentDecision?.run_id ? latestRun ?
       checkCount(latestRun.scenarios.length)+' · '+latestRun.status : 'Latest result'
     : selection ? checkCount(selection)+' proposed' : 'Setup required'
@@ -683,8 +686,9 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
           )}
           {turns.map((turn) => {
             const previous = Boolean(
-              turn.proposal?.questions.length && latestDraft && turn.sequence < latestDraft.sequence &&
-              !turn.proposal.whole_app && !turn.proposal.resolution && !turn.proposal.saved_flow_id &&
+              latestDraft && turn.sequence < latestDraft.sequence &&
+              (turn.proposal?.questions.length || turn.proposal?.setup_actions?.length || turn.prompt === latestDraft.prompt) &&
+              !turn.proposal?.whole_app && !turn.proposal?.resolution && !turn.proposal?.saved_flow_id &&
               !turn.run_id && !task?.approvals.some(approval => approval.turn_id === turn.id)
             )
             const Reply = previous ? 'details' : 'div'
@@ -722,7 +726,11 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                   </div>
                 )}
                 <Reply className={previous ? 'chat-agent-message earlier-draft' : 'chat-agent-message'}>
-                  {previous && <summary>{turn.proposal?.scenarios.length ? 'View earlier plan and questions' : 'View earlier questions'}</summary>}
+                  {previous && <summary>{
+                    turn.status === 'error' ? 'View earlier attempt' :
+                    !turn.proposal?.questions.length ? 'View earlier plan' :
+                    turn.proposal.scenarios.length ? 'View earlier plan and questions' : 'View earlier questions'
+                  }</summary>}
                   <div className="chat-agent-label">
                     {turn.proposal?.scenarios.length && !turn.run_id ? (
                       <>
@@ -786,6 +794,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     <>
                       {turn.proposal.resolution && <SetupSources resolution={turn.proposal.resolution} />}
                       <WholeAppReview proposal={turn.proposal} turnId={turn.id} />
+                      {turn.proposal.evidence && <PlanEvidence proposal={turn.proposal} onAccess={onSettings} onRepos={onRepos} />}
                       {inlineAnswers && turn === latest ? (
                         <div ref={setAnswerTarget} id={`plan-answers-${turn.id}`} className="plan-reply" />
                       ) : turn.proposal.questions.length > 0 && (
@@ -873,7 +882,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                         linkedItem={visible && focusPlan === turn.id ? linkedItem : undefined}
                         onSelect={(item, name, prepare, run) => void selectPlanItem(turn.id, item, name, prepare, run)}
                       />
-                      {turn.proposal.discovery_id || turn.proposal.repository_snapshots?.length ? (
+                      {!turn.proposal.evidence && (turn.proposal.discovery_id || turn.proposal.repository_snapshots?.length) ? (
                         <details className="chat-assumptions">
                           <summary>Context used for this plan</summary>
                           {turn.proposal.discovery_id && (

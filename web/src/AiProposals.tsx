@@ -4,12 +4,13 @@ import {
   AlertCircle, ArrowRight, Check, CircleHelp, ScanLine, MousePointer2, Play, MessageCircleQuestion, Paperclip, Box, ListChecks, ExternalLink, Info, KeyRound, LoaderCircle,
   LockKeyhole, RefreshCw, ShieldCheck, SlidersHorizontal, ChevronDown, Sparkles, Square, X,
 } from 'lucide-react'
-import { api, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
+import { api, ApiError, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
 import { noProjectRepositories, requestsWholeApp } from './workspace'
 import { OpenCodeConnection } from './OpenCodeConnection'
 import { SnapshotBrowser } from './SnapshotBrowser'
 import { DiscoveryBrowser } from './Discoveries'
 import { PlanAnswerFields, usePlanAnswers, type PlanReply } from './PlanAnswers'
+import PlanEvidence from './PlanEvidence'
 
 type CredentialMode = 'managed' | 'byok' | 'chatgpt' | 'opencode'
 
@@ -293,14 +294,16 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const resolving = reviewOnly || setupReference !== null || replyingToSetup
   // For ordinary messages, the user sends the selected context by submitting the draft.
   const needsConfirmation = !signInSearch && (!conversation || wholeApp || resolving)
+  const projectDraft = !repositorySearch && !signInSearch && !settingsOnly
   const canDraft = modelReady && (!needsConfirmation || consent) && Boolean(
-    signInSearch?.sources.length || (prompt.trim() && (repositorySearch?.ready || conversation || context.trim() || snapshotIds.length || discoveryId))
+    signInSearch?.sources.length || (prompt.trim() && (repositorySearch?.ready || projectDraft))
   )
   const [sources,setSources]=useState<ProjectSource[]|null>(null)
   const [sourceError,setSourceError]=useState('')
+  const [sourceRetry, setSourceRetry] = useState(0)
   const inspecting=Boolean(conversation?.taskContext && (wholeApp || resolving || clarify))
   useEffect(()=>{
-    if (!inspecting) {setSources(null);return}
+    if (!projectDraft) {setSources(null);return}
     setConsent(false)
     const abort=new AbortController()
     setSourceError('');setSources(null)
@@ -308,14 +311,14 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       .then(value=>{if(!abort.signal.aborted)setSources(value)})
       .catch(()=>{if(!abort.signal.aborted)setSourceError('Could not check source access. Review your connections.')})
     return ()=>abort.abort()
-  },[token,projectId,inspecting,configRevision])
+  },[token,projectId,projectDraft,configRevision,sourceRetry])
   const runReference = !planReply && conversation?.runJourney && !resolving ? runJourneyReference(prompt) : null
   // Answers are planning input even when they quote a command such as "run all approved checks".
   const command = planReply || conversation?.wholeMode || resolving || interpretation==='draft' ? null :
     conversation?.resultID && resultQuestion(prompt) ? 'explain' :
     clarify ? interpretation==='approved' ? 'all_approved' : null : runReference !== null ? 'run_journey' : reference !== null ? 'save_journey' : conversation ? chatRunCommand(prompt) : null
   const noSources=Boolean(inspecting && !command && (wholeApp || resolving) && (sources?.length===0 || sourceError))
-  const waitingForSources = Boolean(inspecting && !command && !sources && !sourceError)
+  const waitingForSources = Boolean(projectDraft && !command && !sources)
   const emptyRequest = Boolean(!planReply && conversation?.taskContext && !prompt.trim() && !conversation?.preparingJourney && !replyingToSetup)
   const noApproved = command==='all_approved' && conversation?.taskContext && !conversation.approvedCount
   const scope = wholeApp ? 'Whole app' : journey ? 'Complete journey' : 'Focused checks'
@@ -333,7 +336,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     if (command==='save_journey') return ['Save journey', 'Saves a journey from this plan to Coverage.']
     if (command==='run_journey') return ['Run saved journey', 'Uses this journey’s saved checks and approval for the project target.']
     if (command) return ['Send and run checks', noApproved ? 'Approve a plan before running checks.' : 'Runs the existing approved checks.']
-    if (conversation) return [conversation.taskContext ? 'Draft plan' : 'Send message', 'You’ll review the plan before any checks run.']
+    if (conversation) return [conversation.taskContext ? 'Draft plan' : 'Send message', wholeApp ? 'You’ll review the plan before any checks run.' : '']
     return ['Generate proposals', 'Drafts remain unapproved and unsaved until you review them.']
   }
   const [submitLabel,confirmation] = actionCopy()
@@ -496,7 +499,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     if (credentialMode === 'chatgpt' && loginPending) { setRequestError('Finish or cancel ChatGPT connection before generating.'); return }
     if (!chosenModelAvailable) { setRequestError('Choose an available model.'); return }
     if (!signInSearch && (!prompt.trim() || prompt.length > 4000)) { setRequestError('Testing request must be 1–4000 characters.'); return }
-    if ((!signInSearch && !repositorySearch && !conversation && !context.trim() && snapshotIds.length === 0 && !discoveryId) || context.length > 60000) { setRequestError('Add application context, a reviewed repository snapshot, or reviewed discovery observations.'); return }
+    if (context.length > 60000) { setRequestError('Shorten the application context to 60,000 characters.'); return }
     if (credentialMode === 'managed' && !selectedProvider?.managed_available) { setRequestError('Managed access is unavailable on this server.'); return }
     if (credentialMode === 'byok' && (!selectedProvider?.byok_available || !providerKey.trim())) { setRequestError('Enter a provider key to use BYOK.'); return }
     if (credentialMode === 'chatgpt' && (!chatgpt?.enabled || !selectedProfile?.connected || !selectedProfile.sharing || chatgpt.active_profile_id !== selectedProfileId)) { setRequestError('Connect and select a ChatGPT account that can share requests.'); return }
@@ -512,7 +515,12 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     setGenerating(true)
     setResponse(null)
     try {
-      const connection = { provider, model, credential_mode: credentialMode, ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}), consent: true }
+      const connection = {
+        provider, model, credential_mode: credentialMode,
+        ...(credentialMode === 'chatgpt' ? { chatgpt_profile_id: selectedProfileId } : {}),
+        ...(projectDraft && sources ? {project_refs: Object.fromEntries(sources.map(source => [source.id, source.ref]))} : {}),
+        consent: true,
+      }
       const options: RequestInit = {
         method: 'POST',
         signal: abort.signal,
@@ -537,7 +545,10 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         if (currentRequest === requestNumber.current && !abort.signal.aborted) setResponse(result)
       }
     } catch (error) {
-      if (currentRequest === requestNumber.current && !abort.signal.aborted) setRequestError(error instanceof Error ? error.message : 'Proposal generation failed.')
+      if (currentRequest === requestNumber.current && !abort.signal.aborted) {
+        if (projectDraft && error instanceof ApiError && error.status === 409) setSourceRetry(v => v + 1)
+        setRequestError(error instanceof Error ? error.message : 'Proposal generation failed.')
+      }
     } finally {
       setProviderKey('')
       if (currentRequest === requestNumber.current) { setGenerating(false); controller.current = null }
@@ -557,9 +568,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     <>
       <label className="field-label" htmlFor={fieldID('ai-context')}>
         Application context{' '}
-        <span className={selectedSources ? 'optional' : undefined}>
-          {conversation ? 'optional' : selectedSources ? 'optional with reviewed context' : '*'}
-        </span>
+        <span className="optional">optional</span>
       </label>
       <textarea
         id={fieldID('ai-context')}
@@ -1063,11 +1072,10 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
       <div className="ai-repository-section">
         <div className="ai-repository-heading">
           <div>
-            <div className="eyebrow">OPTIONAL SOURCE CONTEXT</div>
-            <h3>Review repository snapshots</h3>
+            <div className="eyebrow">SOURCE CONTEXT</div>
+            <h3>Use a specific version</h3>
             <p>
-              Select the frontend and backend snapshots this plan needs. Selected files share a 60,000-byte context limit with
-              your other test context.
+              QA Agent checks connected repositories automatically. Select a saved snapshot to use that version for a repository.
             </p>
           </div>
         </div>
@@ -1158,8 +1166,8 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         <div className="ai-boundary">
           <Info size={16} />
           <span>
-            Proposals use your request, application context, and any reviewed repository snapshots or browser observations you
-            select. Discovery observations describe what the app showed; they do not establish the expected outcome.
+            QA Agent checks connected repositories, app setup and relevant approved tests. You can add your own requirements or
+            choose a specific version of the code.
           </span>
         </div>
       )}
@@ -1301,7 +1309,10 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 </p>
               </section>
             )}
-            {inspecting && !command && !undecided && (
+            {projectDraft && !command && sourceError && (
+              <p role="alert">{sourceError} <button className="link-button" type="button" onClick={() => setSourceRetry(v => v + 1)}>Try again</button></p>
+            )}
+            {inspecting && !command && !undecided && !sourceError && (
               <section className="action-preview" aria-live="polite">
                 <strong>
                   {reviewOnly ? 'Prepare for review' : resolving ? 'Prepare and run' : 'Discover journeys'} · {targetOrigin}
@@ -1449,16 +1460,16 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
                 <span>
                   {reviewOnly
-                    ? `Share relevant code and setup details with ${recipient} to prepare a plan. No checks will run.`
+                    ? `Share relevant code and setup details, including previous checks, with ${recipient} to prepare a plan. No checks will run.`
                     : resolving
-                      ? `Share relevant code from connected repositories and available setup details with ${recipient}. Run this journey on ${targetOrigin} if its setup is ready.`
+                      ? `Share relevant code from connected repositories, available setup details and previous checks with ${recipient}. Run this journey on ${targetOrigin} if its setup is ready.`
                       : repositorySearch
                         ? `I agree to send my testing request and repository file names and sizes to ${recipient} to find relevant files. File contents and repository credentials are excluded from this AI request.`
                         : wholeApp
-                          ? `I agree to send this request, project repository file lists, and relevant source contents to ${recipient} to discover journeys and draft a plan.`
+                          ? `I agree to send this request, project repository file lists, relevant source contents, setup and previous checks to ${recipient} to discover journeys and draft a plan.`
                           : selectedSources
-                            ? `I have reviewed the selected context and agree to send my testing request, application context, and ${selectedSources} to ${recipient} to generate proposals.`
-                            : `I agree to send my testing request and application context to ${recipient} to generate proposals.`}
+                            ? `I have reviewed the selected context and agree to send my request, relevant source, setup, previous checks and ${selectedSources} to ${recipient} to generate proposals.`
+                            : `I agree to send my request, relevant source, setup and previous checks to ${recipient} to generate proposals.`}
                 </span>
               </label>
             )}
@@ -1530,6 +1541,28 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                 {confirmation}
               </p>
             )}
+            {projectDraft && !inspecting && conversation && !command && !emptyRequest && sources && (
+              <details className="automatic-context">
+                <summary>
+                  {sources.length > 0 ? `Using ${sources.length} ${sources.length === 1 ? 'repository' : 'repositories'}, setup and past checks` : 'Using project setup and past checks'}
+                </summary>
+                <p>{recipient} receives your request, app observations, relevant setup and approved checks, and any context you add.
+                  {sources.length > 0 && ' This includes file lists and relevant code from the repositories below.'} You’ll review the plan before any checks run.</p>
+                {sources.map(source => <p key={source.id}>{source.repository} · {source.ref}</p>)}
+                {conversation.home && conversation.onAccessSetup && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={generating || conversation.disabled}
+                    onClick={() => void conversation.onAccessSetup!(prompt).catch(err =>
+                      setRequestError(errorMessage(err, 'Could not save the request.')),
+                    )}
+                  >
+                    Save request & open setup
+                  </button>
+                )}
+              </details>
+            )}
             {!settingsOnly && (
               <div className="ai-actions">
                 {conversation ? (
@@ -1594,29 +1627,6 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
           </form>
         </>
       )}
-      {!planReply && !generating &&
-        conversation?.onAccessSetup &&
-        (!conversation.home || !emptyRequest) &&
-        !command &&
-        !wholeApp &&
-        !reviewOnly &&
-        !undecided && (
-          <p className="request-setup-note">
-            <LockKeyhole size={15} aria-hidden="true" /> Verify browser access to explore private pages.{' '}
-            <button
-              type="button"
-              className="link-button"
-              disabled={generating || conversation.disabled}
-              onClick={() => {
-                void conversation.onAccessSetup!(prompt).catch((err) =>
-                  setRequestError(errorMessage(err, 'Could not save the request.')),
-                )
-              }}
-            >
-              {prompt.trim() ? 'Save request & open setup' : 'Finish setup'}
-            </button>
-          </p>
-        )}
       {emptyRequest && conversation && !conversation.home && !generating && (
         <div className="suggestions" role="group" aria-label="Suggested requests">
           {suggestions.map(({ text, detail, Icon }) => (
@@ -1659,12 +1669,13 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                   : 'More context needed'}
               </h3>
               <p>Generated with {response.model}. Review assertions against your own requirements before saving.</p>
-              {response.discovery_id && (
+              {response.evidence && <PlanEvidence proposal={response} />}
+              {!response.evidence && response.discovery_id && (
                 <p>
                   Discovery source: <code>{response.discovery_id}</code>
                 </p>
               )}
-              {response.repository_snapshots && response.repository_snapshots.length > 0 && (
+              {!response.evidence && response.repository_snapshots && response.repository_snapshots.length > 0 && (
                 <p>
                   Repository sources:{' '}
                   {response.repository_snapshots

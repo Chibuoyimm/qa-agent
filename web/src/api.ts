@@ -232,6 +232,17 @@ export type SetupJourney = {
   source_refs: string[]
 }
 export type AiProposalResponse = {
+  evidence?: {
+    sources: {repository: string; role?: string; ref?: string; provider?: string; commit?: string; paths: string[]; note?: string; limited?: boolean}[] | null
+    checks: {name: string; status?: string}[] | null
+    profiles?: string[]
+    proposed_data?: string[]
+    verified_sign_in: boolean
+    test_account?: boolean
+    browser_pages?: number
+    browser_unavailable?: boolean
+  }
+  setup_actions?: ('sign_in' | 'source' | 'test_data')[]
   resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
   whole_app?: {sources: SourceSurvey[]; coverage: string[][]; needs_setup?: SetupJourney[] | null}

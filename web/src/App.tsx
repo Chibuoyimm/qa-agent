@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle, ArrowRight, ClipboardList, ChartNoAxesColumn, ListChecks, Plus, Settings2, LockKeyhole, ChevronsUpDown, Cpu, GitBranch, Globe2, KeyRound, Rocket, History } from 'lucide-react'
 import { GlassKnot, SectionArt } from './Scenery'
 import AppReadiness, { type VerifiedAccess } from './AppReadiness'
 import RunHistory from './RunHistory'
 import TaskWorkspace from './TaskWorkspace'
 import type { RequestMode } from './RequestStart'
-import ChatWorkspace from './ChatWorkspace'
 import Coverage from './Coverage'
 import RunReport from './RunReport'
 import ScenarioEditor from './ScenarioEditor'
@@ -16,6 +15,7 @@ import Releases from './Releases'
 import { api, ApiError, isActive, type TestingTask, type Journey, type Project, type Run, type Scenario, type ScenarioInput } from './api'
 import { checkCount, errorText, scenarioInput, runTitle } from './workspace'
 
+const ChatWorkspace = lazy(() => import('./ChatWorkspace'))
 type Page = 'connect' | 'test' | 'coverage' | 'results' | 'settings'
 const settingsTabs = ['App & access', 'AI connections', 'Repositories', 'App exploration', 'Releases', 'Earlier conversations'] as const
 type Setting = typeof settingsTabs[number]
@@ -587,15 +587,17 @@ export default function App() {
                   />
                 )}
                 {setting === 'Earlier conversations' && (
-                  <ChatWorkspace
-                    token={token}
-                    project={project}
-                    scenarios={scenarios}
-                    savedScenario={savedScenario}
-                    onReview={(input) => setEditor({ initial: input, source: 'proposal' })}
-                    onOpenRun={openRun}
-                    onRunQueued={changed}
-                  />
+                  <Suspense fallback={<p role="status">Loading earlier conversations…</p>}>
+                    <ChatWorkspace
+                      token={token}
+                      project={project}
+                      scenarios={scenarios}
+                      savedScenario={savedScenario}
+                      onReview={(input) => setEditor({ initial: input, source: 'proposal' })}
+                      onOpenRun={openRun}
+                      onRunQueued={changed}
+                    />
+                  </Suspense>
                 )}
                 {setting === 'AI connections' && (
                   <AiProposals

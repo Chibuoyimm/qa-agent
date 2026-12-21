@@ -53,7 +53,7 @@ export async function verifyProvidersUI(page, api, healthyID, faultyID, scenario
     const label = provider === 'anthropic' ? 'Anthropic' : 'Google Gemini';
     await page.getByLabel(`${label} API key`, { exact: true }).fill('synthetic-key');
     if (provider === 'anthropic') await page.getByLabel(/^Anthropic workspace ID/).filter({ visible: true }).fill('wrkspc_fixture');
-    await page.getByText(`I agree to send my testing request and application context to ${label} to generate proposals.`, { exact: true }).waitFor();
+    await page.getByText(`I agree to send my request, relevant source, setup and previous checks to ${label} to generate proposals.`, { exact: true }).waitFor();
     await consent.check();
     if (provider === 'google') {
       quota = true;

@@ -62,6 +62,7 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   }
   const summaries = await api(`/api/projects/${app.id}/repositories`);
   const selectedSources = planSources.map(source => summaries.find(item => item.id === source.snapshot_id));
+  const projectSources = await api(`/api/projects/${app.id}/repository-sources`);
   let setup;
   await api(`/api/projects/${app.id}/journeys`,{name:'Permissions'});
   await api(`/api/projects/${app.id}/journeys`,{name:'Invitations'});
@@ -76,6 +77,7 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
     const input=route.request().postDataJSON(); calls++;
     assert.equal(input.consent,true);
     assert.deepEqual(input.repository_snapshot_ids, planSources.map(source => source.snapshot_id));
+    assert.deepEqual(input.project_refs, Object.fromEntries(projectSources.map(source => [source.id, source.ref])));
     assert.equal(route.request().headers()['x-qa-provider-key'],'workspace-transient-key');
     const taskID=route.request().url().split('/tasks/')[1].split('/')[0];
     const task=await api(`/api/projects/${app.id}/tasks/${taskID}`);
@@ -96,6 +98,7 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
       assert.ok(!input.whole_app && !input.resolve_and_run, 'A reply only updates the draft plan');
     }
     const proposal={provider:'openai',model:'workspace-fixture',repository_snapshots:selectedSources,context_sha256:'fixture',discovery_id:discovery.id,scenarios:calls===2?proposed.slice(0,1):proposed,questions:calls===2?['What is the approved revenue?', 'Which browser should we use?', 'What else should we check?']:[],assumptions:[]};
+    proposal.evidence = {sources: [], verified_sign_in:true, browser_pages: 1, checks: [{name:'Existing sign-in', status:'passed'}]};
     insertFixtureTurn({id:input.request_id,project_id:app.id,task_id:taskID,prompt:input.prompt,proposal});
     const turn=(await api(`/api/projects/${app.id}/tasks/${taskID}/chat`)).turns.find(item=>item.id===input.request_id);
     await route.fulfill({json:turn});
@@ -110,6 +113,8 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   await page.getByRole('combobox',{name:'Journey',exact:true}).selectOption({label:'Permissions'});
   const handoff = 'Check that private account settings open after sign-in';
   await page.getByRole('textbox',{name:'Your message',exact:true}).fill(handoff);
+  assert.equal(await page.getByRole('button',{name:'Save request & open setup',exact:true}).count(), 0, 'A new request should not lead with manual sign-in setup');
+  await page.locator('.automatic-context:visible > summary').click();
   await page.getByRole('button',{name:'Save request & open setup',exact:true}).click();
   const signIn = page.getByRole('radio',{name:/Sign-in required/});
   const publicAccess = page.getByRole('radio',{name:/Public app/});
@@ -212,6 +217,9 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   const update = replies.getByRole('button',{name:'Update plan',exact:true});
   const answerQuestions = page.getByRole('button',{name:'Answer questions',exact:true});
   await revenue.waitFor({timeout:90000});
+  const evidencePanel = page.locator('.plan-evidence').last();
+  await evidencePanel.getByText(/4 saved snapshots · 1 app page · Verified sign-in · 1 previous check/).click();
+  await evidencePanel.locator('li').filter({hasText: 'Existing sign-in · passed'}).waitFor();
   await answerQuestions.click();
   assert.ok(await revenue.evaluate(el=>el===document.activeElement));
   await revenue.fill(revenueAnswer);
