@@ -41,28 +41,7 @@ func (p *Planner) subscriptionResponse(ctx context.Context, in Input, spec draft
 }
 
 func (p *Planner) streamSubscription(ctx context.Context, in Input, key string, spec draftSpec) (providerResponse, error) {
-	request := struct {
-		Model        string `json:"model"`
-		Instructions string `json:"instructions"`
-		Input        []struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		} `json:"input"`
-		Store  bool         `json:"store"`
-		Stream bool         `json:"stream"`
-		Text   responseText `json:"text"`
-	}{Model: in.Model, Instructions: spec.instructions, Store: false, Stream: true}
-	request.Input = append(request.Input, struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	}{"user", "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context})
-	format := providerRequest{}
-	format.Text.Format.Type = "json_schema"
-	format.Text.Format.Name = spec.name
-	format.Text.Format.Strict = true
-	format.Text.Format.Schema = spec.schema
-	request.Text = format.Text
-	body, err := json.Marshal(request)
+	body, err := openAIBody(in, spec, true)
 	if err != nil {
 		return providerResponse{}, ErrUpstream
 	}

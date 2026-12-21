@@ -3,7 +3,9 @@ package planner
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 )
@@ -12,15 +14,53 @@ type openAIProvider struct{ planner *Planner }
 type anthropicProvider struct{ planner *Planner }
 type geminiProvider struct{ planner *Planner }
 
-func (a openAIProvider) draft(ctx context.Context, in Input, key, workspace string, spec draftSpec) (string, error) {
+func openAIBody(in Input, spec draftSpec, subscription bool) ([]byte, error) {
 	request := providerRequest{Model: in.Model, Instructions: spec.instructions,
-		Input: "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context,
-		Store: false, MaxOutputTokens: outputLimit(in)}
+		Store: false, Stream: subscription}
+	if !subscription {
+		request.MaxOutputTokens = outputLimit(in)
+	}
 	request.Text.Format.Type = "json_schema"
 	request.Text.Format.Name = spec.name
 	request.Text.Format.Strict = true
 	request.Text.Format.Schema = spec.schema
-	body, err := json.Marshal(request)
+	if len(in.screens) > 0 {
+		type part struct {
+			Type     string `json:"type"`
+			Text     string `json:"text,omitempty"`
+			ImageURL string `json:"image_url,omitempty"`
+			Detail   string `json:"detail,omitempty"`
+		}
+		type message struct {
+			Role    string `json:"role"`
+			Content []part `json:"content"`
+		}
+		var content []part
+		for i, png := range in.screens {
+			content = append(content, part{Type: "input_text", Text: fmt.Sprintf("Screen %d", i+1)},
+				part{Type: "input_image", ImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), Detail: "high"})
+		}
+		return json.Marshal(struct {
+			providerRequest
+			Input []message `json:"input"`
+		}{request, []message{{"user", content}}})
+	}
+	request.Input = "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context
+	if subscription {
+		type message struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}
+		return json.Marshal(struct {
+			providerRequest
+			Input []message `json:"input"`
+		}{request, []message{{"user", request.Input}}})
+	}
+	return json.Marshal(request)
+}
+
+func (a openAIProvider) draft(ctx context.Context, in Input, key, workspace string, spec draftSpec) (string, error) {
+	body, err := openAIBody(in, spec, false)
 	if err != nil {
 		return "", ErrUpstream
 	}
@@ -65,11 +105,40 @@ type anthropicResponse struct {
 	} `json:"content"`
 }
 
+func anthropicBody(request anthropicRequest, images [][]byte) ([]byte, error) {
+	if len(images) == 0 {
+		return json.Marshal(request)
+	}
+	type source struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      []byte `json:"data"`
+	}
+	type part struct {
+		Type   string  `json:"type"`
+		Text   string  `json:"text,omitempty"`
+		Source *source `json:"source,omitempty"`
+	}
+	type message struct {
+		Role    string `json:"role"`
+		Content []part `json:"content"`
+	}
+	var content []part
+	for i, png := range images {
+		content = append(content, part{Type: "text", Text: fmt.Sprintf("Screen %d", i+1)},
+			part{Type: "image", Source: &source{"base64", "image/png", png}})
+	}
+	return json.Marshal(struct {
+		anthropicRequest
+		Messages []message `json:"messages"`
+	}{request, []message{{"user", content}}})
+}
+
 func (a anthropicProvider) draft(ctx context.Context, in Input, key, workspace string, spec draftSpec) (string, error) {
 	request := anthropicRequest{Model: in.Model, MaxTokens: outputLimit(in), System: spec.instructions,
 		Messages: []anthropicMessage{{Role: "user", Content: "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context}}}
 	request.OutputConfig.Format = jsonFormat{Type: "json_schema", Schema: spec.schema}
-	body, err := json.Marshal(request)
+	body, err := anthropicBody(request, in.screens)
 	if err != nil {
 		return "", ErrUpstream
 	}
@@ -92,8 +161,13 @@ func (a anthropicProvider) draft(ctx context.Context, in Input, key, workspace s
 	return content.Text, nil
 }
 
+type geminiImage struct {
+	MIMEType string `json:"mimeType"`
+	Data     []byte `json:"data"`
+}
 type geminiText struct {
-	Text string `json:"text"`
+	Text       string       `json:"text,omitempty"`
+	InlineData *geminiImage `json:"inlineData,omitempty"`
 }
 type geminiContent struct {
 	Role  string       `json:"role,omitempty"`
@@ -147,6 +221,14 @@ func (a geminiProvider) draft(ctx context.Context, in Input, key, workspace stri
 		Contents:          []geminiContent{{Role: "user", Parts: []geminiText{{Text: "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context}}}},
 	}
 	request.GenerationConfig.CandidateCount = 1
+	if len(in.screens) > 0 {
+		var parts []geminiText
+		for i, png := range in.screens {
+			parts = append(parts, geminiText{Text: fmt.Sprintf("Screen %d", i+1)},
+				geminiText{InlineData: &geminiImage{"image/png", png}})
+		}
+		request.Contents[0].Parts = parts
+	}
 	request.GenerationConfig.MaxOutputTokens = outputLimit(in)
 	request.GenerationConfig.ResponseFormat.Text.MIMEType = "application/json"
 	request.GenerationConfig.ResponseFormat.Text.Schema = spec.schema

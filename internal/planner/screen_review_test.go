@@ -1,0 +1,161 @@
+package planner
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const singleFinding = `{"screen":2,"category":"clarity","priority":"medium","title":"Unclear action","observation":"Two buttons say Go.","impact":"The next action is ambiguous.","suggestion":"Name each destination."}`
+const screenOutput = `{"screen_labels":["Home","Request form"],"findings":[` + singleFinding + `]}`
+
+func TestScreenReviewContract(t *testing.T) {
+	result, err := parseScreenReview(screenOutput, 2)
+	if err != nil || len(result.Findings) != 1 || result.ScreenLabels[result.Findings[0].Screen-1] != "Request form" {
+		t.Fatal("finding is detached from its screen", result, err)
+	}
+	clean, err := parseScreenReview(`{"screen_labels":["Home"],"findings":[]}`, 1)
+	if err != nil || clean.Findings == nil || len(clean.Findings) != 0 {
+		t.Fatal("empty findings should be a valid completed review", err)
+	}
+	for _, bad := range []string{
+		`{}`, `{"findings":[]}`, `{"screen_labels":["One","Two"],"findings":null}`,
+		screenOutput + `{}`, strings.Replace(screenOutput, "Home", " ", 1),
+		strings.Replace(screenOutput, `"Home",`, "", 1),
+		strings.Replace(screenOutput, "Home", "user@company.test", 1),
+		strings.Replace(screenOutput, "Unclear action", "https://example.test", 1),
+		strings.Replace(screenOutput, "Unclear action", "9beadb5c-6a3b-494e-9cbf-654c6ceb5d58", 1),
+		strings.Replace(screenOutput, "Unclear action", strings.Repeat("x", 221), 1),
+		strings.Replace(screenOutput, "Name each destination.", "", 1),
+		strings.Replace(screenOutput, `"screen":2`, `"screen":0`, 1),
+		strings.Replace(screenOutput, `"screen":2`, `"screen":3`, 1),
+		strings.Replace(screenOutput, "medium", "block", 1),
+		strings.Replace(screenOutput, "clarity", "other", 1),
+		strings.Replace(screenOutput, `"category"`, `"actions":[],"category"`, 1),
+		strings.Replace(screenOutput, singleFinding, singleFinding+","+singleFinding, 1),
+	} {
+		if got, err := parseScreenReview(bad, 2); !errors.Is(err, ErrInvalidResponse) || got != nil {
+			t.Errorf("accepted malformed or sensitive output %s", bad)
+		}
+	}
+}
+
+func TestScreenReviewProviderRequestsAreImageOnly(t *testing.T) {
+	images := [][]byte{[]byte("first-preview"), []byte("second-preview")}
+	for _, provider := range []string{"openai", "anthropic", "google", "chatgpt"} {
+		t.Run(provider, func(t *testing.T) {
+			calls := 0
+			route := provider
+			if provider == "chatgpt" {
+				route = "openai"
+			}
+			p, err := NewProviders([]ProviderSettings{{Provider: route, Models: "vision", ManagedKey: "workspace-secret"}}, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				data, err := io.ReadAll(r.Body)
+				if err != nil || !json.Valid(data) || !bytes.Contains(data, []byte("screen_labels")) {
+					t.Fatal("missing review schema", err)
+				}
+				for _, private := range []string{"private prompt", "private context", "workspace-secret", "account-secret", "private-id", "api-key"} {
+					if bytes.Contains(data, []byte(private)) {
+						t.Error("unrelated content in review")
+					}
+				}
+				first, second := base64.StdEncoding.EncodeToString(images[0]), base64.StdEncoding.EncodeToString(images[1])
+				body := string(data)
+				if strings.Count(body, first) != 1 || strings.Count(body, second) != 1 ||
+					strings.Index(body, first) > strings.Index(body, second) || strings.Index(body, "Screen 1") < 0 || strings.Index(body, "Screen 2") < 0 {
+					t.Fatal("missing, duplicated or reordered images")
+				}
+				if route == "openai" {
+					if strings.Count(body, `"type":"input_image"`) != 2 || !strings.Contains(body, `"store":false`) ||
+						!strings.Contains(body, "data:image/png;base64,"+first) || !strings.Contains(body, `"name":"qa_screen_review"`) {
+						t.Fatal("incorrect vision contract")
+					}
+					if provider == "chatgpt" {
+						if !strings.Contains(body, `"stream":true`) || strings.Contains(body, "max_output_tokens") ||
+							r.Header.Get("Authorization") != "Bearer account-secret" {
+							t.Fatal("incorrect subscription contract")
+						}
+						completed := strings.Replace(completedEvent(t), quotedText(t, validOutput), quotedText(t, screenOutput), 1)
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(completed))}, nil
+					}
+					return providerReply("completed", screenOutput), nil
+				}
+				if provider == "anthropic" && strings.Count(body, `"source":{"type":"base64","media_type":"image/png"`) != 2 {
+					t.Error("incorrect Anthropic images")
+				}
+				if provider == "google" && strings.Count(body, `"inlineData":{"mimeType":"image/png"`) != 2 {
+					t.Error("incorrect Gemini images")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(adapterReply(provider, screenOutput)))}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := Input{Provider: route, Model: "vision", CredentialMode: "byok", Consent: true, Prompt: "private prompt", Context: "private context", RepositorySnapshotIDs: []string{"private-id"}}
+			if provider == "chatgpt" {
+				in.screens = images
+				response, err := p.streamSubscription(context.Background(), in, "account-secret", draftSpec{screenInstructions, "qa_screen_review", screenSchema})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := openAIOutput(response)
+				if err != nil || out != screenOutput {
+					t.Error("subscription response", err)
+				}
+			} else {
+				output, err := p.ReviewScreens(context.Background(), in, "api-key", images)
+				if err != nil || len(output.Findings) != 1 || output.Findings[0].Screen != 2 {
+					t.Fatal("invalid review", err)
+				}
+			}
+			if calls != 1 {
+				t.Fatal("unexpected number of provider requests", calls)
+			}
+		})
+	}
+}
+
+func quotedText(t *testing.T, value string) string {
+	t.Helper()
+	js, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(js)
+}
+
+func TestScreenReviewRequiresExplicitSharingAndSupportedConnection(t *testing.T) {
+	p, err := New("test-model", "workspace-secret", roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("invalid request left the server")
+		return nil, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []Input{
+		{Provider: "openai", CredentialMode: "managed", Model: "test-model"},
+		{Provider: "openai", CredentialMode: "managed", Model: "unapproved", Consent: true},
+		{Provider: "opencode-go", CredentialMode: "opencode", Model: "test-model", Consent: true},
+		{Provider: "openai", CredentialMode: "byok", Model: "test-model", Consent: true},
+	} {
+		if _, err := p.ReviewScreens(context.Background(), in, "", [][]byte{{1}}); err == nil {
+			t.Fatal("missing rejection")
+		}
+	}
+	in := Input{Provider: "openai", CredentialMode: "managed", Model: "test-model", Consent: true}
+	if _, err := p.ReviewScreens(context.Background(), in, "unexpected-key", [][]byte{{1}}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("a one-time key must not silently bill a shared account", err)
+	}
+	for _, images := range [][][]byte{nil, make([][]byte, 13)} {
+		if _, err := p.ReviewScreens(context.Background(), in, "", images); !errors.Is(err, ErrInvalid) {
+			t.Fatal(err)
+		}
+	}
+}

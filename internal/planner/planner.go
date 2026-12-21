@@ -47,6 +47,8 @@ var schemaFile embed.FS
 var setupSchema json.RawMessage
 
 type Input struct {
+	// Set only after the server resolves the operator's selection against a run.
+	screens               [][]byte
 	ProjectRefs           map[string]string   `json:"project_refs,omitempty"`
 	Evidence              *qa.PlanEvidence    `json:"-"`
 	SignIn                bool                `json:"-"`
@@ -258,6 +260,10 @@ func (p *Planner) Validate(in Input, byokKey string) error {
 		}
 		seenIDs[id] = true
 	}
+	return p.validateAccess(in, byokKey)
+}
+
+func (p *Planner) validateAccess(in Input, byokKey string) error {
 	if in.CredentialMode == "chatgpt" {
 		if (in.Provider != "" && in.Provider != "openai") || in.WorkspaceID != "" {
 			return fmt.Errorf("%w: ChatGPT plan access requires OpenAI without a workspace header", ErrInvalid)
@@ -322,7 +328,8 @@ type providerRequest struct {
 	Instructions    string       `json:"instructions"`
 	Input           string       `json:"input"`
 	Store           bool         `json:"store"`
-	MaxOutputTokens int          `json:"max_output_tokens"`
+	MaxOutputTokens int          `json:"max_output_tokens,omitempty"`
+	Stream          bool         `json:"stream,omitempty"`
 	Text            responseText `json:"text"`
 }
 
@@ -544,7 +551,7 @@ func openAIOutput(provider providerResponse) (string, error) {
 	return outputText, nil
 }
 
-// draftSpec is the structured contract for the two supported model operations.
+// draftSpec is the structured contract for one model operation.
 type draftSpec struct {
 	instructions, name string
 	schema             json.RawMessage
@@ -561,6 +568,9 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 		return "", ErrBusy
 	}
 	deadline := p.deadline
+	if len(in.screens) > 0 {
+		deadline *= 2
+	}
 	// A focused plan with project evidence can include several independent
 	// cases. Give synthesis the longer budget within the request deadline.
 	if in.Journey || in.WholeApp || in.SignIn || (in.Evidence != nil && spec.name == p.proposalSpec().name) {
