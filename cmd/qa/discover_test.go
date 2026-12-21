@@ -114,9 +114,11 @@ func TestDiscoverTerminalFailureAndTimeout(t *testing.T) {
 			cancel++
 		}
 	}))
-	defer server.Close()
 	var out, errOut bytes.Buffer
 	code := execute(context.Background(), []string{"discover", "--project", "p1", "--poll", "5ms", "--timeout", "100ms"}, discoveryEnv(server.URL), &out, &errOut)
+	// The last poll can still be handling the request after the client times out.
+	// Wait for the handler to finish before reading its counters.
+	server.Close()
 	if code != 2 || post != 1 || get == 0 || cancel != 0 || !strings.Contains(errOut.String(), "remote job may still be active") {
 		t.Fatalf("code=%d post=%d get=%d cancel=%d stderr=%q", code, post, get, cancel, errOut.String())
 	}
