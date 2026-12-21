@@ -51,7 +51,10 @@ test('mask independent account text, cap intermediate images and reserve space f
   const steps = Array.from({ length: 6 }, () => [{ action: 'click' }, { action: 'assert_visible' }]).flat();
   for (let i = 0; i < 6; i++) {
     const index = 2 * i + 1;
-    await page.setContent(`<main><p>Account ${i}@example.test</p><b>Section ${Math.max(1,i)}</b></main>`);
+    await page.setContent(`<main><p>Account ${i}@example.test</p>
+      <p>Welcome, requester ${i}59fc3544a904e50bda25f9cb75af613</p>
+      <p>Reference ${i}811595f-73d0-48d0-9e6d-f46c7646dd86</p>
+      <b>Section ${Math.max(1,i)}</b></main>`);
     await captures.observe(page, steps, { index, action: 'assert_visible', status: 'passed' }, {});
   }
   assert.deepEqual(captures.snapshot().review_screens.map(screen => screen.step), [2, 6, 8, 12]);

@@ -9,7 +9,7 @@ const browserAssertions = new Set<Step['action']>([
 ]);
 
 // These are separate from the original local screenshots and videos. Only
-// these masked PNGs are eligible for a later, explicitly requested review.
+// these masked PNGs are eligible for a manual or opted-in project review.
 export class ReviewScreens {
   private readonly captures: ReviewScreen[] = [];
   private incomplete = false;
@@ -42,9 +42,10 @@ export class ReviewScreens {
         if (value) values.add(value);
       }
       for (const value of values) mask.push(page.getByText(value));
-      // An account address can appear outside a field even if an existing
-      // session supplied it instead of a fill step. This is best effort only.
+      // A signed-in page can echo account details outside form fields.
+      // Mask common opaque IDs as well as email, including on other pages.
       mask.push(page.getByText(/[^\s@]{1,64}@[^\s@]{1,255}\.[a-z]{2,}/i));
+      mask.push(page.getByText(/[a-f0-9]{24,}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i));
       const bytes = await page.screenshot({ type: 'png', mask, maskColor: '#dce2ee', timeout: 2500 });
       if (bytes.length > 3 * 1024 * 1024) {
         this.incomplete = true;
