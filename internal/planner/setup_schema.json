@@ -158,7 +158,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["click", "assert_visible", "assert_absent"]
+                      "enum": ["click", "assert_visible", "assert_absent", "assert_invalid"]
                     },
                     "test_id": {
                       "type": ["string", "null"]
@@ -168,6 +168,15 @@
                     }
                   },
                   "required": ["action", "test_id", "locator"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {"type": "string", "enum": ["assert_alert"]},
+                    "value": {"type": "string"}
+                  },
+                  "required": ["action", "value"]
                 },
                 {
                   "type": "object",

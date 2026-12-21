@@ -23,13 +23,13 @@
               "additionalProperties": false,
               "required": ["action", "path", "test_id", "value", "secret_env", "locator", "save_as", "json_pointer", "value_ref"],
               "properties": {
-                "action": {"type": "string", "enum": ["navigate", "fill", "click", "assert_text", "assert_visible", "assert_absent", "assert_path", "select_option", "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number"]},
+                "action": {"type": "string", "enum": ["navigate", "fill", "click", "assert_text", "assert_visible", "assert_absent", "assert_invalid", "assert_alert", "assert_path", "select_option", "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number"]},
                 "path": {"type": ["string", "null"], "description": "Same-origin pathname only. Omit query strings and URL fragments. For navigate and assert_path all other operand fields are null."},
                 "save_as": {"type": ["string", "null"]},
                 "json_pointer": {"type": ["string", "null"]},
                 "value_ref": {"type": ["string", "null"]},
                 "test_id": {"type": ["string", "null"]},
-                "value": {"type": ["string", "null"]},
+                "value": {"type": ["string", "null"], "description": "For assert_alert supply the exact visible message here and leave all other operands null. For assert_invalid supply only the field locator or test_id, with value null."},
                 "secret_env": {"type": ["string", "null"]},
                 "locator": {
                   "type": ["object", "null"],
