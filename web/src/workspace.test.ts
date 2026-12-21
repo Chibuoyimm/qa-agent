@@ -4,7 +4,7 @@ import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRun
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
-import { initialSelection, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+import { initialSelection, lastSuccessfulReview, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
 
 test('visual findings follow the submitted screen order across shared and excluded captures', () => {
   const run: Run = {
@@ -35,6 +35,10 @@ test('visual findings follow the submitted screen order across shared and exclud
   assert.equal(initialSelection(run,many).selectedIDs.size,12)
   run.screen_reviews.unshift({...completed,screen_ids:['left-out'],status:'failed'})
   assert.deepEqual([...initialSelection(run,captures).selectedIDs],['left-out'])
+  const other = { ...run, project_id:'elsewhere', screen_reviews:[{...completed,model:'other',created_at:'2026-12-24'}] }
+  const earlier = { ...run, screen_reviews:[{...completed,model:'prior',created_at:'2026-12-01'}] }
+  assert.equal(lastSuccessfulReview([earlier, other, run], 'app'), completed)
+  assert.equal(lastSuccessfulReview([other], 'app'), undefined)
   run.screen_reviews.shift()
   assert.equal(reviewSummary(run),'1 visual finding')
   assert.equal(uxCount(run),0)
@@ -44,6 +48,10 @@ test('visual findings follow the submitted screen order across shared and exclud
   assert.equal(reviewSummary(run),'Screen review unavailable')
   run.screen_reviews[0].status = 'completed'
   assert.equal(reviewSummary(run),'No visual issues flagged')
+  run.screen_reviews[0] = { ...completed, automatic:true, status:'pending', queued:true }
+  assert.equal(reviewSummary(run),'Screen review queued')
+  run.screen_reviews[0] = { ...completed, automatic:true, status:'skipped', reason:'No captures.' }
+  assert.equal(reviewSummary(run),'Screen review skipped')
 })
 
 test('screen reviews offer only active sharing connections or explicitly configured API models', () => {
@@ -58,8 +66,11 @@ test('screen reviews offer only active sharing connections or explicitly configu
     ],
   }
   assert.deepEqual(reviewConnections(config).map(c=>[c.mode,c.provider]),[['chatgpt','openai'],['managed','google'],['byok','google']])
+  assert.deepEqual(reviewConnections(config,true).map(c=>[c.mode,c.provider]),[['chatgpt','openai'],['managed','google']])
   account.sharing = false
   assert.ok(reviewConnections(config).every(c=>c.provider==='google'))
+  config.providers[1].managed_available = false
+  assert.deepEqual(reviewConnections(config,true),[])
 })
 
 test('UX notes keep the observed limit separate from suggestions, status and coverage', () => {

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, Expand, LoaderCircle, ScanEye, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { formatDate, providerName, type Run, type ScreenReview } from './api'
+import { formatDate, providerName, type Project, type Run, type ScreenReview } from './api'
+import AutomaticReviews from './AutomaticReviews'
 import { reviewCaptures, reviewedImages, sourceLabel, type Capture } from './screenReview'
 import ReviewSelection, { ScreenImage } from './ReviewSelection'
 
 type PanelProps = {
   token: string
   run: Run
+  project: Project
   onRecorded: (review: ScreenReview) => void
 }
 
@@ -55,7 +57,8 @@ function Findings({ review, captures, token, enlarge }: {
   review: ScreenReview; captures: Capture[]; token: string; enlarge: (capture: Capture, items: Capture[]) => void
 }) {
   const images = reviewedImages(review, captures)
-  if (review.status === 'failed') return <p role="status">The review didn’t finish. No conclusions were recorded.</p>
+  if (review.status === 'skipped' || review.status === 'failed') return <p role="status">{review.reason || 'The review didn’t finish. No conclusions were recorded.'}</p>
+  if (review.queued) return <p className="review-progress" role="status"><LoaderCircle size={16} className="spin"/> Waiting to review these screens. You can leave this page.</p>
   if (review.status === 'pending') return <p className="review-progress" role="status"><LoaderCircle size={16} className="spin"/> Reviewing {screenCount(review.screen_ids.length)} with {review.model}…</p>
   if (review.findings.length === 0) return <p>The model didn’t flag any issues in the selected screens. Other states were outside this review.</p>
   return <div className="visual-findings">{review.findings.map((finding, index) => {
@@ -83,13 +86,15 @@ function Findings({ review, captures, token, enlarge }: {
   })}</div>
 }
 
-function reviewLabel(review: ScreenReview) {
+function reviewLabel(review: ScreenReview, total: number) {
   const findings = review.findings.length === 1 ? '1 finding' : review.findings.length + ' findings'
-  const status = review.status === 'completed' ? findings : review.status === 'pending' ? 'Reviewing' : 'Unavailable'
-  return [status, screenCount(review.screen_ids.length), providerName(review.provider), review.model].join(' · ')
+  const status = { completed: findings, pending: review.queued ? 'Queued' : 'Reviewing', failed: 'Unavailable', skipped: 'Skipped' }
+  const count = review.screen_ids.length
+  const coverage = count < total ? count + ' of ' + screenCount(total) : screenCount(count)
+  return [review.automatic && 'Automatic', status[review.status], count && coverage, providerName(review.provider), review.model].filter(Boolean).join(' · ')
 }
 
-export default function ScreenReviewPanel({ token, run, onRecorded }: PanelProps) {
+export default function ScreenReviewPanel({ token, run, project, onRecorded }: PanelProps) {
   const [choosing, setChoosing] = useState(false)
   const [sending, setSending] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -98,7 +103,7 @@ export default function ScreenReviewPanel({ token, run, onRecorded }: PanelProps
   const captures = reviewCaptures(run)
   const [latest, ...previous] = run.screen_reviews ?? []
   const incomplete = run.results.some(r => r.screen_capture_incomplete)
-  if (run.status !== 'passed' && run.status !== 'failed') return null
+  if (!['passed', 'failed', 'blocked', 'error'].includes(run.status)) return null
   if (!captures.length && !latest && !incomplete) return null
   const enlarge = (initial: Capture, items = captures) => setViewer({ initial, items })
   const showImages = (review: ScreenReview) => {
@@ -110,12 +115,12 @@ export default function ScreenReviewPanel({ token, run, onRecorded }: PanelProps
     setChoosing(false)
     requestAnimationFrame(() => toggle.current?.focus())
   }
-  const choose = !latest ? 'Choose screens' : latest.status === 'failed' ? 'Try again' : 'New review'
+  const choose = !latest || latest.status === 'skipped' ? 'Choose screens' : latest.status === 'failed' ? 'Try again' : 'New review'
   return <section className="flow-card visual-review" aria-label="Visual UX review">
     <header className="flow-row">
       <div>
         <h2><ScanEye size={20} aria-hidden="true" />Visual UX review</h2>
-        <p>{latest && !choosing ? reviewLabel(latest) : captures.length ? `Review ${screenCount(captures.length)} for confusing feedback, layout and navigation.` : 'No masked screens available.'}</p>
+        <p>{latest && !choosing ? reviewLabel(latest, captures.length) : captures.length ? `Review ${screenCount(captures.length)} for confusing feedback, layout and navigation.` : 'No masked screens available.'}</p>
       </div>
       {!!captures.length && latest?.status !== 'pending' && <button className="button button-outline" ref={toggle}
         aria-expanded={choosing} disabled={sending} onClick={() => choosing ? close() : setChoosing(true)}>
@@ -132,12 +137,14 @@ export default function ScreenReviewPanel({ token, run, onRecorded }: PanelProps
       </div>}
       {previous.length > 0 && <details className="review-history" open={showHistory} onToggle={event => setShowHistory(event.currentTarget.open)}><summary>Earlier reviews ({previous.length})</summary>
         {showHistory && previous.map(review => <article key={review.id}>
-          <h3>{reviewLabel(review)}</h3><small>{formatDate(review.created_at)}</small>
+          <h3>{reviewLabel(review, captures.length)}</h3><small>{formatDate(review.created_at)}</small>
           <Findings review={review} captures={captures} token={token} enlarge={enlarge}/>
           {review.status === 'completed' && <button className="link-button" onClick={() => showImages(review)}>View {screenCount(review.screen_ids.length)}</button>}
         </article>)}
       </details>}
     </>}
+    {!choosing && project.id === run.project_id && <AutomaticReviews compact token={token} project={project}
+      recent={run.screen_reviews?.find(item => item.status === 'completed')} />}
     {viewer && <ScreenViewer {...viewer} token={token} runID={run.id} close={() => setViewer(undefined)} />}
   </section>
 }

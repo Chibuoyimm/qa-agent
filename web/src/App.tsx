@@ -8,6 +8,8 @@ import type { RequestMode } from './RequestStart'
 import Coverage from './Coverage'
 import ScenarioEditor from './ScenarioEditor'
 import AiProposals from './AiProposals'
+import AutomaticReviews from './AutomaticReviews'
+import { lastSuccessfulReview } from './screenReview'
 import RepositorySnapshots from './RepositorySnapshots'
 import Discoveries from './Discoveries'
 import Releases from './Releases'
@@ -155,7 +157,7 @@ export default function App() {
         const [checks, tracked, attempts, requests, verified] = await Promise.all([api<Scenario[]>(token, `/api/projects/${project!.id}/scenarios`, { signal: abort.signal }), api<Journey[]>(token, `/api/projects/${project!.id}/journeys`, { signal: abort.signal }), api<Run[]>(token, `/api/projects/${project!.id}/runs`, { signal: abort.signal }), api<TestingTask[]>(token, `/api/projects/${project!.id}/tasks?for=results`, {signal: abort.signal}), api<VerifiedAccess>(token, `/api/projects/${project!.id}/access`, {signal: abort.signal})])
         if (abort.signal.aborted) return
         setScenarios(checks); setJourneys(tracked); setRuns(attempts); setTasks(requests); setAccess(verified); setError('')
-        if (['queued','running'].includes(verified.verification_status || '') || attempts.some(run => isActive(run.status))) timer = setTimeout(() => void load(), 2200)
+        if (['queued','running'].includes(verified.verification_status || '') || attempts.some(run => isActive(run.status) || run.screen_reviews?.[0]?.status === 'pending')) timer = setTimeout(() => void load(), 2200)
       } catch (err) { if (!abort.signal.aborted) setError(errorText(err)) }
     }
     void load()
@@ -446,6 +448,7 @@ export default function App() {
                 <Suspense fallback={<p role="status">Loading results…</p>}>
                   <RunReport
                     token={token}
+                    project={project}
                     id={route.run}
                     snapshotHref={snapshotHref}
                     onBack={() => navigate({ run: '' })}
@@ -602,15 +605,18 @@ export default function App() {
                   </Suspense>
                 )}
                 {setting === 'AI connections' && (
-                  <AiProposals
-                    key={`settings-${project.id}`}
-                    token={token}
-                    projectId={project.id}
-                    settingsOnly
-                    onReady={setAIReady}
-                    onClose={() => {}}
-                    onReview={() => {}}
-                  />
+                  <>
+                    <AutomaticReviews key={project.id} token={token} project={project} recent={lastSuccessfulReview(runs, project.id)} />
+                    <AiProposals
+                      key={`settings-${project.id}`}
+                      token={token}
+                      projectId={project.id}
+                      settingsOnly
+                      onReady={setAIReady}
+                      onClose={() => {}}
+                      onReview={() => {}}
+                    />
+                  </>
                 )}
                 {setting === 'Repositories' && returnToSignIn === project.id && !currentSearch && (
                   <div className="flow-row return-to-setup">

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Expand, LoaderCircle, ScanEye } from 'lucide-react'
-import { api, newRequestID, providerName, type AiConfig, type ChatGptModel, type Run, type ScreenReview } from './api'
-import { initialSelection, maxReviewImages, reviewConnections, sourceLabel, type Capture, type ReviewConnection } from './screenReview'
+import { api, newRequestID, providerName, type Run, type ScreenReview } from './api'
+import { initialSelection, maxReviewImages, sourceLabel, type Capture } from './screenReview'
+import { ReviewModelFields, useReviewModel } from './ReviewModel'
 import { errorText } from './workspace'
 
 type ImageProps = {
@@ -41,14 +42,6 @@ export function ScreenImage({ token, runID, capture, onReady }: ImageProps) {
   return <img alt={(capture.label || 'Masked screenshot') + ' · ' + sourceLabel(capture)} src={url} onLoad={() => onReady?.(capture.id)} onError={() => setFailed(true)} />
 }
 
-function preferredModel(projectId: string) {
-  try {
-    return (JSON.parse(localStorage.getItem('qa-ai-choice:' + projectId) || '{}') ?? {}) as {
-      provider?: string; credentialMode?: string; model?: string; selectedProfileId?: string
-    }
-  } catch { return {} }
-}
-
 type SelectionProps = {
   token: string
   run: Run
@@ -62,64 +55,17 @@ type SelectionProps = {
 
 export default function ReviewSelection({ token, run, captures: allCaptures, enlarge, onRecorded, onClose, submitting, setSubmitting }: SelectionProps) {
   const [{ ordered: captures, reviewed, selectedIDs }] = useState(() => initialSelection(run, allCaptures))
-  const [connections, setConnections] = useState<ReviewConnection[]>([])
-  const [connection, setConnection] = useState<ReviewConnection>()
-  const [models, setModels] = useState<ChatGptModel[]>([])
-  const [model, setModel] = useState('')
+  const choice = useReviewModel(token, run.project_id)
+  const { connection, model, loading, configError } = choice
   const [key, setKey] = useState('')
   const [workspace, setWorkspace] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [configError, setConfigError] = useState('')
   const [ready, setReady] = useState<Set<string>>(new Set())
   const [limit, setLimit] = useState(maxReviewImages)
   const [selected, setSelected] = useState(selectedIDs)
   const [error, setError] = useState('')
   const submission = useRef<AbortController | null>(null)
   const request = useRef({ selection: '', id: '' })
-  const [preferred] = useState(() => preferredModel(run.project_id))
-
-  useEffect(() => {
-    const abort = new AbortController()
-    void api<AiConfig>(token, '/api/ai/config', { signal: abort.signal }).then(config => {
-      if (abort.signal.aborted) return
-      const choices = reviewConnections(config)
-      setConnections(choices)
-      const saved = choices.find(c => c.provider === preferred.provider && c.mode === preferred.credentialMode &&
-        (!c.profileID || !preferred.selectedProfileId || preferred.selectedProfileId === c.profileID))
-      setConnection(saved ?? choices[0])
-      if (choices.length === 0) {
-        setConfigError('Connect an image-capable model in Settings to review these screens.')
-        setLoading(false)
-      }
-    }).catch(err => {
-      if (!abort.signal.aborted) { setConfigError(errorText(err)); setLoading(false) }
-    })
-    return () => { abort.abort(); submission.current?.abort() }
-  }, [preferred, token])
-
-  useEffect(() => {
-    if (!connection) return
-    const abort = new AbortController()
-    setConfigError('')
-    setLoading(true)
-    async function loadModels(choice: ReviewConnection) {
-      try {
-        const available = choice.profileID
-          ? await api<ChatGptModel[]>(token, '/api/ai/chatgpt/models?profile_id=' + encodeURIComponent(choice.profileID), { signal: abort.signal })
-          : choice.models.map(slug => ({ slug, display_name: slug }))
-        if (abort.signal.aborted) return
-        setModels(available)
-        setModel(available.find(m => m.slug === preferred.model)?.slug ?? available[0]?.slug ?? '')
-        if (!available.length) setConfigError('No models available. Choose another connection or check Settings.')
-      } catch (err) {
-        if (!abort.signal.aborted) setConfigError(errorText(err))
-      } finally {
-        if (!abort.signal.aborted) setLoading(false)
-      }
-    }
-    void loadModels(connection)
-    return () => abort.abort()
-  }, [connection, token, preferred])
+  useEffect(() => () => submission.current?.abort(), [])
 
   const ids = captures.filter(item => selected.has(item.id)).map(item => item.id)
   const missing = ids.filter(id => !ready.has(id)).length
@@ -208,24 +154,10 @@ export default function ReviewSelection({ token, run, captures: allCaptures, enl
     </div>
     {limit < captures.length && <button className="link-button" onClick={() => setLimit(limit + maxReviewImages)}>Show more screens ({captures.length - limit} remaining)</button>}
     <div className="screen-model">
-      {connections.length > 0 && <label>Connection
-        <select value={connection ? connections.indexOf(connection) : ''} disabled={submitting} onChange={event => {
-          setModel(''); setModels([]); setKey(''); setWorkspace(''); setError(''); setConnection(connections[Number(event.target.value)])
-        }}>
-          {connections.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}
-        </select>
-      </label>}
-      {connection && <label>Review model
-        <select value={model} disabled={submitting || loading || !models.length} onChange={event => setModel(event.target.value)}>
-          {!models.length && <option value="">{loading ? 'Loading models…' : 'No models available'}</option>}
-          {models.map(m => <option key={m.slug} value={m.slug}>{m.display_name || m.slug}</option>)}
-        </select>
-      </label>}
+      <ReviewModelFields choice={choice} disabled={submitting} onChange={() => { setKey(''); setWorkspace(''); setError('') }} />
       {byok && <label>One-time API key<input type="password" autoComplete="off" maxLength={4096} disabled={submitting} value={key} onChange={event => setKey(event.target.value)} /></label>}
       {byok && connection?.provider === 'anthropic' && <label>Workspace ID (optional)<input value={workspace} disabled={submitting} onChange={event => setWorkspace(event.target.value)} /></label>}
     </div>
-    {loading && !connection && <p role="status">Checking connections…</p>}
-    {configError && <p role="alert">{configError}</p>}
     {missing > 0 && <p role="status">Each selected preview must load first. Deselect any unavailable screens.</p>}
     {error && <p role="alert">{error}</p>}
     <div className="flow-row screen-send">

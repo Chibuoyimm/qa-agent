@@ -3,7 +3,7 @@ import JourneyProgress from './JourneyProgress'
 import ScreenReviewPanel from './ScreenReviewPanel'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Lightbulb, RefreshCw, Square, Image, Video } from 'lucide-react'
-import { api, formatDate, isActive, newRequestID, type Artifact, type FindingReview, type Run, type Scenario, type ScenarioResult } from './api'
+import { api, formatDate, isActive, newRequestID, type Artifact, type FindingReview, type Project, type Run, type Scenario, type ScenarioResult } from './api'
 import { errorText, runCounts, compareRuns, completionLabel, checkCount, stepLabel } from './workspace'
 import { uxCopy, uxCount, uxLabel } from './uxNotes'
 
@@ -110,7 +110,7 @@ function FailureSummary({scenario,result,run,token}:{scenario:Scenario;result:Sc
   </>
 }
 
-export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate, onChanged, snapshotHref, title }: { token: string; id: string; onBack: () => void; onOpenRun: (id: string) => void; onInvestigate: (run: Run) => void; onChanged: () => void; title?: string; snapshotHref: (id: string) => string }) {
+export default function RunReport({ token, project, id, onBack, onOpenRun, onInvestigate, onChanged, snapshotHref, title }: { token: string; project: Project; id: string; onBack: () => void; onOpenRun: (id: string) => void; onInvestigate: (run: Run) => void; onChanged: () => void; title?: string; snapshotHref: (id: string) => string }) {
   const [run, setRun] = useState<Run | null>(null)
   const [original, setOriginal] = useState<Run | null>(null)
   const [originalReviews, setOriginalReviews] = useState<FindingReview[]>([])
@@ -186,7 +186,7 @@ export default function RunReport({ token, id, onBack, onOpenRun, onInvestigate,
   const counts = run ? runCounts(run) : null
   const partial = run?.plan_scopes?.some(p => p.needs_setup.length || p.omitted?.length || p.unknown_selection)
   const reportTitle = run?.scenarios.length===1 ? run.scenarios[0].name : title || 'App checks'
-  const visualReview = run && <ScreenReviewPanel key={run.id} token={token} run={run} onRecorded={review => {
+  const visualReview = run && <ScreenReviewPanel key={run.id} token={token} run={run} project={project} onRecorded={review => {
     if (review.status === 'pending') { setRevision(value => value + 1); return }
     setRun(current => current?.id === review.run_id
       ? { ...current, screen_reviews: [review, ...(current.screen_reviews ?? []).filter(item => item.id !== review.id)] }

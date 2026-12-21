@@ -48,6 +48,8 @@ export function sourceLabel(capture: Capture) {
 export function reviewSummary(run: Run) {
   const review = run.screen_reviews?.[0]
   if (!review) return ''
+  if (review.status === 'skipped') return 'Screen review skipped'
+  if (review.queued) return 'Screen review queued'
   if (review.status === 'pending') return 'Reviewing screens…'
   if (review.status === 'failed') return 'Screen review unavailable'
   if (!review.findings.length) return 'No visual issues flagged'
@@ -62,7 +64,17 @@ export type ReviewConnection = {
   profileID?: string
 }
 
-export function reviewConnections(config: AiConfig) {
+export function lastSuccessfulReview(runs: Run[], projectID: string) {
+  let latest: ScreenReview | undefined
+  for (const run of runs) {
+    if (run.project_id !== projectID) continue
+    const review = run.screen_reviews?.find(item => item.status === 'completed')
+    if (review && (!latest || Date.parse(review.created_at) > Date.parse(latest.created_at))) latest = review
+  }
+  return latest
+}
+
+export function reviewConnections(config: AiConfig, automatic = false) {
   const connections: ReviewConnection[] = []
   const chat = config.chatgpt
   const account = chat?.profiles?.find(p => p.connected && p.sharing && p.id === chat.active_profile_id)
@@ -72,7 +84,7 @@ export function reviewConnections(config: AiConfig) {
   for (const { provider, models, managed_available, byok_available } of config.providers ?? []) {
     if (!models.length || provider === 'opencode-go') continue
     if (managed_available) connections.push({ provider, mode: 'managed', label: providerName(provider) + ' · Workspace', models })
-    if (byok_available) connections.push({ provider, mode: 'byok', label: providerName(provider) + ' · Your API key', models })
+    if (byok_available && !automatic) connections.push({ provider, mode: 'byok', label: providerName(provider) + ' · Your API key', models })
   }
   return connections
 }

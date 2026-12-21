@@ -66,9 +66,19 @@ export type ScreenReview = {
   model: string
   screen_ids: string[]
   screen_labels: string[]
-  status: 'pending' | 'completed' | 'failed'
+  status: 'pending' | 'completed' | 'failed' | 'skipped'
+  automatic?: boolean
+  queued?: boolean
+  reason?: string
   findings: ScreenFinding[]
   created_at: string
+}
+export type ScreenReviewSettings = { enabled: false } | {
+  enabled: true
+  provider: ScreenReview['provider']
+  model: string
+  credential_mode: 'managed' | 'chatgpt'
+  chatgpt_profile_id?: string
 }
 export type ScenarioResult = {
   review_screens?: { step: number; sha256: string }[]

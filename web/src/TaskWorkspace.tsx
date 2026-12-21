@@ -56,7 +56,7 @@ export function RunCard({ token, id, onOpen }: { token: string; id: string; onOp
     return () => { abort.abort(); clearTimeout(timer) }
   }, [id, token])
   const counts = run ? runCounts(run) : null
-  const available = run && (run.status === 'passed' || run.status === 'failed') ? reviewCaptures(run).length : 0
+  const available = run && !isActive(run.status) && run.status !== 'cancelled' ? reviewCaptures(run).length : 0
   const visual = run && (reviewSummary(run) || (available ? `${available} ${available === 1 ? 'screen' : 'screens'} ready for UX review in Results` : ''))
   const notes = run && [uxSummary(run), visual].filter(Boolean).join(' · ')
   return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/>{notes && <p className="ux-caption">{notes}</p>}<p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
