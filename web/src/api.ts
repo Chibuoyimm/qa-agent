@@ -52,6 +52,7 @@ export type UXNote = { step: number } & (
 )
 export type ScreenFinding = {
   screen: number
+  same_as?: number
   category: 'clarity' | 'navigation' | 'layout' | 'feedback' | 'readability' | 'consistency'
   priority: 'high' | 'medium' | 'low'
   title: string
@@ -70,6 +71,7 @@ export type ScreenReview = {
   automatic?: boolean
   requested?: boolean
   batch_sizes?: number[]
+  finding_groups?: number[][]
   queued?: boolean
   reason?: string
   findings: ScreenFinding[]

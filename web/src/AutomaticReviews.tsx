@@ -31,7 +31,7 @@ function ReviewSetup({ token, project, recent, settings, busy, save, close, clea
     {connection && <div className="review-disclosure-note">
       <ShieldCheck size={18} aria-hidden="true"/>
       <div>
-        <p>After each new run in <strong>{project.name}</strong>, QA Agent will send every distinct screen to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'} in batches of up to {maxReviewImages} masked screenshots. Each batch uses your {connection.mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
+        <p>After each new run in <strong>{project.name}</strong>, QA Agent will send every distinct screen to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'} in batches of up to {maxReviewImages} masked screenshots. Later batches can include earlier observations from the same review to group duplicates. Each batch uses your {connection.mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
         <p>Names and other page text may still be visible. Only enable this if all test environments in this project are safe to share.</p>
       </div>
     </div>}
@@ -104,7 +104,7 @@ function FullReview({ token, target, settings }: {
         <ShieldCheck size={18} aria-hidden="true"/>
         <div>
           <p>Send {target.count === 1 ? 'this masked screenshot' : 'all ' + target.count + ' distinct masked screenshots'} from this run to <strong>{settings.model}</strong> via {settings.credential_mode === 'chatgpt' ? 'ChatGPT' : providerName(settings.provider)}? {batches > 1 && 'This takes at least ' + batches + ' batches. '}Each batch uses your {settings.credential_mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
-          <p>Page text may still be visible. Earlier reviews stay in history. No tests will run again.</p>
+          <p>{batches > 1 && 'Later batches can include earlier observations to group duplicates. '}Page text may still be visible. Earlier reviews stay in history. No tests will run again.</p>
           {error && <p role="alert">{error}</p>}
           <div className="review-actions">
             <button type="button" className="button button-outline" disabled={sending} onClick={close}>Cancel</button>

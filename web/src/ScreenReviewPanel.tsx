@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, Expand, LoaderCircle, ScanEye, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { formatDate, providerName, type Project, type Run, type ScreenReview } from './api'
+import { formatDate, providerName, type Project, type Run, type ScreenFinding, type ScreenReview } from './api'
 import AutomaticReviews from './AutomaticReviews'
-import { orderedFindings, reviewCaptures, reviewedCount, reviewedImages, sourceLabel, type Capture } from './screenReview'
+import { findingCount, orderedFindings, reviewCaptures, reviewedCount, reviewedImages, sourceLabel, type Capture } from './screenReview'
 import ReviewSelection, { ScreenImage } from './ReviewSelection'
 
 type PanelProps = {
@@ -53,6 +53,49 @@ function ScreenViewer({ token, runID, items, initial, close }: {
   </dialog>
 }
 
+function Finding({ group, review, images, token, enlarge, expanded }: {
+  group: ScreenFinding[]; review: ScreenReview; images: Capture[]; token: string; expanded: boolean
+  enlarge: (capture: Capture, items: Capture[]) => void
+}) {
+  const [selected, setSelected] = useState(0)
+  const [lead] = group
+  const finding = group[selected] ?? lead
+  const examples = group.map(item => images.find(c => c.id === review.screen_ids[item.screen - 1]))
+  const capture = examples[selected]
+  const checks = new Set(examples.flatMap(image => image?.sources.map(source => source.check) ?? []))
+  const grouped = group.length > 1
+  return <details open={expanded}>
+    <summary>
+      <span className="visual-priority" data-priority={lead.priority}>{lead.priority}</span>
+      <strong>{lead.title}</strong>
+      {grouped
+        ? <span className="visual-source">{screenCount(group.length)} · {checks.size === 1 ? '1 check' : checks.size + ' checks'}</span>
+        : capture && <span className="visual-source">{sourceLabel(capture)}</span>}
+      <ChevronDown size={17} aria-hidden="true" />
+    </summary>
+    {grouped && <div className="finding-examples" role="group" aria-label="Screens showing this issue">
+      {group.map((example, i) => <button key={example.screen} type="button" aria-pressed={i === selected}
+        onClick={() => setSelected(i)}>
+        Screen {example.screen}{examples[i]?.batch && <span> · Batch {examples[i]?.batch}</span>}
+      </button>)}
+    </div>}
+    <div className="visual-evidence" aria-live={grouped ? 'polite' : undefined}>
+      {capture && <button className="finding-preview" onClick={() => enlarge(capture, images)} aria-label={'View ' + sourceLabel(capture)}>
+        <ScreenImage token={token} runID={review.run_id} capture={capture}/>
+        <span><Expand size={14}/>{capture.label ?? 'View screen ' + finding.screen}</span>
+      </button>}
+      <div>
+        {grouped && capture && <p className="visual-source">{sourceLabel(capture)}
+          {finding.priority !== lead.priority && ' · ' + finding.priority + ' priority here'}</p>}
+        {finding !== lead && finding.title !== lead.title && <h4>{finding.title}</h4>}
+        <p><strong>{finding.category}</strong> · {finding.observation}</p>
+        <p>{finding.impact}</p>
+        <p className="visual-suggestion"><strong>Suggested change</strong>{finding.suggestion}</p>
+      </div>
+    </div>
+  </details>
+}
+
 function Findings({ review, captures, token, enlarge }: {
   review: ScreenReview; captures: Capture[]; token: string; enlarge: (capture: Capture, items: Capture[]) => void
 }) {
@@ -70,35 +113,18 @@ function Findings({ review, captures, token, enlarge }: {
     </div>}
     {review.status === 'completed' && !review.findings.length && <p>The model didn’t flag any issues in the reviewed screens.</p>}
     {review.findings.length > 0 && <div className="visual-findings">
-      {orderedFindings(review).map((finding, index) => {
-        const id = review.screen_ids[finding.screen - 1]
-        const capture = images.find(c => c.id === id)
-        return <details key={review.id + '-' + finding.screen + '-' + finding.title} open={index === 0}>
-          <summary>
-            <span className="visual-priority" data-priority={finding.priority}>{finding.priority}</span>
-            <strong>{finding.title}</strong>
-            {capture && <span className="visual-source">{sourceLabel(capture)}</span>}
-            <ChevronDown size={17} aria-hidden="true" />
-          </summary>
-          <div className="visual-evidence">
-            {capture && <button className="finding-preview" onClick={() => enlarge(capture, images)} aria-label={'View ' + sourceLabel(capture)}>
-              <ScreenImage token={token} runID={review.run_id} capture={capture}/>
-              <span><Expand size={14}/>{capture.label ?? 'View screen ' + finding.screen}</span>
-            </button>}
-            <div>
-              <p><strong>{finding.category}</strong> · {finding.observation}</p>
-              <p>{finding.impact}</p>
-              <p className="visual-suggestion"><strong>Suggested change</strong>{finding.suggestion}</p>
-            </div>
-          </div>
-        </details>
-      })}
+      {orderedFindings(review).map((group, index) =>
+        <Finding key={review.id + '-' + group[0].screen + '-' + group[0].title}
+          group={group} review={review} images={images} token={token} enlarge={enlarge} expanded={index === 0} />
+      )}
     </div>}
   </>
 }
 
 function reviewLabel(review: ScreenReview, total: number) {
-  const findings = review.findings.length === 1 ? '1 finding' : review.findings.length + ' findings'
+  const distinct = findingCount(review)
+  const findings = (distinct === 1 ? '1 finding' : distinct + ' findings') +
+    (distinct < review.findings.length ? ' from ' + review.findings.length + ' observations' : '')
   const count = reviewedCount(review)
   const status = { completed: findings, pending: review.queued && !count ? 'Queued' : 'Reviewing',
     failed: count ? 'Partial review' : 'Unavailable', skipped: count ? 'Partial review' : 'Skipped' }

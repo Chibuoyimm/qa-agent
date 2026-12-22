@@ -58,11 +58,18 @@ test('visual findings follow the submitted screen order across shared and exclud
   assert.deepEqual([...initialSelection(run,captures).selectedIDs],['home','left-out'])
   run.screen_reviews[0] = { ...run.screen_reviews[0], status:'failed', screen_labels:['Confirmation','','Start'], batch_sizes:[1,1] }
   assert.equal(reviewSummary(run),'Partial UX review · 2 of 3 screens')
-  assert.deepEqual(reviewedImages(run.screen_reviews[0], captures), reviewed)
+  assert.deepEqual(reviewedImages(run.screen_reviews[0], captures), reviewed.map((image,index) => ({...image, batch:index+1})))
   assert.deepEqual([...initialSelection(run,captures).selectedIDs],['left-out'])
   run.screen_reviews[0].findings = [...completed.findings, { ...completed.findings[0], screen:3, priority:'high' }]
-  assert.deepEqual(orderedFindings(run.screen_reviews[0]).map(f=>f.screen),[3,1])
+  assert.deepEqual(orderedFindings(run.screen_reviews[0]).map(group=>group[0].screen),[3,1])
   assert.equal(run.screen_reviews[0].findings[0].screen,1)
+  run.screen_reviews[0].finding_groups = [[2,1]]
+  assert.deepEqual(orderedFindings(run.screen_reviews[0]).map(group=>group.map(f=>f.screen)),[[3,1]])
+  assert.equal(reviewSummary(run),'Partial UX review · 2 of 3 screens')
+  run.screen_reviews[0] = {...completed, batch_sizes:[1,1], findings:[...completed.findings,
+    {...completed.findings[0], screen:2, same_as:1, title:'Submit action below fold'}], finding_groups:[[1,2]]}
+  assert.equal(reviewSummary(run),'1 visual finding')
+  assert.equal(orderedFindings(run.screen_reviews[0])[0][1].title,'Submit action below fold')
 })
 
 test('screen reviews offer only active sharing connections or explicitly configured API models', () => {

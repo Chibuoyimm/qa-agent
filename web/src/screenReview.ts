@@ -4,6 +4,7 @@ export const maxReviewImages = 12
 export type Capture = {
   id: string
   label?: string
+  batch?: number
   sources: { check: number; step: number; name: string }[]
 }
 
@@ -15,11 +16,17 @@ function reviewedIDs(review: ScreenReview) {
   return review.screen_ids.filter((_, index) => review.screen_labels?.[index])
 }
 
+export function findingCount(review: ScreenReview) {
+  return review.finding_groups?.length ?? review.findings.length
+}
+
 export function orderedFindings(review: ScreenReview) {
-  // A later batch may contain the most urgent problem. Preserve the
-  // provider's order within each priority and the original screen indices.
+  // Group references are one-based positions in findings, not screen IDs.
+  // The server puts the most urgent example first in each group.
+  const groups = review.finding_groups?.map(group => group.map(n => review.findings[n - 1])) ??
+    review.findings.map(finding => [finding])
   const priority = { high: 0, medium: 1, low: 2 }
-  return review.findings.slice().sort((a, b) => priority[a.priority] - priority[b.priority])
+  return groups.sort((a, b) => priority[a[0].priority] - priority[b[0].priority])
 }
 
 export function reviewedCount(review: ScreenReview) {
@@ -29,9 +36,10 @@ export function reviewedCount(review: ScreenReview) {
 export function reviewedImages(review: ScreenReview, captures: Capture[]): Capture[] {
   const byID = new Map(captures.map(item => [item.id, item]))
   const labels = new Map(review.screen_ids.map((id, index) => [id, review.screen_labels?.[index]]))
-  return reviewedIDs(review).flatMap(id => {
+  const batches = review.batch_sizes?.flatMap((size, index) => Array<number>(size).fill(index + 1))
+  return reviewedIDs(review).flatMap((id, index) => {
     const capture = byID.get(id)
-    return capture ? [{ ...capture, label: labels.get(id) }] : []
+    return capture ? [{ ...capture, label: labels.get(id), batch: batches?.[index] }] : []
   })
 }
 
@@ -78,8 +86,9 @@ export function reviewSummary(run: Run) {
   if (review.queued) return 'Screen review queued'
   if (review.status === 'pending') return 'Reviewing screens…'
   if (review.status === 'failed') return 'Screen review unavailable'
-  if (!review.findings.length) return 'No visual issues flagged'
-  return review.findings.length === 1 ? '1 visual finding' : `${review.findings.length} visual findings`
+  const findings = findingCount(review)
+  if (!findings) return 'No visual issues flagged'
+  return findings === 1 ? '1 visual finding' : `${findings} visual findings`
 }
 
 export type ReviewConnection = {

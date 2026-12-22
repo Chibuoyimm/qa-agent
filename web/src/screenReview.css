@@ -46,6 +46,12 @@
 .visual-priority[data-priority="medium"] { color: #795212; background: #fff2d9; }
 .visual-priority[data-priority="high"] { color: #973622; background: #ffede7; }
 .visual-source, .review-foot { font-size: 13px; font-weight: 500; color: var(--muted); }
+.finding-examples { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 15px; }
+.finding-examples button { background: white; color: var(--secondary); font: inherit; font-size: 13px; font-weight: 680; cursor: pointer; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.finding-examples button span { font-weight: 500; }
+.finding-examples button:hover { border-color: var(--accent); }
+.finding-examples button[aria-pressed=true] { color: var(--accent-strong); background: var(--tint); border-color: #aca0e5; }
+.visual-evidence h4 { margin: 0 0 8px; font-size: 15px; }
 .visual-evidence { display: grid; grid-template-columns: minmax(180px, 36%) 1fr; gap: 22px; align-items: start; padding: 1px 0 19px; }
 .visual-evidence p { margin: 0 0 8px; line-height: 1.55; }
 .visual-evidence p strong { color: var(--ink); font-weight: 670; }
