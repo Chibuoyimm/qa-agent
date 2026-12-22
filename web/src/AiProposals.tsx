@@ -1446,7 +1446,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                             skips app exploration. Attach source context or existing observations.
                           </p>
                         ) : wholeApp ? (
-                          <p>QA Agent can reuse approved checks and their test data setup. You’ll review each check before anything runs.</p>
+                          <p>QA Agent can build new journeys from approved steps and keep earlier checks for the same app version. You’ll review the plan before anything runs.</p>
                         ) : (
                           <p>Browser sessions start fresh. App records are reused unless you choose a fresh data routine.</p>
                         ))}

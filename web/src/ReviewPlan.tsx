@@ -170,8 +170,13 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
         const included = selected.includes(index)
         const changedRequirement = unresolved.includes(index) || requiresPlanRevision(turn.proposal!.scenarios[index], draft)
         const journey = journeySummary(draft.steps)
+        const whole = turn.proposal?.whole_app
+        const adapted = whole?.adapted?.find(item => item.index === index)
+        const kept = index >= drafts.length - (whole?.kept_checks ?? 0)
         const details = [
-          index < (turn.proposal?.whole_app?.reused_checks ?? 0) && 'From an approved check',
+          index < (whole?.reused_checks ?? 0) && 'From an approved check',
+          kept && 'Kept from an earlier draft',
+          adapted && 'New check using approved setup',
           journey.phases.length > 0 && `${journey.phases.length} stages · ${journey.assertions} assertions`,
           journey.fixture && 'Fresh data and cleanup',
         ].filter(Boolean).join(' · ')
@@ -189,6 +194,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
             </button>
             {!open && <p className="plan-outcome" data-long={draft.expected_outcome.length > 240}>{draft.expected_outcome || 'Enter an expected outcome'}</p>}
             {details && <small className="plan-stage-count">{details}</small>}
+            {adapted && <small className="plan-stage-count">Starts with {adapted.setup_steps} steps from “{adapted.from_check}”.</small>}
           </div>
           {onSave && !open && !edited && <button type="button" className="link-button plan-save" disabled={locked} onClick={()=>onSave(index,draft.name)}>Save as journey</button>}
           {changedRequirement && !open && <p className="plan-revision" role="status">Edit this check to review its changed requirement.</p>}

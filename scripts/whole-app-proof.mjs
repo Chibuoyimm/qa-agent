@@ -317,24 +317,32 @@ try {
     assert.ok(response.ok);
     return response.json();
   };
-  // Repeat the original request. The sample provider only returns references,
-  // so this exercises the full local draft, review, approval and worker path.
+  // The provider returns the original references and only the two additional
+  // steps of a new journey. The receipt link requires the approved setup.
   await page.goto(`${base}/#/test?project=${project}`);
   await message.fill(prompt);
   await consent.check();
   await draft.click();
   await review.getByText(/2 reused from approved checks/).waitFor();
+  await review.getByText(/1 new with approved setup/).waitFor();
   assert.equal(await page.getByText('From an approved check',{exact:true}).count(),2);
+  await page.getByText(/Starts with 3 steps from/).waitFor();
   await checkLayout('reused-checks');
-  await page.getByRole('button',{name:'Approve & run 2 checks',exact:true}).click();
-  await page.getByText('2 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
+  await page.getByRole('button',{name:'Approve & run 3 checks',exact:true}).click();
+  await page.getByText('3 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
   await page.locator('.run-summary').getByRole('button',{name:'Open results and evidence',exact:true}).click();
   const repeated = await getRun(new URLSearchParams(page.url().split('?')[1]).get('run'));
   assert.notEqual(repeated.id,run.id);
   assert.notEqual(repeated.task_id,run.task_id);
   assert.deepEqual(repeated.plan_scopes[0].needs_setup,['Cancel a guest order']);
-  assert.equal(repeated.scenarios.length,2);
+  assert.equal(repeated.scenarios.length,3);
   for (const scenario of repeated.scenarios) {
+    if(scenario.name==='Follow a shipment from a confirmed receipt'){
+      const order=run.scenarios.find(s=>s.name==='Place an order and see its confirmation');
+      assert.deepEqual(scenario.steps.slice(0,3),order.steps);
+      assert.equal(scenario.steps.length,5);
+      continue;
+    }
     const original = run.scenarios.find(s=>s.name===scenario.name);
     assert.deepEqual(scenario.steps,original.steps);
     assert.equal(scenario.expected_outcome,original.expected_outcome);

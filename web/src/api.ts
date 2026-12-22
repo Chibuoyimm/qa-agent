@@ -262,7 +262,7 @@ export type ProjectSource = {checked_at?:string; checked_commit?:string; surveye
 export type SourceSurvey = {
   source_id: string; repository: string; provider: string; role: string; ref: string; commit_sha: string
   batches?: number; batches_read?: number; inventory_excluded?: number; eligible_files?: number; status: 'scanning' | 'live' | 'saved' | 'no_files' | 'unavailable'; note?: string; paths: string[]
-  journeys: {name: string; evidence: string; paths: string[]}[]; gaps: string[]
+  journeys: {name: string; evidence: string; paths: string[]; from_earlier_draft?: boolean}[]; gaps: string[]
 }
 export type SetupJourney = {
   name: string
@@ -284,7 +284,14 @@ export type AiProposalResponse = {
   setup_actions?: ('sign_in' | 'source' | 'test_data')[]
   resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
-  whole_app?: {sources: SourceSurvey[]; coverage: string[][]; reused_checks?: number; needs_setup?: SetupJourney[] | null}
+  whole_app?: {
+    sources: SourceSurvey[]
+    coverage: string[][]
+    reused_checks?: number
+    kept_checks?: number
+    adapted?: {index: number; from_check: string; setup_steps: number}[]
+    needs_setup?: SetupJourney[] | null
+  }
   provider: AiProvider
   model: string
   credential_mode?: string

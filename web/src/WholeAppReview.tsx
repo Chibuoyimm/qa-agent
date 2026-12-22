@@ -325,6 +325,10 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
     })),
   )
   const setup = plan.needs_setup ?? []
+  const reused = plan.reused_checks ?? 0
+  const kept = plan.kept_checks ?? 0
+  const adapted = plan.adapted?.length ?? 0
+  const fresh = proposal.scenarios.length - reused - kept - adapted
   const covered = new Set([...plan.coverage.flat(), ...setup.flatMap((journey) => journey.source_refs)])
   const outside = candidates
     .filter((candidate) => !covered.has(candidate.id))
@@ -354,8 +358,13 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
           </>
         )}
       </p>
-      {!!plan.reused_checks && (
-        <p>{plan.reused_checks} reused from approved checks · {proposal.scenarios.length - plan.reused_checks} newly drafted</p>
+      {(reused + kept + adapted > 0) && (
+        <p>{[
+          reused > 0 && `${reused} reused from approved checks`,
+          adapted > 0 && `${adapted} new with approved setup`,
+          kept > 0 && `${kept} kept from earlier drafts`,
+          fresh > 0 && `${fresh} new from source`,
+        ].filter(Boolean).join(' · ')}</p>
       )}
       {plan.sources
         .filter((source) => source.note)
@@ -397,7 +406,7 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
                 .filter((candidate) => plan.coverage[i]?.includes(candidate.id))
                 .map(({ id, source, journey }) => (
                   <li key={id}>
-                    {source.repository} · {journey.name} · <EvidenceFiles source={source} paths={journey.paths} />
+                    {source.repository} · {journey.name} · {journey.from_earlier_draft && 'Earlier review of this revision · '}<EvidenceFiles source={source} paths={journey.paths} />
                   </li>
                 ))}
             </ul>
