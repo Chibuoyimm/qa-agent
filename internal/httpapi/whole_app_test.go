@@ -559,6 +559,16 @@ func TestWholeApp(t *testing.T) {
 		if i == 0 && (!reflect.DeepEqual(plan.Scenarios[2], earlierCheck) || plan.WholeApp.Coverage[2][0] != "R2.J4" || !plan.WholeApp.Sources[1].Journeys[3].FromEarlierDraft) {
 			t.Fatal("retained check lost its original steps or source citation")
 		}
+		if i == 0 {
+			repeat["request_id"] = strings.Repeat("37", 16)
+			var repeated qa.ChatTurn
+			if err := json.Unmarshal(call("POST", root+"/tasks/"+current.ID+"/chat", "", repeat, 200), &repeated); err != nil {
+				t.Fatal(err)
+			}
+			if repeated.Proposal.WholeApp.KeptChecks != 1 || !reflect.DeepEqual(repeated.Proposal.Scenarios, plan.Scenarios) {
+				t.Fatal("an unchanged request in the same chat dropped or duplicated a check")
+			}
+		}
 	}
 	if os.Getenv("QA_VERIFY_WHOLE_APP_BROWSER") == "1" {
 		t.Run("browser approval and worker execution", func(t *testing.T) {

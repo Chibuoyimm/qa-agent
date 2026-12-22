@@ -361,7 +361,7 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
       {(reused + kept + adapted > 0) && (
         <p>{[
           reused > 0 && `${reused} reused from approved checks`,
-          adapted > 0 && `${adapted} new with approved setup`,
+          adapted > 0 && `${adapted} ${plan.adapted?.some(item => item.from_earlier_draft) ? 'with approved setup' : 'new with approved setup'}`,
           kept > 0 && `${kept} kept from earlier drafts`,
           fresh > 0 && `${fresh} new from source`,
         ].filter(Boolean).join(' · ')}</p>

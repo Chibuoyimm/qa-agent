@@ -18,9 +18,10 @@ type setupOption struct {
 
 // AddSetupOptions offers complete stages ending in assertions, never arbitrary
 // step offsets. Only the server can retrieve the original inputs at those points.
-func (in *Input) AddSetupOptions() error {
+func (in *Input) AddSetupOptions(sources []qa.SourceSurvey) error {
 	const maxBytes = 16_000
 	var text strings.Builder
+	in.headingEvidence = surveyHeadings(sources)
 	in.setupOptions = make(map[string]setupOption)
 	for _, ref := range slices.Sorted(maps.Keys(in.ReusableChecks)) {
 		check := in.ReusableChecks[ref]
@@ -91,10 +92,61 @@ func (in *Input) AddSetupOptions() error {
 	return nil
 }
 
+func surveyHeadings(sources []qa.SourceSurvey) map[string][]string {
+	names := make(map[string][]string)
+	for i, source := range sources {
+		for j, journey := range source.Journeys {
+			if len(journey.Headings) > 0 {
+				names[qa.JourneyRef(i, j)] = journey.Headings
+			}
+		}
+	}
+	return names
+}
+
+// A badge or caption with the right words is not an accessible heading.
+// Match only the evidence cited for the new journey. Leave the approved
+// portion of the check intact, even if the survey doesn't mention its UI.
+func checkHeadings(steps []qa.Step, refs []string, evidence map[string][]string) error {
+	for _, step := range steps {
+		if loc := step.Locator; loc != nil && loc.Role == "heading" {
+			if !slices.ContainsFunc(refs, func(ref string) bool { return slices.Contains(evidence[ref], loc.Name) }) {
+				return fmt.Errorf("heading %q is not supported by the cited screen. Use verified controls and persisted outcomes for this journey", loc.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// Recheck the approved prefix, its cleanup and the original citations before
+// carrying an unapproved continuation forward. A draft cannot provide setup.
+func (in Input) CanKeepAdaptation(check qa.ScenarioInput, setup qa.AdaptedCheck, plan *qa.WholeAppPlan) bool {
+	n := setup.SetupSteps
+	if n < 1 || n >= len(check.Steps) || setup.Index < 0 || setup.Index >= len(plan.Coverage) {
+		return false
+	}
+	if checkHeadings(check.Steps[n:], plan.Coverage[setup.Index], surveyHeadings(plan.Sources)) != nil {
+		return false
+	}
+	for _, option := range in.setupOptions {
+		original := in.ReusableChecks[option.check]
+		if option.end != n || original.Name != setup.FromCheck {
+			continue
+		}
+		before, after := original.Steps[:n], check.Steps[:n]
+		if last := original.Steps[len(original.Steps)-1]; last.Action == "cleanup_fixture" {
+			before = slices.Concat(before, []qa.Step{last})
+			after = slices.Concat(after, check.Steps[len(check.Steps)-1:])
+		}
+		return (qa.ScenarioInput{Steps: before}).SameSteps(qa.ScenarioInput{Steps: after})
+	}
+	return false
+}
+
 // Extend a copy, reserving the original cleanup for the end. ValidateScenario
 // and validatePlanAccess then check the entire expanded journey, including all
 // actor switches, captured IDs, credential references and the final step limit.
-func (in Input) adaptCheck(draft *proposedCheck) (qa.AdaptedCheck, error) {
+func (in Input) adaptCheck(draft *proposedCheck, refs []string) (qa.AdaptedCheck, error) {
 	option, ok := in.setupOptions[draft.SetupRef]
 	original := in.ReusableChecks[option.check]
 	if !ok || option.end > len(original.Steps) || !in.CanReuse(original) {
@@ -102,6 +154,9 @@ func (in Input) adaptCheck(draft *proposedCheck) (qa.AdaptedCheck, error) {
 	}
 	if strings.EqualFold(strings.TrimSpace(draft.Name), original.Name) {
 		return qa.AdaptedCheck{}, errors.New("give the new journey its own name")
+	}
+	if err := checkHeadings(draft.Steps, refs, in.headingEvidence); err != nil {
+		return qa.AdaptedCheck{}, err
 	}
 	// Copied assertions prove the starting state, never the new outcome.
 	asserted := false

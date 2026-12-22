@@ -262,19 +262,21 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.WholeApp {
-		// An interrupted attempt can be retried. A completed exchange or an
-		// explicit change of scope must not revive earlier drafts.
-		if repeatWholeApp && !slices.ContainsFunc(page.Turns, func(t qa.ChatTurn) bool { return t.Status == "completed" }) {
+		if err := in.AddSetupOptions(surveys); err != nil {
+			planningErr = err
+			a.fail(w, err)
+			return
+		}
+		// A retry or an exact repeat may carry checks forward. Stop when
+		// someone has changed the request or reviewed a plan.
+		if repeatWholeApp && request.RunContextID == "" && !slices.ContainsFunc(page.Turns, func(t qa.ChatTurn) bool {
+			return t.Status == "completed" && (t.Prompt != request.Prompt || t.Proposal == nil || t.Proposal.WholeApp == nil)
+		}) {
 			if err := a.keepWholeAppDrafts(r.Context(), projectID, &in, surveys); err != nil {
 				planningErr = err
 				a.fail(w, err)
 				return
 			}
-		}
-		if err := in.AddSetupOptions(); err != nil {
-			planningErr = err
-			a.fail(w, err)
-			return
 		}
 		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys)
 		if err != nil {

@@ -119,6 +119,8 @@ type InferredJourney struct {
 	Name             string   `json:"name"`
 	Evidence         string   `json:"evidence"`
 	Paths            []string `json:"paths"`
+	Headings         []string `json:"headings,omitempty"`
+	Alerts           []string `json:"alerts,omitempty"`
 	FromEarlierDraft bool     `json:"from_earlier_draft,omitempty"`
 }
 
@@ -160,19 +162,21 @@ type WholeAppPlan struct {
 	// Reused checks precede newly generated checks in both scenarios and coverage.
 	ReusedChecks int `json:"reused_checks,omitempty"`
 	// Kept drafts follow the newly generated checks. They have never been approved.
-	KeptChecks int            `json:"kept_checks,omitempty"`
-	Adapted    []AdaptedCheck `json:"adapted,omitempty"`
-	NeedsSetup []SetupJourney `json:"needs_setup"`
-	Sources    []SourceSurvey `json:"sources"`
+	KeptChecks     int            `json:"kept_checks,omitempty"`
+	AdjustedAlerts []int          `json:"adjusted_alerts,omitempty"`
+	Adapted        []AdaptedCheck `json:"adapted,omitempty"`
+	NeedsSetup     []SetupJourney `json:"needs_setup"`
+	Sources        []SourceSurvey `json:"sources"`
 	// Each row corresponds to one scenario and contains the source journey IDs it covers.
 	Coverage [][]string `json:"coverage"`
 }
 
 // AdaptedCheck identifies the approved setup copied into a new, independent check.
 type AdaptedCheck struct {
-	Index      int    `json:"index"`
-	FromCheck  string `json:"from_check"`
-	SetupSteps int    `json:"setup_steps"`
+	Index            int    `json:"index"`
+	FromCheck        string `json:"from_check"`
+	SetupSteps       int    `json:"setup_steps"`
+	FromEarlierDraft bool   `json:"from_earlier_draft,omitempty"`
 }
 
 // HasLocalSteps identifies inputs restored locally that must stay out of

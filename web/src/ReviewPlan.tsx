@@ -176,7 +176,8 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
         const details = [
           index < (whole?.reused_checks ?? 0) && 'From an approved check',
           kept && 'Kept from an earlier draft',
-          adapted && 'New check using approved setup',
+          whole?.adjusted_alerts?.includes(index) && 'Updated to check the exact alert message',
+          adapted && (adapted.from_earlier_draft ? 'Kept from an earlier draft using approved setup' : 'New check using approved setup'),
           journey.phases.length > 0 && `${journey.phases.length} stages · ${journey.assertions} assertions`,
           journey.fixture && 'Fresh data and cleanup',
         ].filter(Boolean).join(' · ')

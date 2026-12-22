@@ -48,9 +48,10 @@ var setupSchema json.RawMessage
 
 type Input struct {
 	// Server-scoped originals, keyed only by references offered in this draft.
-	ReusableChecks map[string]qa.ScenarioInput `json:"-"`
-	KeptChecks     []KeptCheck                 `json:"-"`
-	setupOptions   map[string]setupOption
+	ReusableChecks  map[string]qa.ScenarioInput `json:"-"`
+	KeptChecks      []KeptCheck                 `json:"-"`
+	setupOptions    map[string]setupOption
+	headingEvidence map[string][]string
 	// Set only after the server resolves the operator's selection against a run.
 	screens               [][]byte
 	ProjectRefs           map[string]string   `json:"project_refs,omitempty"`
@@ -373,9 +374,10 @@ type proposedCheck struct {
 }
 
 type proposalOutput struct {
-	kept    int
-	adapted []qa.AdaptedCheck
-	Reuse   []struct {
+	adjustedAlerts []int
+	kept           int
+	adapted        []qa.AdaptedCheck
+	Reuse          []struct {
 		CheckRef   string   `json:"check_ref"`
 		SourceRefs []string `json:"source_refs"`
 	} `json:"reuse,omitempty"`
@@ -488,7 +490,10 @@ func (p *Planner) Propose(ctx context.Context, in Input, byokKey string) (Result
 	hash := sha256.Sum256([]byte(in.Context))
 	var whole *qa.WholeAppPlan
 	if in.WholeApp {
-		whole = &qa.WholeAppPlan{ReusedChecks: len(proposed.Reuse), KeptChecks: proposed.kept, Adapted: proposed.adapted, Coverage: proposed.Coverage, NeedsSetup: proposed.NeedsSetup}
+		whole = &qa.WholeAppPlan{
+			ReusedChecks: len(proposed.Reuse), KeptChecks: proposed.kept, Adapted: proposed.adapted,
+			AdjustedAlerts: proposed.adjustedAlerts, Coverage: proposed.Coverage, NeedsSetup: proposed.NeedsSetup,
+		}
 	}
 	return Result{SetupActions: proposed.SetupActions, Evidence: in.Evidence, WholeApp: whole, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, Provider: providerName, Model: in.Model, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: scenarios, Questions: proposed.Questions, Assumptions: proposed.Assumptions, RepositorySnapshots: []qa.RepositorySummary{}}, nil
 }

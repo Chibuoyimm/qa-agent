@@ -271,6 +271,18 @@ func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string
 			}
 			name := surveyExcerpt(record.Name, min(305, share/2))
 			prefix := id + " " + name + " — "
+			if len(record.Headings) > 0 {
+				headings := fmt.Sprintf("Headings %q. ", record.Headings)
+				if len(prefix)+len(headings)+80 < share {
+					prefix += headings
+				}
+			}
+			if len(record.Alerts) > 0 {
+				alerts := fmt.Sprintf("Alerts %q. ", record.Alerts)
+				if len(prefix)+len(alerts)+80 < share {
+					prefix += alerts
+				}
+			}
 			line := prefix + surveyExcerpt(record.Evidence, share-len(prefix)-1) + "\n"
 			out.WriteString(line)
 			refs[id] = true

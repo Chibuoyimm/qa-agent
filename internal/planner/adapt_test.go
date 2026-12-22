@@ -10,7 +10,26 @@ import (
 	"testing"
 
 	"github.com/Chibuoyimm/qa-agent/internal/qa"
+	"github.com/Chibuoyimm/qa-agent/internal/repository"
 )
+
+func TestScreenEvidenceKeepsOnlyLiteralAlertsFromCitedFiles(t *testing.T) {
+	const reply = `{"journeys":[{"name":"Redeem invite","evidence":"Handle an expired invite","paths":["invite.tsx"],"headings":["Invite"],"alerts":["Expired","Changed wording","Another screen"],"from_earlier_draft":true}],"gaps":[]}`
+	p, err := New("test-model", "managed", roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return providerReply("completed", reply), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journeys, _, err := p.InferJourneys(t.Context(), validInput("managed"), "", "shop/app", []repository.File{
+		{Path: "invite.tsx", Content: `<h1>Invite</h1><div role="alert">Expired</div>`},
+		{Path: "other.tsx", Content: `<div role="alert">Another screen</div>`},
+	})
+	if err != nil || len(journeys) != 1 || journeys[0].FromEarlierDraft ||
+		!slices.Equal(journeys[0].Headings, []string{"Invite"}) || !slices.Equal(journeys[0].Alerts, []string{"Expired"}) {
+		t.Fatal("unsupported alert message or incorrect origin", err)
+	}
+}
 
 func TestWholeAppBuildsIndependentJourneysFromApprovedStages(t *testing.T) {
 	var output []byte
@@ -36,7 +55,11 @@ func TestWholeAppBuildsIndependentJourneysFromApprovedStages(t *testing.T) {
 	in.SurveyRefs = map[string]bool{"R1.J1": true, "R1.J2": true, "R1.J3": true}
 	in.SetupProfiles = []qa.FixtureProfile{{ID: profile, SecretRefs: []string{secret}}}
 	in.ReusableChecks = map[string]qa.ScenarioInput{"C1": original}
-	if err := in.AddSetupOptions(); err != nil {
+	sources := []qa.SourceSurvey{{Journeys: []qa.InferredJourney{
+		{Name: "Order details", Headings: []string{"Order details"}},
+		{Name: "Cancel an order", Evidence: "The customer sees the badge Your order.", Headings: []string{"Cancellation"}},
+	}}}
+	if err := in.AddSetupOptions(sources); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(in.Context, private) || strings.Contains(in.Context, secret) || strings.Contains(in.Context, original.Description) {
@@ -80,6 +103,43 @@ func TestWholeAppBuildsIndependentJourneysFromApprovedStages(t *testing.T) {
 	}
 	if !reflect.DeepEqual(original.Steps, before) {
 		t.Fatal("adaptation mutated the prior approval")
+	}
+	cancel := continuation("Cancel with receipt", "C1.S8")
+	heading := &qa.ElementLocator{Role: "heading", Name: "Your order"}
+	cancel.Steps = append(cancel.Steps, qa.Step{Action: "assert_visible", Locator: heading})
+	for _, unsupported := range []string{"Your order", "Order details"} {
+		heading.Name = unsupported
+		if _, err := run(cancel); !errors.Is(err, ErrInvalidPlan) {
+			t.Errorf("accepted an unsupported heading %q", unsupported)
+		}
+	}
+	heading.Name = "Cancellation"
+	confirmed, err := run(cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := confirmed.WholeApp
+	plan.Sources = sources
+	meta, check := plan.Adapted[0], confirmed.Scenarios[1]
+	if !in.CanKeepAdaptation(check, meta, plan) {
+		t.Fatal("lost a supported continuation with an unchanged approved prefix")
+	}
+	changed := check
+	changed.Steps = slices.Clone(check.Steps)
+	changed.Steps[6].SaveAs = "different_id"
+	if in.CanKeepAdaptation(changed, meta, plan) {
+		t.Fatal("retained a different setup under the original approval")
+	}
+	in.KeptChecks = []KeptCheck{{Check: check, Setup: &meta, Refs: plan.Coverage[1]}}
+	repeated, err := run(continuation("Cancel after dispatch", "C1.S12"))
+	if err != nil || len(repeated.WholeApp.Adapted) != 2 || repeated.WholeApp.KeptChecks != 0 ||
+		repeated.WholeApp.Adapted[1].Index != 2 || !repeated.WholeApp.Adapted[1].FromEarlierDraft || !check.SameSteps(repeated.Scenarios[2]) {
+		t.Fatal("missing continuation or wrong setup attribution on repeat", err)
+	}
+	in.KeptChecks = nil
+	plan.Sources = nil
+	if in.CanKeepAdaptation(check, meta, plan) {
+		t.Fatal("kept an earlier continuation without evidence for its heading")
 	}
 	for _, bad := range []string{"C1.S6", "C1.S9", "C2.S8"} {
 		if _, err := run(continuation("Cancel", bad)); !errors.Is(err, ErrInvalidPlan) {

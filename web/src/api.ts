@@ -289,7 +289,8 @@ export type AiProposalResponse = {
     coverage: string[][]
     reused_checks?: number
     kept_checks?: number
-    adapted?: {index: number; from_check: string; setup_steps: number}[]
+    adjusted_alerts?: number[]
+    adapted?: {index: number; from_check: string; setup_steps: number; from_earlier_draft?: boolean}[]
     needs_setup?: SetupJourney[] | null
   }
   provider: AiProvider
