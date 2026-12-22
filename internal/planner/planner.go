@@ -50,6 +50,7 @@ type Input struct {
 	// Server-scoped originals, keyed only by references offered in this draft.
 	ReusableChecks  map[string]qa.ScenarioInput `json:"-"`
 	KeptChecks      []KeptCheck                 `json:"-"`
+	RebuildChecks   []qa.SetupJourney           `json:"-"`
 	setupOptions    map[string]setupOption
 	headingEvidence map[string][]string
 	// Set only after the server resolves the operator's selection against a run.

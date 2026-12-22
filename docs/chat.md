@@ -34,7 +34,7 @@ After consent, the agent inventories each repository at its configured ref, read
 
 **Kept from an earlier draft** identifies a check that still needs review. Repeat the same whole-app request with automatic setup and no extra context to carry these checks forward. QA Agent looks at up to four recent unreviewed drafts for that request in the project. The connected repositories, branches, roles and live commit revisions must match. It keeps the earlier source citations even if a later scan groups the files differently. Earlier drafts cannot grant account access. Approving a selection ends this lookback, so leaving a check out of that selection is respected.
 
-QA Agent checks the original setup and cleanup again before carrying forward a journey built from an approved check. New steps that look for a heading need evidence for that exact heading in the cited screen. If an earlier journey relies on an unsupported heading or a setup that has changed, QA Agent asks the planner to rebuild it.
+QA Agent checks the original setup and cleanup again before carrying forward a journey built from an approved check. New steps that look for a heading need evidence for that exact heading in the cited screen. If an earlier journey relies on an unsupported heading or a setup that has changed, QA Agent asks the planner to rebuild it using the original source findings on those same revisions. If it cannot rebuild the journey, it keeps it visible under **Needs setup**.
 
 An earlier draft can mistake an error message for a heading. If the same source files identify the exact text as an alert, QA Agent can update the unapproved check to look for the message in an alert. The review marks these updates. Previously approved checks and earlier plans stay unchanged.
 

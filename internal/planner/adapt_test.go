@@ -121,13 +121,13 @@ func TestWholeAppBuildsIndependentJourneysFromApprovedStages(t *testing.T) {
 	plan := confirmed.WholeApp
 	plan.Sources = sources
 	meta, check := plan.Adapted[0], confirmed.Scenarios[1]
-	if !in.CanKeepAdaptation(check, meta, plan) {
+	if ref, ok := in.MatchAdaptation(check, meta, plan); !ok || ref != "C1.S8" {
 		t.Fatal("lost a supported continuation with an unchanged approved prefix")
 	}
 	changed := check
 	changed.Steps = slices.Clone(check.Steps)
 	changed.Steps[6].SaveAs = "different_id"
-	if in.CanKeepAdaptation(changed, meta, plan) {
+	if ref, ok := in.MatchAdaptation(changed, meta, plan); ok || ref != "" {
 		t.Fatal("retained a different setup under the original approval")
 	}
 	in.KeptChecks = []KeptCheck{{Check: check, Setup: &meta, Refs: plan.Coverage[1]}}
@@ -138,9 +138,22 @@ func TestWholeAppBuildsIndependentJourneysFromApprovedStages(t *testing.T) {
 	}
 	in.KeptChecks = nil
 	plan.Sources = nil
-	if in.CanKeepAdaptation(check, meta, plan) {
+	if ref, ok := in.MatchAdaptation(check, meta, plan); ok || ref != "C1.S8" {
 		t.Fatal("kept an earlier continuation without evidence for its heading")
 	}
+	in.RebuildChecks = []qa.SetupJourney{{
+		Name: cancel.Name, ExpectedOutcome: cancel.ExpectedOutcome, SourceRefs: plan.Coverage[1],
+		MissingSetup: []string{"The prior check used an unconfirmed heading."},
+	}}
+	omitted, err := run([]proposedCheck{}...)
+	if err != nil || !reflect.DeepEqual(omitted.WholeApp.NeedsSetup, in.RebuildChecks) {
+		t.Fatal("a journey awaiting repair disappeared", err)
+	}
+	repaired, err := run(continuation(cancel.Name, "C1.S8"))
+	if err != nil || len(repaired.Scenarios) != 2 || len(repaired.WholeApp.NeedsSetup) != 0 {
+		t.Fatal("a repaired journey still requires setup", err)
+	}
+	in.RebuildChecks = nil
 	for _, bad := range []string{"C1.S6", "C1.S9", "C2.S8"} {
 		if _, err := run(continuation("Cancel", bad)); !errors.Is(err, ErrInvalidPlan) {
 			t.Errorf("accepted unoffered setup %s", bad)

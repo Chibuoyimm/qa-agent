@@ -118,17 +118,15 @@ func checkHeadings(steps []qa.Step, refs []string, evidence map[string][]string)
 	return nil
 }
 
-// Recheck the approved prefix, its cleanup and the original citations before
-// carrying an unapproved continuation forward. A draft cannot provide setup.
-func (in Input) CanKeepAdaptation(check qa.ScenarioInput, setup qa.AdaptedCheck, plan *qa.WholeAppPlan) bool {
+// MatchAdaptation returns the currently approved starting stage and whether
+// the continuation can be retained. An invalid locator can require new steps
+// even when the approved stage and all its captured IDs remain available.
+func (in Input) MatchAdaptation(check qa.ScenarioInput, setup qa.AdaptedCheck, plan *qa.WholeAppPlan) (string, bool) {
 	n := setup.SetupSteps
 	if n < 1 || n >= len(check.Steps) || setup.Index < 0 || setup.Index >= len(plan.Coverage) {
-		return false
+		return "", false
 	}
-	if checkHeadings(check.Steps[n:], plan.Coverage[setup.Index], surveyHeadings(plan.Sources)) != nil {
-		return false
-	}
-	for _, option := range in.setupOptions {
+	for ref, option := range in.setupOptions {
 		original := in.ReusableChecks[option.check]
 		if option.end != n || original.Name != setup.FromCheck {
 			continue
@@ -138,9 +136,11 @@ func (in Input) CanKeepAdaptation(check qa.ScenarioInput, setup qa.AdaptedCheck,
 			before = slices.Concat(before, []qa.Step{last})
 			after = slices.Concat(after, check.Steps[len(check.Steps)-1:])
 		}
-		return (qa.ScenarioInput{Steps: before}).SameSteps(qa.ScenarioInput{Steps: after})
+		if (qa.ScenarioInput{Steps: before}).SameSteps(qa.ScenarioInput{Steps: after}) {
+			return ref, checkHeadings(check.Steps[n:], plan.Coverage[setup.Index], surveyHeadings(plan.Sources)) == nil
+		}
 	}
-	return false
+	return "", false
 }
 
 // Extend a copy, reserving the original cleanup for the end. ValidateScenario

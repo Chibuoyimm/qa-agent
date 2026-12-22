@@ -243,6 +243,17 @@ func (proposed *proposalOutput) assembleWholeApp(in Input) error {
 		proposed.Coverage = append(proposed.Coverage, kept.Refs)
 	}
 
+	// A journey awaiting repair must stay visible even if the model omits it.
+	for _, earlier := range in.RebuildChecks {
+		if slices.ContainsFunc(proposed.Scenarios, func(c proposedCheck) bool { return strings.EqualFold(strings.TrimSpace(c.Name), earlier.Name) }) ||
+			slices.ContainsFunc(proposed.NeedsSetup, func(j qa.SetupJourney) bool { return strings.EqualFold(strings.TrimSpace(j.Name), earlier.Name) }) {
+			continue
+		}
+		if len(proposed.NeedsSetup) >= 50 {
+			return fmt.Errorf("%w: leave room for earlier unresolved journeys within the 50-journey limit", ErrInvalidPlan)
+		}
+		proposed.NeedsSetup = append(proposed.NeedsSetup, earlier)
+	}
 	groups := slices.Clone(proposed.Coverage)
 	for _, journey := range proposed.NeedsSetup {
 		groups = append(groups, journey.SourceRefs)
