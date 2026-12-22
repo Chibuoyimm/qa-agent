@@ -577,8 +577,8 @@ func TestWholeApp(t *testing.T) {
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("browser verification: %v\n%s", err, output)
 			}
-			if got := screenReviews.Load(); got != 3 {
-				t.Fatalf("expected one manual review and two automatic reviews, got %d", got)
+			if got := screenReviews.Load(); got != 4 {
+				t.Fatalf("expected one manual, one historical and two automatic reviews, got %d", got)
 			}
 		})
 	}

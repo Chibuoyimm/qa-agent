@@ -6,6 +6,12 @@
 .visual-review header h2 svg { color: var(--accent); }
 .visual-review header p { margin: 5px 0 0; }
 .visual-review > p { margin: 16px 0 0; }
+.visual-review .capture-note { margin-top: 8px; color: var(--secondary); font-size: 13px; }
+.batch-progress { margin-top: 18px; display: grid; gap: 10px; font-size: 14px; }
+.batch-progress svg { flex: none; color: var(--accent); }
+.batch-progress progress { width: 100%; height: 6px; border: 0; border-radius: 6px; overflow: hidden; accent-color: var(--accent); background: var(--soft); }
+.batch-progress progress::-webkit-progress-bar { background: var(--soft); }
+.batch-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
 .visual-review .screen-warning, .visual-review [role=alert] { color: #963a21; }
 .review-selection, .visual-findings, .review-history { border-top: 1px solid var(--line); margin-top: 16px; }
 .review-selection { padding-top: 15px; }
@@ -92,6 +98,8 @@
 .compact .auto-description p, .compact .review-actions .link-button { font-size: 13px; }
 .review-actions { justify-content: flex-end; gap: 14px; }
 .review-actions .link-button { min-height: 36px; }
+.full-review > button { margin-top: 6px; min-height: 34px; font-size: 13px; }
+.full-review .review-actions { margin-top: 14px; }
 .review-setup { margin-top: 15px; border-top: 1px solid var(--line); padding-top: 10px; }
 .review-setup > .review-actions { margin-top: 14px; }
 .review-disclosure-note { display: flex; align-items: start; gap: 10px; background: var(--soft); border-radius: 12px; padding: 14px; margin-top: 10px; }

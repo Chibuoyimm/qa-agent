@@ -7,15 +7,36 @@ export type Capture = {
   sources: { check: number; step: number; name: string }[]
 }
 
+// A missing file keeps its place in screen_ids so later findings stay
+// attached to the right evidence. Only labelled screens were reviewed.
+function reviewedIDs(review: ScreenReview) {
+  if (review.status === 'completed') return review.screen_ids
+  if (!review.batch_sizes?.length) return []
+  return review.screen_ids.filter((_, index) => review.screen_labels?.[index])
+}
+
+export function orderedFindings(review: ScreenReview) {
+  // A later batch may contain the most urgent problem. Preserve the
+  // provider's order within each priority and the original screen indices.
+  const priority = { high: 0, medium: 1, low: 2 }
+  return review.findings.slice().sort((a, b) => priority[a.priority] - priority[b.priority])
+}
+
+export function reviewedCount(review: ScreenReview) {
+  return reviewedIDs(review).length
+}
+
 export function reviewedImages(review: ScreenReview, captures: Capture[]): Capture[] {
-  return review.screen_ids.flatMap((id, index) => {
-    const capture = captures.find(item => item.id === id)
-    return capture ? [{ ...capture, label: review.screen_labels?.[index] }] : []
+  const byID = new Map(captures.map(item => [item.id, item]))
+  const labels = new Map(review.screen_ids.map((id, index) => [id, review.screen_labels?.[index]]))
+  return reviewedIDs(review).flatMap(id => {
+    const capture = byID.get(id)
+    return capture ? [{ ...capture, label: labels.get(id) }] : []
   })
 }
 
 export function initialSelection(run: Run, captures: Capture[]) {
-  const reviewed = new Set(run.screen_reviews?.flatMap(review => review.status === 'completed' ? review.screen_ids : []))
+  const reviewed = new Set(run.screen_reviews?.flatMap(reviewedIDs))
   const remaining = captures.filter(c => !reviewed.has(c.id))
   // Offer the next batch first. Repeating all screens is only the default
   // once each one has been reviewed at least once.
@@ -48,6 +69,11 @@ export function sourceLabel(capture: Capture) {
 export function reviewSummary(run: Run) {
   const review = run.screen_reviews?.[0]
   if (!review) return ''
+  const count = reviewedCount(review)
+  if (count && review.status !== 'completed') {
+    const progress = count + ' of ' + review.screen_ids.length + ' screens'
+    return review.status === 'pending' ? progress + ' reviewed…' : 'Partial UX review · ' + progress
+  }
   if (review.status === 'skipped') return 'Screen review skipped'
   if (review.queued) return 'Screen review queued'
   if (review.status === 'pending') return 'Reviewing screens…'

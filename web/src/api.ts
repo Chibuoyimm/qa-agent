@@ -68,6 +68,8 @@ export type ScreenReview = {
   screen_labels: string[]
   status: 'pending' | 'completed' | 'failed' | 'skipped'
   automatic?: boolean
+  requested?: boolean
+  batch_sizes?: number[]
   queued?: boolean
   reason?: string
   findings: ScreenFinding[]
@@ -75,6 +77,7 @@ export type ScreenReview = {
 }
 export type ScreenReviewSettings = { enabled: false } | {
   enabled: true
+  all_screens?: boolean
   provider: ScreenReview['provider']
   model: string
   credential_mode: 'managed' | 'chatgpt'

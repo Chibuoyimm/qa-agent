@@ -478,6 +478,7 @@ try {
   });
   await enable.click();
   await disable.waitFor();
+  await automatic.getByText(/All distinct screens on new runs/).waitFor();
   await page.unroute(policyURL);
   assert.equal(settingsWrites,1);
   await checkLayout('automatic-on');
@@ -490,10 +491,32 @@ try {
   const savedReview = withReview.screen_reviews[0];
   assert.ok(savedReview.automatic);
   assert.equal(savedReview.status,'completed');
+  assert.deepEqual(savedReview.batch_sizes,[1]);
   assert.deepEqual(savedReview.screen_ids,withReview.results[0].review_screens.map(s=>s.sha256));
-  assert.equal((await getRun(check.id)).screen_reviews,undefined,'no retroactive upload');
+  const beforeReview = await getRun(check.id);
+  assert.equal(beforeReview.screen_reviews,undefined,'no retroactive upload');
   await page.goto(`${base}/#/results?project=${project}&run=${check.id}`);
   await disable.waitFor();
+  const reviewRun = automatic.getByRole('button',{name:'Review this screen'});
+  await reviewRun.click();
+  await checkLayout('automatic-confirm');
+  await automatic.getByRole('button',{name:'Cancel'}).click();
+  assert.equal((await getRun(check.id)).screen_reviews,undefined);
+  await reviewRun.click();
+  const reviewURL = `**/api/runs/${check.id}/screen-reviews`;
+  await page.route(reviewURL,async route=>{
+    const response = await route.fetch();
+    assert.equal(response.status(),202);
+    await route.abort('failed');
+  });
+  await automatic.getByRole('button',{name:'Start review'}).click();
+  await visual.getByText(/Full review · 1 finding · 1 screen/).waitFor();
+  await page.unroute(reviewURL);
+  const requested = await getRun(check.id);
+  assert.equal(requested.screen_reviews.length,1);
+  assert.equal(requested.screen_reviews[0].requested,true);
+  assert.deepEqual(requested.screen_reviews[0].batch_sizes,[1]);
+  assert.deepEqual(requested.results,beforeReview.results);
   // Change only the test target's wording. Recheck the original frozen steps.
   assert.equal((await fetch(target+'/address',{method:'POST'})).status,204);
   await page.getByRole('button',{name:'Recheck a deployment'}).click();

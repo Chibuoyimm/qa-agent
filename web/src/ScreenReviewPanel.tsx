@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, Expand, LoaderCircle, ScanEye, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { formatDate, providerName, type Project, type Run, type ScreenReview } from './api'
 import AutomaticReviews from './AutomaticReviews'
-import { reviewCaptures, reviewedImages, sourceLabel, type Capture } from './screenReview'
+import { orderedFindings, reviewCaptures, reviewedCount, reviewedImages, sourceLabel, type Capture } from './screenReview'
 import ReviewSelection, { ScreenImage } from './ReviewSelection'
 
 type PanelProps = {
@@ -57,41 +57,58 @@ function Findings({ review, captures, token, enlarge }: {
   review: ScreenReview; captures: Capture[]; token: string; enlarge: (capture: Capture, items: Capture[]) => void
 }) {
   const images = reviewedImages(review, captures)
-  if (review.status === 'skipped' || review.status === 'failed') return <p role="status">{review.reason || 'The review didn’t finish. No conclusions were recorded.'}</p>
-  if (review.queued) return <p className="review-progress" role="status"><LoaderCircle size={16} className="spin"/> Waiting to review these screens. You can leave this page.</p>
-  if (review.status === 'pending') return <p className="review-progress" role="status"><LoaderCircle size={16} className="spin"/> Reviewing {screenCount(review.screen_ids.length)} with {review.model}…</p>
-  if (review.findings.length === 0) return <p>The model didn’t flag any issues in the selected screens. Other states were outside this review.</p>
-  return <div className="visual-findings">{review.findings.map((finding, index) => {
-    const id = review.screen_ids[finding.screen - 1]
-    const capture = images.find(c => c.id === id)
-    return <details key={index} open={index === 0}>
-      <summary>
-        <span className="visual-priority" data-priority={finding.priority}>{finding.priority}</span>
-        <strong>{finding.title}</strong>
-        {capture && <span className="visual-source">{sourceLabel(capture)}</span>}
-        <ChevronDown size={17} aria-hidden="true" />
-      </summary>
-      <div className="visual-evidence">
-        {capture && <button className="finding-preview" onClick={() => enlarge(capture, images)} aria-label={'View ' + sourceLabel(capture)}>
-          <ScreenImage token={token} runID={review.run_id} capture={capture}/>
-          <span><Expand size={14}/>{capture.label ?? 'View screen ' + finding.screen}</span>
-        </button>}
-        <div>
-          <p><strong>{finding.category}</strong> · {finding.observation}</p>
-          <p>{finding.impact}</p>
-          <p className="visual-suggestion"><strong>Suggested change</strong>{finding.suggestion}</p>
-        </div>
+  const reviewed = reviewedCount(review)
+  return <>
+    {(review.status === 'skipped' || review.status === 'failed') &&
+      <p role="status" className="screen-warning">{review.reason || 'The review didn’t finish.'}</p>}
+    {review.status === 'pending' && <div className="batch-progress" role="status">
+      <div className="review-progress">
+        <LoaderCircle size={16} className="spin" aria-hidden="true"/>
+        <span>{reviewed} of {screenCount(review.screen_ids.length)} reviewed · {review.queued && !reviewed ? 'Waiting to start' : 'Batch ' + ((review.batch_sizes?.length ?? 0) + 1)}. You can leave this page.</span>
       </div>
-    </details>
-  })}</div>
+      <progress aria-label="Screens reviewed" value={reviewed} max={review.screen_ids.length}/>
+    </div>}
+    {review.status === 'completed' && !review.findings.length && <p>The model didn’t flag any issues in the reviewed screens.</p>}
+    {review.findings.length > 0 && <div className="visual-findings">
+      {orderedFindings(review).map((finding, index) => {
+        const id = review.screen_ids[finding.screen - 1]
+        const capture = images.find(c => c.id === id)
+        return <details key={review.id + '-' + finding.screen + '-' + finding.title} open={index === 0}>
+          <summary>
+            <span className="visual-priority" data-priority={finding.priority}>{finding.priority}</span>
+            <strong>{finding.title}</strong>
+            {capture && <span className="visual-source">{sourceLabel(capture)}</span>}
+            <ChevronDown size={17} aria-hidden="true" />
+          </summary>
+          <div className="visual-evidence">
+            {capture && <button className="finding-preview" onClick={() => enlarge(capture, images)} aria-label={'View ' + sourceLabel(capture)}>
+              <ScreenImage token={token} runID={review.run_id} capture={capture}/>
+              <span><Expand size={14}/>{capture.label ?? 'View screen ' + finding.screen}</span>
+            </button>}
+            <div>
+              <p><strong>{finding.category}</strong> · {finding.observation}</p>
+              <p>{finding.impact}</p>
+              <p className="visual-suggestion"><strong>Suggested change</strong>{finding.suggestion}</p>
+            </div>
+          </div>
+        </details>
+      })}
+    </div>}
+  </>
 }
 
 function reviewLabel(review: ScreenReview, total: number) {
   const findings = review.findings.length === 1 ? '1 finding' : review.findings.length + ' findings'
-  const status = { completed: findings, pending: review.queued ? 'Queued' : 'Reviewing', failed: 'Unavailable', skipped: 'Skipped' }
-  const count = review.screen_ids.length
-  const coverage = count < total ? count + ' of ' + screenCount(total) : screenCount(count)
-  return [review.automatic && 'Automatic', status[review.status], count && coverage, providerName(review.provider), review.model].filter(Boolean).join(' · ')
+  const count = reviewedCount(review)
+  const status = { completed: findings, pending: review.queued && !count ? 'Queued' : 'Reviewing',
+    failed: count ? 'Partial review' : 'Unavailable', skipped: count ? 'Partial review' : 'Skipped' }
+  const coverage = total > 1 ? count + ' of ' + screenCount(total) : screenCount(count)
+  const batches = review.batch_sizes?.length ?? 0
+  return [review.automatic ? 'Automatic' : review.requested && review.status === 'completed' && 'Full review', status[review.status],
+    review.status !== 'completed' && review.findings.length > 0 && findings,
+    review.status !== 'pending' && count > 0 && coverage,
+    batches > 1 && review.status !== 'pending' && batches + ' batches',
+    providerName(review.provider), review.model].filter(Boolean).join(' · ')
 }
 
 export default function ScreenReviewPanel({ token, run, project, onRecorded }: PanelProps) {
@@ -127,23 +144,24 @@ export default function ScreenReviewPanel({ token, run, project, onRecorded }: P
         {sending ? 'Reviewing…' : choosing ? 'Close selection' : choose}
       </button>}
     </header>
-    {incomplete && <p className="screen-warning">Some screens couldn’t be captured. Only available previews can be reviewed.</p>}
+    {incomplete && <p className="capture-note">Some steps have no screenshot. The review covers only saved screens.</p>}
     {choosing && <ReviewSelection token={token} run={run} captures={captures} enlarge={enlarge} onClose={close} onRecorded={onRecorded} submitting={sending} setSubmitting={setSending} />}
     {latest && !choosing && <>
       <Findings review={latest} captures={captures} token={token} enlarge={enlarge}/>
-      {latest.status === 'completed' && <div className="flow-row review-foot">
+      {reviewedCount(latest) > 0 && <div className="flow-row review-foot">
         <span>Suggestions only · Test results unchanged</span>
-        <button className="link-button" onClick={() => showImages(latest)}>View {screenCount(latest.screen_ids.length)} <ArrowRight size={14}/></button>
+        <button className="link-button" onClick={() => showImages(latest)}>View {screenCount(reviewedCount(latest))} <ArrowRight size={14}/></button>
       </div>}
       {previous.length > 0 && <details className="review-history" open={showHistory} onToggle={event => setShowHistory(event.currentTarget.open)}><summary>Earlier reviews ({previous.length})</summary>
         {showHistory && previous.map(review => <article key={review.id}>
           <h3>{reviewLabel(review, captures.length)}</h3><small>{formatDate(review.created_at)}</small>
           <Findings review={review} captures={captures} token={token} enlarge={enlarge}/>
-          {review.status === 'completed' && <button className="link-button" onClick={() => showImages(review)}>View {screenCount(review.screen_ids.length)}</button>}
+          {reviewedCount(review) > 0 && <button className="link-button" onClick={() => showImages(review)}>View {screenCount(reviewedCount(review))}</button>}
         </article>)}
       </details>}
     </>}
     {!choosing && project.id === run.project_id && <AutomaticReviews compact token={token} project={project}
+      target={latest?.status !== 'pending' && captures.length ? { id: run.id, count: captures.length, onRecorded } : undefined}
       recent={run.screen_reviews?.find(item => item.status === 'completed')} />}
     {viewer && <ScreenViewer {...viewer} token={token} runID={run.id} close={() => setViewer(undefined)} />}
   </section>

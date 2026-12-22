@@ -4,7 +4,7 @@ import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRun
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, Step } from './api.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
-import { initialSelection, lastSuccessfulReview, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+import { initialSelection, lastSuccessfulReview, orderedFindings, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
 
 test('visual findings follow the submitted screen order across shared and excluded captures', () => {
   const run: Run = {
@@ -52,6 +52,17 @@ test('visual findings follow the submitted screen order across shared and exclud
   assert.equal(reviewSummary(run),'Screen review queued')
   run.screen_reviews[0] = { ...completed, automatic:true, status:'skipped', reason:'No captures.' }
   assert.equal(reviewSummary(run),'Screen review skipped')
+  run.screen_reviews = [{ ...completed, status:'pending', requested:true, screen_ids:['done','left-out','home'],
+    screen_labels:['Confirmation'], batch_sizes:[1], queued:true }]
+  assert.equal(reviewSummary(run),'1 of 3 screens reviewed…')
+  assert.deepEqual([...initialSelection(run,captures).selectedIDs],['home','left-out'])
+  run.screen_reviews[0] = { ...run.screen_reviews[0], status:'failed', screen_labels:['Confirmation','','Start'], batch_sizes:[1,1] }
+  assert.equal(reviewSummary(run),'Partial UX review · 2 of 3 screens')
+  assert.deepEqual(reviewedImages(run.screen_reviews[0], captures), reviewed)
+  assert.deepEqual([...initialSelection(run,captures).selectedIDs],['left-out'])
+  run.screen_reviews[0].findings = [...completed.findings, { ...completed.findings[0], screen:3, priority:'high' }]
+  assert.deepEqual(orderedFindings(run.screen_reviews[0]).map(f=>f.screen),[3,1])
+  assert.equal(run.screen_reviews[0].findings[0].screen,1)
 })
 
 test('screen reviews offer only active sharing connections or explicitly configured API models', () => {
