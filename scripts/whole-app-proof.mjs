@@ -549,6 +549,7 @@ try {
   await verify.click();
   await page.getByRole('dialog').getByRole('button',{name:'Run 1 check'}).click();
   await summary.filter({hasText:'1 verified fixed'}).waitFor({timeout:30000});
+  await visual.getByText('Captured the previously flagged step.').waitFor();
   assert.equal(await verify.count(),0);
   await visual.getByText('The error appears directly below City, before the Save button.').waitFor();
   const pair = visual.locator('.verification-pair img');

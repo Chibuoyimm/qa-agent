@@ -3,6 +3,7 @@ import { providerName, type AiConfig, type Run, type ScreenIssue, type ScreenRev
 export const maxReviewImages = 12
 export type Capture = {
   id: string
+  priority?: boolean
   runID?: string
   label?: string
   batch?: number
@@ -69,19 +70,43 @@ export function initialSelection(run: Run, captures: Capture[]) {
   return { ordered, reviewed, selectedIDs: new Set(first.map(c => c.id)) }
 }
 
-// Keep the check order even when the worker completed checks out of order.
-// One screen can support more than one check without spending usage twice.
+// Count exact steps, not images. Identical views can cover several visits.
+export function recheckCoverage(run: Run) {
+  const targets = run.priority_screen_steps
+  if (!targets || run.status === 'cancelled') return
+  const results = new Map(run.results.map(result => [result.scenario_id, result]))
+  const missing: string[] = []
+  let total = 0
+  run.scenarios.forEach(({ id }, index) => {
+    for (const step of targets[id] ?? []) {
+      total++
+      if (!results.get(id)?.review_screens?.some(s => s.step === step)) {
+        missing.push(`Check ${index + 1} · Step ${step}`)
+      }
+    }
+  })
+  if (total) return { total, saved: total - missing.length, missing }
+}
+
+// Lead with the requested occurrence on a shared preview. Keep check order
+// within each group even if results arrived out of order.
 export function reviewCaptures(run: Run) {
   const captures = new Map<string, Capture>()
   const results = new Map(run.results.map(result => [result.scenario_id, result]))
   run.scenarios.forEach((scenario, index) => {
     for (const { step, sha256 } of results.get(scenario.id)?.review_screens ?? []) {
-      const capture = captures.get(sha256) ?? { id: sha256, sources: [] }
-      capture.sources.push({ check: index + 1, step, name: scenario.name })
+      const capture: Capture = captures.get(sha256) ?? { id: sha256, sources: [] }
+      const source = { check: index + 1, step, name: scenario.name }
+      if (!capture.priority && run.priority_screen_steps?.[scenario.id]?.includes(step)) {
+        capture.priority = true
+        capture.sources.unshift(source)
+      } else {
+        capture.sources.push(source)
+      }
       captures.set(sha256, capture)
     }
   })
-  return Array.from(captures.values())
+  return Array.from(captures.values()).sort((a, b) => Number(!!b.priority) - Number(!!a.priority))
 }
 
 export function sourceLabel(capture: Capture) {

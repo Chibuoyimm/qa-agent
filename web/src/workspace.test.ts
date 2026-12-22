@@ -4,7 +4,24 @@ import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRun
 import { runJourneyReference, saveJourneyReference } from './api.ts'
 import type { CoverageData, Run, Scenario, ScreenIssue, Step } from './api.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
-import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, recheckCoverage, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+
+test('recheck previews put flagged steps first and show gaps even on identical visits', () => {
+  const run: Run = {
+    id:'retry', project_id:'app', base_url:'https://example.test', mode:'advisory', status:'passed', gate:'pass',
+    created_at:'2026-12-22', scenarios:[scenario('a'),scenario('b')], priority_screen_steps:{a:[5], b:[3,7]},
+    results:[
+      {scenario_id:'b',status:'passed',message:'OK',duration_ms:10,artifacts:[],review_screens:[{step:3,sha256:'home'}]},
+      {scenario_id:'a',status:'passed',message:'OK',duration_ms:12,artifacts:[],review_screens:[{step:1,sha256:'start'},{step:3,sha256:'home'},{step:5,sha256:'home'}]},
+    ],
+  }
+  const captures = reviewCaptures(run)
+  assert.deepEqual(captures.map(c=>c.id),['home','start'])
+  assert.equal(sourceLabel(captures[0]),'Check 1 · Step 5 · +2 more')
+  assert.deepEqual(recheckCoverage(run),{total:3,saved:2,missing:['Check 2 · Step 7']})
+  assert.equal(recheckCoverage({...run,status:'cancelled'}),undefined)
+  assert.equal(recheckCoverage({...run,priority_screen_steps:undefined}),undefined)
+})
 
 test('visual findings follow the submitted screen order across shared and excluded captures', () => {
   const run: Run = {

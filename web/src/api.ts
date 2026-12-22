@@ -129,6 +129,7 @@ export type PlanScope = {
   sources?: {repository:string; commit_sha?:string; ref?:string; status?:string}[]
 }
 export type Run = {
+  priority_screen_steps?: Record<string, number[]>
   screen_reviews?: ScreenReview[]
   screen_issues?: ScreenIssue[]
   saved_journey_id?: string

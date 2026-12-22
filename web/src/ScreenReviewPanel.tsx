@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, Expand, LoaderCircle, RefreshCw, ScanEye, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { formatDate, providerName, type Project, type Run, type ScreenFinding, type ScreenIssue, type ScreenReview } from './api'
 import AutomaticReviews from './AutomaticReviews'
-import { findingCount, issueGroups, orderedFindings, reviewCaptures, reviewedCount, reviewedImages, sampleCapture, sourceLabel, type Capture } from './screenReview'
+import { findingCount, issueGroups, orderedFindings, recheckCoverage, reviewCaptures, reviewedCount, reviewedImages, sampleCapture, sourceLabel, type Capture } from './screenReview'
 import ReviewSelection, { ScreenImage } from './ReviewSelection'
 
 type PanelProps = {
@@ -171,7 +171,13 @@ function TrackedFindings({ run, captures, token, enlarge, onRecheck }: {
       {visible.map((issue, index) => {
         if (issue.status === 'fixed') {
           const before = issue.evidence.map(sampleCapture)
-          const after = issue.proof?.map(sampleCapture) ?? []
+          // A mask can make a return visit look identical to an earlier one.
+          // Show the locations that actually match this finding in its proof.
+          const after = issue.proof?.map(proof => ({
+            ...sampleCapture(proof),
+            sources: proof.sources.filter(s => issue.evidence.some(e => e.sources.some(old =>
+              old.scenario_id === s.scenario_id && old.step === s.step))),
+          })) ?? []
           return <details className="verified-issue" key={issue.id} open={index === 0}>
             <summary><strong>{issue.evidence[0].finding.title}</strong><span className="visual-source">Verified fixed</span><ChevronDown size={17} aria-hidden="true"/></summary>
             <div className="verification-pair">
@@ -228,6 +234,7 @@ export default function ScreenReviewPanel({ token, run, project, onRecorded, onR
   const [latest, ...previous] = run.screen_reviews ?? []
   const tracked = !!run.screen_issues?.length
   const incomplete = run.results.some(r => r.screen_capture_incomplete)
+  const coverage = recheckCoverage(run)
   if (!['passed', 'failed', 'blocked', 'error'].includes(run.status) && !(tracked && run.status === 'cancelled')) return null
   if (!captures.length && !latest && !incomplete && !tracked) return null
   const enlarge = (initial: Capture, items = captures) => setViewer({ initial, items })
@@ -252,7 +259,13 @@ export default function ScreenReviewPanel({ token, run, project, onRecorded, onR
         {sending ? 'Reviewing…' : choosing ? 'Close selection' : choose}
       </button>}
     </header>
-    {incomplete && <p className="capture-note">Some steps have no screenshot. The review covers only saved screens.</p>}
+    {coverage ? <div className="capture-note">
+      {coverage.missing.length > 0 ? <details>
+        <summary>Captured {coverage.saved} of {coverage.total} previously flagged steps. See what’s missing</summary>
+        <ul>{coverage.missing.map(label => <li key={label}>{label}</li>)}</ul>
+      </details> : <span>{coverage.total === 1 ? 'Captured the previously flagged step.' : `Captured all ${coverage.total} previously flagged steps.`}</span>}
+      {incomplete && !coverage.missing.length && ' Some other steps have no screenshot.'}
+    </div> : incomplete && <p className="capture-note">Some steps have no screenshot. The review covers only saved screens.</p>}
     {choosing && <ReviewSelection token={token} run={run} captures={captures} enlarge={enlarge} onClose={close} onRecorded={onRecorded} submitting={sending} setSubmitting={setSending} />}
     {latest && !choosing && <Findings review={latest} captures={captures} token={token} enlarge={enlarge} tracked={tracked}/>}
     {!choosing && tracked && <TrackedFindings key={latest?.id} run={run} captures={captures} token={token} enlarge={enlarge} onRecheck={onRecheck}/>}
