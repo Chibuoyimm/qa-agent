@@ -93,8 +93,8 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 	return tx.Commit(ctx)
 }
 
-// Prefer the outcome of each check before taking more states from the
-// same check. Failed assertions get first choice when the run is large.
+// Put exact recheck evidence in the first batch, including for projects
+// limited to a single batch. Then sample outcomes, starting with failures.
 func automaticScreenIDs(run Run) []string {
 	byID := make(map[string]ScenarioResult, len(run.Results))
 	depth := 0
@@ -104,6 +104,21 @@ func automaticScreenIDs(run Run) []string {
 	}
 	ids := make([]string, 0, MaxReviewImages)
 	seen := make(map[string]bool)
+	add := func(digest string) {
+		if !seen[digest] {
+			ids = append(ids, digest)
+			seen[digest] = true
+		}
+	}
+	for _, sc := range run.Scenarios {
+		for _, step := range run.PriorityScreenSteps[sc.ID] {
+			for _, capture := range byID[sc.ID].ReviewScreens {
+				if capture.Step == step {
+					add(capture.SHA256)
+				}
+			}
+		}
+	}
 	for offset := 1; offset <= depth; offset++ {
 		for _, failed := range []bool{true, false} {
 			for _, scenario := range run.Scenarios {
@@ -111,11 +126,7 @@ func automaticScreenIDs(run Run) []string {
 				if (result.Status == "failed") != failed || len(result.ReviewScreens) < offset {
 					continue
 				}
-				digest := result.ReviewScreens[len(result.ReviewScreens)-offset].SHA256
-				if !seen[digest] {
-					ids = append(ids, digest)
-					seen[digest] = true
-				}
+				add(result.ReviewScreens[len(result.ReviewScreens)-offset].SHA256)
 			}
 		}
 	}

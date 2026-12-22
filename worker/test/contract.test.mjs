@@ -8,6 +8,19 @@ test('worker rejects claims without a fixed approved assertion', () => {
   assert.throws(() => parseClaim(claim([{ action: 'navigate', path: '/' }])), /assertion/);
 });
 
+test('screenshot priorities can only refer to browser observations in this claim', () => {
+  const input = claim([{ action: 'navigate', path: '/' }, { action: 'fill', test_id: 'name', value: 'Sam' },
+    { action: 'click', test_id: 'go' }, { action: 'assert_visible', test_id: 'receipt' }]);
+  input.run.priority_screen_steps = { scenario: [4, 1] };
+  const [scenario] = parseClaim(input).run.scenarios;
+  assert.deepEqual(scenario.priorityScreenSteps, [4, 1]);
+  assert.deepEqual(scenario.steps, input.run.scenarios[0].steps);
+  for (const targets of [null, [], { other: [1] }, { scenario: '1' }, ...[[], [2], [3], [0], [1.5], [5], ['1'], [1, 1]].map(scenario => ({ scenario }))]) {
+    input.run.priority_screen_steps = targets;
+    assert.throws(() => parseClaim(input), /screenshot/);
+  }
+});
+
 test('worker rejects unsafe navigation and extraneous step fields', () => {
   assert.throws(() => parseClaim(claim([{ action: 'navigate', path: '//evil.test' }, { action: 'assert_visible', test_id: 'ok' }])), /navigation/);
   assert.throws(() => parseClaim(claim([{ action: 'navigate', path: '/x?secret=1' }, { action: 'assert_visible', test_id: 'ok' }])), /navigation/);

@@ -1,6 +1,36 @@
 package qa
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+// A failed-only retry can omit or renumber checks. Follow scenario IDs and
+// one-based steps, including every occurrence of a shared screenshot.
+func (run Run) priorityScreenSteps() map[string][]int {
+	limits := make(map[string]int, len(run.Scenarios))
+	for _, sc := range run.Scenarios {
+		limits[sc.ID] = len(sc.Steps)
+	}
+	steps := make(map[string][]int)
+	// Findings from several rechecks can compete for the same four slots.
+	for _, priority := range []string{"high", "medium", "low"} {
+		for _, issue := range run.ScreenIssues {
+			if issue.Status == "fixed" || issue.Priority != priority {
+				continue
+			}
+			for _, evidence := range issue.Evidence {
+				for _, src := range evidence.Sources {
+					id := src.ScenarioID
+					if src.Step > 0 && src.Step <= limits[id] && !slices.Contains(steps[id], src.Step) {
+						steps[id] = append(steps[id], src.Step)
+					}
+				}
+			}
+		}
+	}
+	return steps
+}
 
 // Targets stay local. The provider gets only a batch-local number, the
 // corresponding image number and the text needed to compare that issue.

@@ -85,3 +85,31 @@ test('mask independent account text, cap intermediate images and reserve space f
   assert.deepEqual(captures.snapshot().review_screens.map(screen => screen.step), [2, 6, 8, 12]);
   assert.equal(captures.snapshot().screen_capture_incomplete, true);
 });
+
+test('a recheck reserves late steps, including adjacent assertions, and still saves the outcome', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'qa-recheck-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const steps = Array.from({ length: 6 }, () => [{ action: 'click' }, { action: 'assert_visible' }]).flat();
+  steps[8] = { action: 'assert_text' };
+  steps.push({ action: 'cleanup_fixture' });
+  const capture = async (targets, failure) => {
+    const review = new ReviewScreens(dir, targets);
+    for (const [index, { action }] of steps.entries()) {
+      if (action === 'cleanup_fixture') break;
+      await page.setContent('<b>Section ' + (index + 1) + '</b>');
+      const status = index + 1 === failure ? 'failed' : 'passed';
+      await review.observe(page, steps, { index, action, status }, {});
+      if (status === 'failed') break;
+    }
+    const result = review.snapshot();
+    assert.equal(result.screen_capture_incomplete, true);
+    return result.review_screens.map(s => s.step);
+  };
+  assert.deepEqual(await capture([9, 8]), [2, 8, 9, 12]);
+  assert.deepEqual(await capture([8, 9, 10, 12]), [8, 9, 10, 12]);
+  assert.deepEqual(await capture([12, 10, 9, 8, 2]), [8, 9, 10, 12], 'highest priorities win');
+  assert.deepEqual(await capture([9, 10, 12], 6), [2, 6], 'an early failure releases future reservations');
+});

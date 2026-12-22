@@ -62,7 +62,7 @@ type ScreenFollowUp struct {
 
 // Fetch missing ancestors in one query, including rechecks beyond the run
 // list's page. Only explicit rechecks share frozen checks and step numbers.
-func (s *Store) screenRunHistory(ctx context.Context, runs []Run, ids []string) (map[string]*Run, error) {
+func screenRunHistory(ctx context.Context, db screenReader, runs []Run, ids []string) (map[string]*Run, error) {
 	byID := make(map[string]*Run, len(runs))
 	for i := range runs {
 		byID[runs[i].ID] = &runs[i]
@@ -76,7 +76,7 @@ func (s *Store) screenRunHistory(ctx context.Context, runs []Run, ids []string) 
 	if len(missing) == 0 {
 		return byID, nil
 	}
-	rows, err := s.db.Query(ctx, `WITH RECURSIVE history(id,source_run_id) AS (
+	rows, err := db.Query(ctx, `WITH RECURSIVE history(id,source_run_id) AS (
 		SELECT id,source_run_id FROM runs WHERE project_id=$1 AND id=ANY($2)
 		UNION
 		SELECT r.id,r.source_run_id FROM runs r JOIN history h ON h.source_run_id=r.id WHERE r.project_id=$1

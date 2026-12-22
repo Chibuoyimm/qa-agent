@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,6 +86,14 @@ func TestScreenIssueVerification(t *testing.T) {
 		if err != nil || !ok || claimed.ID != run.ID {
 			t.Fatal(err)
 		}
+		if run.SourceRunID == "" {
+			if len(claimed.PriorityScreenSteps) != 0 {
+				t.Fatal("unexpected capture targets for a fresh run")
+			}
+		} else if !slices.Equal(claimed.PriorityScreenSteps[sc.ID], []int{2}) ||
+			len(claimed.ScreenIssues) != 0 || !claimed.Scenarios[0].SameSteps(sc.ScenarioInput) {
+			t.Fatal("expected only the open step and the unchanged approval in the claim")
+		}
 		var imageData bytes.Buffer
 		frame := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 		frame.Pix[0], frame.Pix[3] = pixel, 255
@@ -94,13 +103,23 @@ func TestScreenIssueVerification(t *testing.T) {
 		data := append(imageData.Bytes(), metadata...)
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		screens := []qa.ReviewScreen{{Step: 2, SHA256: digest}}
+		// Identical pixels from an earlier visit must not erase the later
+		// comparison. The provider must still get exactly one image.
+		if run.SourceRunID != "" {
+			screens = []qa.ReviewScreen{{Step: 1, SHA256: digest}, {Step: 2, SHA256: digest}}
+		}
 		results := []qa.ScenarioResult{{ScenarioID: sc.ID, Status: "passed", StepResults: []qa.ExecutionStepResult{{Action: "navigate", Status: "passed"}, {Index: 1, Action: "assert_visible", Status: "passed"}}, ReviewScreens: screens}}
 		run.Results = results
-		file := filepath.Join(app.ArtifactDirectory, run.ReviewScreenPaths(digest)[0])
-		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-			t.Fatal(err)
+		for _, path := range run.ReviewScreenPaths(digest) {
+			file := filepath.Join(app.ArtifactDirectory, path)
+			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := os.WriteFile(file, data, 0600); err != nil {
+		if err = store.RecordProgress(ctx, run.ID, qa.CompleteInput{LeaseToken: lease, Results: results}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = store.CompleteRun(ctx, run.ID, qa.CompleteInput{LeaseToken: lease, Results: results}); err != nil {
@@ -171,6 +190,9 @@ func TestScreenIssueVerification(t *testing.T) {
 	fixed := check(changed, "fixed")
 	if fixed.ID != firstIssue.ID || len(fixed.Proof) != 1 || fixed.Proof[0].RunID != changed || fixed.Evidence[0].RunID != first.ID || calls.Load() != 5 {
 		t.Fatal("lost verification provenance", fixed, calls.Load())
+	}
+	if sources := fixed.Proof[0].Sources; len(sources) != 2 || sources[1].Step != 2 {
+		t.Fatal("the proof lost the targeted return visit", sources)
 	}
 	list, err := store.ListRuns(ctx, project.ID)
 	if err != nil || len(list) != 3 || len(list[0].ScreenIssues) != 1 || list[0].ScreenIssues[0].Status != "fixed" || list[2].ScreenIssues[0].Status != "unverified" {

@@ -14,7 +14,10 @@ export type Step = {
   value?: string;
   secret_env?: string;
 };
-export type Scenario = { id: string; steps: Step[] };
+export const browserAssertions = new Set<Step['action']>([
+  'assert_visible', 'assert_text', 'assert_invalid', 'assert_alert', 'assert_path', 'assert_absent'
+]);
+export type Scenario = { id: string; steps: Step[]; priorityScreenSteps?: number[] };
 export type Run = { id: string; base_url: string; scenarios: Scenario[] };
 export type Artifact = { kind: 'screenshot' | 'video'; path: string; actor?: string };
 export type ExecutionStepResult = {
@@ -71,7 +74,22 @@ export function parseClaim(value: unknown): Claim {
     throw new Error('Invalid run snapshot');
   }
   const scenarios: Scenario[] = run.scenarios.map(parseScenario);
-  if (new Set(scenarios.map(s => s.id)).size !== scenarios.length) throw new Error('Duplicate scenario ID');
+  const byID = new Map(scenarios.map(s => [s.id, s]));
+  if (byID.size !== scenarios.length) throw new Error('Duplicate scenario ID');
+  if (run.priority_screen_steps !== undefined) {
+    if (!record(run.priority_screen_steps)) throw new Error('Invalid screenshot priorities');
+    for (const [id, numbers] of Object.entries(run.priority_screen_steps)) {
+      const scenario = byID.get(id);
+      if (!scenario || !Array.isArray(numbers) || !numbers.length || numbers.length > scenario.steps.length ||
+          new Set(numbers).size !== numbers.length) throw new Error('Invalid screenshot priorities');
+      for (const step of numbers) {
+        if (!Number.isInteger(step) || step < 1 || step > scenario.steps.length) throw new Error('Invalid screenshot step');
+        const action = scenario.steps[step - 1].action;
+        if (action !== 'navigate' && !browserAssertions.has(action)) throw new Error('Unsupported screenshot step');
+      }
+      scenario.priorityScreenSteps = numbers;
+    }
+  }
   return { run: { id: run.id, base_url: run.base_url, scenarios }, lease_token: value.lease_token, lease_expires_at: String(value.lease_expires_at ?? '') };
 }
 

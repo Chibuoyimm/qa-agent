@@ -80,7 +80,7 @@ export async function executeJourney(
   const bindings = new Map<string, string>([['run_id', run.id]]),
     secrets: Record<string, string | undefined> = { ...process.env };
   const actors = new Map<string, Awaited<ReturnType<typeof openGuardedPage>>>();
-  const screens = new ReviewScreens(join(root, safePart(run.id), safePart(scenario.id)));
+  const screens = new ReviewScreens(join(root, safePart(run.id), safePart(scenario.id)), scenario.priorityScreenSteps);
   const precedingURLs = new Map<string, string>();
   let actor = 'default',
     fixture: RunFixture | undefined;

@@ -24,8 +24,11 @@ func (s *Store) RecordProgress(ctx context.Context, id string, in CompleteInput)
 	defer tx.Rollback(ctx)
 	var status, token string
 	var raw []byte
+	var priorities map[string][]int
 	var valid bool
-	err = tx.QueryRow(ctx, `SELECT status,COALESCE(lease_token,''),scenarios,COALESCE(lease_expires_at>clock_timestamp(),false) OR (status IN ('cancelled','error') AND finished_at>clock_timestamp()-interval '2 minutes') FROM runs WHERE id=$1 FOR UPDATE`, id).Scan(&status, &token, &raw, &valid)
+	err = tx.QueryRow(ctx, `SELECT status,COALESCE(lease_token,''),scenarios,priority_screen_steps,
+		COALESCE(lease_expires_at>clock_timestamp(),false) OR (status IN ('cancelled','error') AND finished_at>clock_timestamp()-interval '2 minutes')
+		FROM runs WHERE id=$1 FOR UPDATE`, id).Scan(&status, &token, &raw, &priorities, &valid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -48,7 +51,7 @@ func (s *Store) RecordProgress(ctx context.Context, id string, in CompleteInput)
 			return ErrInvalid
 		}
 	}
-	if _, err = validateResults(scenarios, in.Results, true); err != nil {
+	if _, err = validateResults(scenarios, in.Results, priorities, true); err != nil {
 		return err
 	}
 	if status != "running" {

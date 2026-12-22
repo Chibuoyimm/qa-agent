@@ -141,7 +141,7 @@ func (s *Store) attachRunContext(ctx context.Context, project string, runs []Run
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := s.attachScreenReviews(ctx, runs, runIDs); err != nil {
+	if err := attachScreenReviews(ctx, s.db, runs, runIDs); err != nil {
 		return err
 	}
 	// A named run can reuse a check from a different journey. Its chat receipt

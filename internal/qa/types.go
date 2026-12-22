@@ -158,6 +158,9 @@ type ScenarioResult struct {
 }
 
 type Run struct {
+	// Derived at claim time, outside the immutable approved scenarios.
+	PriorityScreenSteps map[string][]int `json:"priority_screen_steps,omitempty"`
+
 	ScreenReviews  []ScreenReview   `json:"screen_reviews,omitempty"`
 	ScreenIssues   []ScreenIssue    `json:"screen_issues,omitempty"`
 	SavedJourneyID string           `json:"saved_journey_id,omitempty"`
@@ -320,9 +323,9 @@ func validSecretEnv(s string) bool {
 }
 
 func ValidateResults(scenarios []Scenario, results []ScenarioResult) (string, error) {
-	return validateResults(scenarios, results, false)
+	return validateResults(scenarios, results, nil, false)
 }
-func validateResults(scenarios []Scenario, results []ScenarioResult, progress bool) (string, error) {
+func validateResults(scenarios []Scenario, results []ScenarioResult, priorities map[string][]int, progress bool) (string, error) {
 	if (!progress && len(results) != len(scenarios)) || len(results) > len(scenarios) {
 		return "", fmt.Errorf("%w: expected exactly one result per scenario", ErrInvalid)
 	}
@@ -369,7 +372,7 @@ func validateResults(scenarios []Scenario, results []ScenarioResult, progress bo
 		if err := validateUXNotes(result.UXNotes, result.StepResults); err != nil {
 			return "", err
 		}
-		if err := validateReviewScreens(result.ReviewScreens, result.StepResults); err != nil {
+		if err := validateReviewScreens(result.ReviewScreens, result.StepResults, priorities[scenario.ID]); err != nil {
 			return "", err
 		}
 		if len(result.Message) > 4000 || result.DurationMS < 0 || result.DurationMS > 3_600_000 || len(result.Artifacts) > 20 {

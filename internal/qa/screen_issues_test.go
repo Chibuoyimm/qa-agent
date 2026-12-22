@@ -32,6 +32,34 @@ func issueReview(run, id string, ids []string, findings ...ScreenFinding) Screen
 var missingAction = ScreenFinding{Screen: 1, Priority: "high", Category: "navigation",
 	Title: "No retry action", Observation: "The message asks for a retry but offers no button.", Suggestion: "Add a Retry button."}
 
+func TestRecheckCapturePrioritiesFollowOpenSteps(t *testing.T) {
+	run := issueRun("next", "prior", "normal", "target")
+	for i := range run.Scenarios {
+		run.Scenarios[i].Steps = make([]Step, 4)
+	}
+	issue := func(status, priority string, sources ...ScreenSource) ScreenIssue {
+		return ScreenIssue{Status: status, Priority: priority, Evidence: []ScreenEvidence{{ScreenSample: ScreenSample{Sources: sources}}}}
+	}
+	run.ScreenIssues = []ScreenIssue{
+		issue("fixed", "high", ScreenSource{ScenarioID: "a", Step: 2}),
+		issue("unverified", "medium", ScreenSource{ScenarioID: "a", Step: 3},
+			ScreenSource{ScenarioID: "b", Step: 1}, ScreenSource{ScenarioID: "omitted", Step: 1}),
+		issue("reopened", "high", ScreenSource{ScenarioID: "a", Step: 4}),
+		issue("repeated", "low", ScreenSource{ScenarioID: "a", Step: 3}),
+		issue("new", "medium", ScreenSource{ScenarioID: "a", Step: 5}),
+	}
+	run.PriorityScreenSteps = run.priorityScreenSteps()
+	if p := run.PriorityScreenSteps; len(p) != 2 || !slices.Equal(p["a"], []int{4, 3}) || !slices.Equal(p["b"], []int{1}) {
+		t.Fatalf("expected each eligible step once in severity order, got %v", p)
+	}
+	run.Results[0].ReviewScreens = append(run.Results[0].ReviewScreens, ReviewScreen{Step: 3, SHA256: "shared"}, ReviewScreen{Step: 4, SHA256: "urgent"})
+	run.Results[1].ReviewScreens = append(run.Results[1].ReviewScreens, ReviewScreen{Step: 2, SHA256: "shared"})
+	slices.Reverse(run.Results)
+	if got := automaticScreenIDs(*run); !slices.Equal(got, []string{"urgent", "shared", "target", "normal"}) {
+		t.Fatalf("priority images must precede normal sampling without repeating shared images: %v", got)
+	}
+}
+
 func TestScreenIssuesRemainOpenAcrossAttempts(t *testing.T) {
 	run := issueRun("one", "", "a", "b")
 	first := issueReview(run.ID, "first", []string{"a", "b"}, missingAction)

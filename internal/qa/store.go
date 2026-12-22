@@ -262,7 +262,7 @@ func scanRun(row rowScanner) (Run, error) {
 	var run Run
 	var scenarios, results []byte
 	err := row.Scan(&run.ID, &run.ProjectID, &run.BaseURL, &run.Mode, &run.Status, &run.Gate,
-		&scenarios, &results, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.TaskID, &run.SourceRunID)
+		&scenarios, &results, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.TaskID, &run.SourceRunID, &run.PriorityScreenSteps)
 	if err != nil {
 		return Run{}, err
 	}
@@ -275,7 +275,7 @@ func scanRun(row rowScanner) (Run, error) {
 	return run, nil
 }
 
-const runColumns = `id,project_id,base_url,mode,status,gate,scenarios,results,created_at,started_at,finished_at,COALESCE(task_id,''),COALESCE(source_run_id,'')`
+const runColumns = `id,project_id,base_url,mode,status,gate,scenarios,results,created_at,started_at,finished_at,COALESCE(task_id,''),COALESCE(source_run_id,''),priority_screen_steps`
 
 func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	if err := s.expireLeases(ctx); err != nil {
@@ -402,8 +402,7 @@ func (s *Store) ClaimRun(ctx context.Context, workerID string) (Run, string, tim
 		if err != nil {
 			return Run{}, "", time.Time{}, false, err
 		}
-		var id, baseURL string
-		err = tx.QueryRow(ctx, `SELECT id,base_url FROM runs WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &baseURL)
+		run, err := scanRun(tx.QueryRow(ctx, `SELECT `+runColumns+` FROM runs WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`))
 		if errors.Is(err, pgx.ErrNoRows) {
 			tx.Rollback(ctx)
 			return Run{}, "", time.Time{}, false, nil
@@ -412,9 +411,9 @@ func (s *Store) ClaimRun(ctx context.Context, workerID string) (Run, string, tim
 			tx.Rollback(ctx)
 			return Run{}, "", time.Time{}, false, err
 		}
-		if !s.allowed[baseURL] {
+		if !s.allowed[run.BaseURL] {
 			_, err = tx.Exec(ctx, `UPDATE runs SET status='error',gate=CASE WHEN mode='blocking' THEN 'fail' ELSE 'warn' END,
-				finished_at=now() WHERE id=$1`, id)
+				finished_at=now() WHERE id=$1`, run.ID)
 			if err == nil {
 				err = tx.Commit(ctx)
 			} else {
@@ -425,6 +424,16 @@ func (s *Store) ClaimRun(ctx context.Context, workerID string) (Run, string, tim
 			}
 			continue
 		}
+		if run.SourceRunID != "" {
+			// Use the report's history cutoff. Only step numbers, never past
+			// findings or provider data, belong in the worker claim.
+			history := []Run{run}
+			if err := attachScreenReviews(ctx, tx, history, []string{run.ID}); err != nil {
+				tx.Rollback(ctx)
+				return Run{}, "", time.Time{}, false, err
+			}
+			run.PriorityScreenSteps = history[0].priorityScreenSteps()
+		}
 		token, err := newID()
 		if err != nil {
 			tx.Rollback(ctx)
@@ -432,19 +441,10 @@ func (s *Store) ClaimRun(ctx context.Context, workerID string) (Run, string, tim
 		}
 		hash := sha256.Sum256([]byte(token))
 		var expiry time.Time
-		var run Run
-		row := tx.QueryRow(ctx, `UPDATE runs SET status='running',worker_id=$2,lease_token=$3,
+		err = tx.QueryRow(ctx, `UPDATE runs SET status='running',worker_id=$2,lease_token=$3,priority_screen_steps=$4,
 			lease_expires_at=clock_timestamp()+interval '60 seconds',started_at=now()
-			WHERE id=$1 RETURNING `+runColumns+`,lease_expires_at`, id, workerID, hex.EncodeToString(hash[:]))
-		var scenarios, results []byte
-		err = row.Scan(&run.ID, &run.ProjectID, &run.BaseURL, &run.Mode, &run.Status, &run.Gate,
-			&scenarios, &results, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.TaskID, &run.SourceRunID, &expiry)
-		if err == nil {
-			err = json.Unmarshal(scenarios, &run.Scenarios)
-		}
-		if err == nil {
-			err = json.Unmarshal(results, &run.Results)
-		}
+			WHERE id=$1 RETURNING status,started_at,lease_expires_at`, run.ID, workerID, hex.EncodeToString(hash[:]), run.PriorityScreenSteps).
+			Scan(&run.Status, &run.StartedAt, &expiry)
 		if err == nil {
 			err = tx.Commit(ctx)
 		} else {
@@ -484,7 +484,7 @@ func (s *Store) CompleteRun(ctx context.Context, id string, in CompleteInput) (R
 	var leaseLive bool
 	err = tx.QueryRow(ctx, `SELECT `+runColumns+`,COALESCE(lease_token,''),COALESCE(lease_expires_at>clock_timestamp(),false)
 		FROM runs WHERE id=$1 FOR UPDATE`, id).Scan(&run.ID, &run.ProjectID, &run.BaseURL, &run.Mode, &run.Status,
-		&run.Gate, &scenarios, &results, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.TaskID, &run.SourceRunID, &storedToken, &leaseLive)
+		&run.Gate, &scenarios, &results, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.TaskID, &run.SourceRunID, &run.PriorityScreenSteps, &storedToken, &leaseLive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -498,7 +498,7 @@ func (s *Store) CompleteRun(ctx context.Context, id string, in CompleteInput) (R
 	if err := json.Unmarshal(scenarios, &run.Scenarios); err != nil {
 		return Run{}, err
 	}
-	status, err := ValidateResults(run.Scenarios, in.Results)
+	status, err := validateResults(run.Scenarios, in.Results, run.PriorityScreenSteps, false)
 	if err != nil {
 		return Run{}, err
 	}

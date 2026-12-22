@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
-import { parseScenario } from '../src/contract.ts';
+import { parseClaim, parseScenario } from '../src/contract.ts';
 import { executeScenario } from '../src/execute.ts';
 import { classifyError, reviewErrors } from '../src/ux.ts';
 
@@ -83,6 +83,36 @@ test('visible error copy is advisory for both browser checks and journeys, even 
   assert.deepEqual(missed.review_screens.map(screen => screen.step), [1,3]);
   assert.equal(missed.step_results.at(-1).status, 'not_run');
   assert.deepEqual(missed.ux_notes, journey.ux_notes);
+});
+
+test('classic and multi-actor checks keep a masked return visit for the requested step', async t => {
+  const server = createServer((_req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end('<button style="appearance:none;background:white;border:none" data-testid="go" onclick="this.textContent=\'Done\'">Continue</button><input value="private">');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const root = await mkdtemp(join(tmpdir(), 'qa-revisit-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const visit = [{ action: 'navigate', path: '/' }, { action: 'click', test_id: 'go' }];
+  const last = { action: 'assert_text', test_id: 'go', value: 'Done' };
+  const actor = value => ({ action: 'use_actor', value });
+  const { run } = parseClaim({ lease_token: 'lease', run: { id: 'recheck', base_url: base,
+    priority_screen_steps: { classic: [3], journey: [2, 5] }, scenarios: [
+      { id: 'classic', steps: [...visit, ...visit, last] },
+      { id: 'journey', steps: [actor('buyer'), ...visit, actor('seller'), ...visit, last] },
+    ] } });
+  for (const sc of run.scenarios) {
+    const result = await executeScenario(browser, run, sc, new Set([base]), root, new AbortController().signal);
+    assert.equal(result.status, 'passed');
+    const screens = result.review_screens;
+    assert.deepEqual(screens.map(s => s.step), sc.id === 'classic' ? [1, 3, 5] : [2, 5, 7]);
+    assert.equal(screens[0].sha256, screens[1].sha256);
+    assert.notEqual(screens[1].sha256, screens[2].sha256);
+  }
 });
 
 test('review deduplicates repeated alerts, limits noise and ignores closed pages', async t => {

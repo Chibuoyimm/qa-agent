@@ -2,11 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
-import type { ExecutionStepResult, ReviewScreen, Step } from './contract.js';
+import { browserAssertions, type ExecutionStepResult, type ReviewScreen, type Step } from './contract.js';
 
-const browserAssertions = new Set<Step['action']>([
-  'assert_visible', 'assert_text', 'assert_invalid', 'assert_alert', 'assert_path', 'assert_absent'
-]);
+const maxScreens = 4;
 
 // Playwright's mask covers the element's box. A long, unbroken account ID
 // can paint past that box. Hide the matching text for the screenshot only,
@@ -36,21 +34,33 @@ async function maskedScreenshot(page: Page, fields: Locator, privateText: Locato
 // these masked PNGs are eligible for a manual or opted-in project review.
 export class ReviewScreens {
   private readonly captures: ReviewScreen[] = [];
+  private readonly priority: Set<number>;
   private incomplete = false;
 
-  constructor(private readonly directory: string) {}
+  constructor(private readonly directory: string, targets: number[] = []) {
+    this.priority = new Set(targets.slice(0, maxScreens));
+  }
 
   async observe(page: Page, steps: Step[], record: ExecutionStepResult, secrets: NodeJS.ProcessEnv) {
     const { index, action, status } = record;
+    const step = index + 1;
+    const targeted = this.priority.has(step);
     const next = steps[index + 1]?.action;
     // Keep the state just proved before leaving the screen, including errors
     // followed by a redirect or another attempt. Don't take a frame per field.
-    const entry = action === 'navigate' && next === 'click';
+    const entry = action === 'navigate' && (next === 'click' || targeted);
     if (!entry && !browserAssertions.has(action)) return;
-    if (status === 'passed' && browserAssertions.has(next)) return;
+    if (!targeted && status === 'passed' && browserAssertions.has(next)) return;
     if (status !== 'passed' && status !== 'failed') return;
-    const final = status === 'failed' || !next || next === 'cleanup_fixture';
-    if (this.captures.length >= (final ? 4 : 3)) {
+    // Reserve the exact steps before sampling ordinary states. The outcome
+    // still gets a slot when possible, and a failure ends the current check.
+    const last = steps.length - (steps.at(-1)?.action === 'cleanup_fixture' ? 1 : 0);
+    let reserved = 0;
+    if (!targeted && status === 'passed' && step < last) {
+      for (const n of this.priority) if (n > step) reserved++;
+      if (!this.priority.has(last)) reserved++;
+    }
+    if (this.captures.length + reserved >= maxScreens) {
       this.incomplete = true;
       return;
     }
@@ -77,8 +87,9 @@ export class ReviewScreens {
         return;
       }
       const sha256 = createHash('sha256').update(bytes).digest('hex');
-      if (this.captures.some(capture => capture.sha256 === sha256)) return;
-      const step = index + 1;
+      // A second visit must have its own step and file even if masking made
+      // it identical to an earlier visit. The review queue deduplicates by hash.
+      if (!targeted && this.captures.some(capture => capture.sha256 === sha256)) return;
       await writeFile(join(this.directory, 'screen-' + step + '.png'), bytes, { mode: 0o600 });
       this.captures.push({ step, sha256 });
     } catch {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,7 +97,7 @@ type ScreenReview struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) error {
+func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult, priorities []int) error {
 	if len(screens) > 4 {
 		return fmt.Errorf("%w: too many review screens", ErrInvalid)
 	}
@@ -114,8 +115,10 @@ func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) 
 		default:
 			return fmt.Errorf("%w: unsupported screen capture step", ErrInvalid)
 		}
+		// A revisited page can look identical. Keep its exact occurrence only
+		// when the server requested that step, then review the pixels once.
 		for _, prior := range screens[:i] {
-			if prior.SHA256 == screen.SHA256 {
+			if prior.SHA256 == screen.SHA256 && !slices.Contains(priorities, screen.Step) {
 				return fmt.Errorf("%w: repeated screen in one check", ErrInvalid)
 			}
 		}
@@ -145,8 +148,13 @@ func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 	return review, fingerprint, err
 }
 
-func (s *Store) attachScreenReviews(ctx context.Context, runs []Run, ids []string) error {
-	byID, err := s.screenRunHistory(ctx, runs, ids)
+// History is read both in the worker claim transaction and from the report.
+type screenReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func attachScreenReviews(ctx context.Context, db screenReader, runs []Run, ids []string) error {
+	byID, err := screenRunHistory(ctx, db, runs, ids)
 	if err != nil {
 		return err
 	}
@@ -154,7 +162,7 @@ func (s *Store) attachScreenReviews(ctx context.Context, runs []Run, ids []strin
 	for id := range byID {
 		ids = append(ids, id)
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+screenReviewColumns+" FROM screen_reviews WHERE run_id=ANY($1) ORDER BY created_at DESC,id DESC", ids)
+	rows, err := db.Query(ctx, "SELECT "+screenReviewColumns+" FROM screen_reviews WHERE run_id=ANY($1) ORDER BY created_at DESC,id DESC", ids)
 	if err != nil {
 		return err
 	}

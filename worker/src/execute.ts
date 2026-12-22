@@ -94,7 +94,7 @@ export async function executeScenario(browser: Browser, run: Run, scenario: Scen
     return { scenario_id: scenario.id, status: 'blocked', message: 'A referenced QA_TEST_ secret is unavailable', duration_ms: Date.now() - started, artifacts };
   }
   const directory = join(artifactRoot, safePart(run.id), safePart(scenario.id));
-  const screens = new ReviewScreens(directory);
+  const screens = new ReviewScreens(directory, scenario.priorityScreenSteps);
   await mkdir(directory, { recursive: true });
   let context: BrowserContext | undefined;
   let page: Page | undefined;
