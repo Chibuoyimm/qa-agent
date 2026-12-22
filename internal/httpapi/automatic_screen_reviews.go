@@ -113,6 +113,7 @@ func (a *API) runAutomaticReview(parent context.Context, job qa.AutomaticScreenR
 	// unavailable file instead of losing the rest of the run.
 	if err == nil || ((errors.Is(err, errScreenLimit) || missing) && len(images) > 0) {
 		in := automaticReviewInput(job.Settings)
+		in.PriorScreenFindings = job.PriorFindings
 		in.AuthorizeScreens = func(ctx context.Context) error {
 			return a.store.SubmitScreenReview(ctx, job, len(images))
 		}

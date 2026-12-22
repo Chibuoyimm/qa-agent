@@ -37,7 +37,10 @@ func (run Run) ReviewScreenPaths(digest string) []string {
 // Screen is a one-based index into ScreenIDs. Batch-local numbers are
 // translated when their results are saved.
 type ScreenFinding struct {
-	Screen      int    `json:"screen"`
+	Screen int `json:"screen"`
+	// SameAs is a one-based reference to an observation from an earlier
+	// batch of this review. It is never an image number or a database ID.
+	SameAs      int    `json:"same_as,omitempty"`
 	Category    string `json:"category"`
 	Priority    string `json:"priority"`
 	Title       string `json:"title"`
@@ -55,18 +58,21 @@ type ScreenAssessment struct {
 
 type ScreenReview struct {
 	ScreenAssessment
-	Automatic  bool      `json:"automatic,omitempty"`
-	Requested  bool      `json:"requested,omitempty"`
-	BatchSizes []int     `json:"batch_sizes,omitempty"`
-	Queued     bool      `json:"queued,omitempty"`
-	Reason     string    `json:"reason,omitempty"`
-	ID         string    `json:"id"`
-	RunID      string    `json:"run_id"`
-	Provider   string    `json:"provider"`
-	Model      string    `json:"model"`
-	ScreenIDs  []string  `json:"screen_ids"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
+	// When any observations repeat, these groups partition Findings using
+	// one-based indices. The highest-priority example leads each group.
+	FindingGroups [][]int   `json:"finding_groups,omitempty"`
+	Automatic     bool      `json:"automatic,omitempty"`
+	Requested     bool      `json:"requested,omitempty"`
+	BatchSizes    []int     `json:"batch_sizes,omitempty"`
+	Queued        bool      `json:"queued,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	ID            string    `json:"id"`
+	RunID         string    `json:"run_id"`
+	Provider      string    `json:"provider"`
+	Model         string    `json:"model"`
+	ScreenIDs     []string  `json:"screen_ids"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) error {
@@ -112,6 +118,9 @@ func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 	err := row.Scan(&review.RunID, &review.ID, &review.Provider, &review.Model, &review.ScreenIDs,
 		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint,
 		&review.Automatic, &review.Requested, &review.BatchSizes, &review.Queued, &review.Reason)
+	if err == nil {
+		review.FindingGroups = review.groupFindings()
+	}
 	return review, fingerprint, err
 }
 

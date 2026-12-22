@@ -268,9 +268,7 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 		if review.Status != "completed" && reviewed > 0 {
 			lines = append(lines, fmt.Sprintf("%d of %d screens reviewed.", reviewed, len(review.ScreenIDs)))
 		}
-		for _, finding := range review.Findings {
-			lines = append(lines, fmt.Sprintf("• Screen %d · %s — %s", finding.Screen, finding.Title, finding.Suggestion))
-		}
+		lines = append(lines, review.findingLines()...)
 	}
 	lines = append(lines, "Only the recorded checks are covered. No new tests were started.")
 	prior, fresh, err := s.BeginTaskChat(ctx, project, task, id, prompt, fingerprint)

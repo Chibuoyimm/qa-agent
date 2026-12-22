@@ -36,6 +36,9 @@ func openAIBody(in Input, spec draftSpec, subscription bool) ([]byte, error) {
 			Content []part `json:"content"`
 		}
 		var content []part
+		if in.screenContext != "" {
+			content = append(content, part{Type: "input_text", Text: in.screenContext})
+		}
 		for i, png := range in.screens {
 			content = append(content, part{Type: "input_text", Text: fmt.Sprintf("Screen %d", i+1)},
 				part{Type: "input_image", ImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), Detail: "high"})
@@ -105,8 +108,8 @@ type anthropicResponse struct {
 	} `json:"content"`
 }
 
-func anthropicBody(request anthropicRequest, images [][]byte) ([]byte, error) {
-	if len(images) == 0 {
+func anthropicBody(request anthropicRequest, in Input) ([]byte, error) {
+	if len(in.screens) == 0 {
 		return json.Marshal(request)
 	}
 	type source struct {
@@ -124,7 +127,10 @@ func anthropicBody(request anthropicRequest, images [][]byte) ([]byte, error) {
 		Content []part `json:"content"`
 	}
 	var content []part
-	for i, png := range images {
+	if in.screenContext != "" {
+		content = append(content, part{Type: "text", Text: in.screenContext})
+	}
+	for i, png := range in.screens {
 		content = append(content, part{Type: "text", Text: fmt.Sprintf("Screen %d", i+1)},
 			part{Type: "image", Source: &source{"base64", "image/png", png}})
 	}
@@ -138,7 +144,7 @@ func (a anthropicProvider) draft(ctx context.Context, in Input, key, workspace s
 	request := anthropicRequest{Model: in.Model, MaxTokens: outputLimit(in), System: spec.instructions,
 		Messages: []anthropicMessage{{Role: "user", Content: "Testing request:\n" + in.Prompt + "\n\nApplication context:\n" + in.Context}}}
 	request.OutputConfig.Format = jsonFormat{Type: "json_schema", Schema: spec.schema}
-	body, err := anthropicBody(request, in.screens)
+	body, err := anthropicBody(request, in)
 	if err != nil {
 		return "", ErrUpstream
 	}
@@ -223,6 +229,9 @@ func (a geminiProvider) draft(ctx context.Context, in Input, key, workspace stri
 	request.GenerationConfig.CandidateCount = 1
 	if len(in.screens) > 0 {
 		var parts []geminiText
+		if in.screenContext != "" {
+			parts = append(parts, geminiText{Text: in.screenContext})
+		}
 		for i, png := range in.screens {
 			parts = append(parts, geminiText{Text: fmt.Sprintf("Screen %d", i+1)},
 				geminiText{InlineData: &geminiImage{"image/png", png}})

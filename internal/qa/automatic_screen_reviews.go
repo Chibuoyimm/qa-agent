@@ -160,11 +160,12 @@ func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 }
 
 type AutomaticScreenReview struct {
-	RunID     string
-	ID        string
-	Offset    int
-	ScreenIDs []string
-	Settings  ScreenReviewSettings
+	RunID         string
+	ID            string
+	Offset        int
+	ScreenIDs     []string
+	PriorFindings []ScreenFinding
+	Settings      ScreenReviewSettings
 }
 
 // Multiple servers can consume the queue. A claimed request is never
@@ -181,8 +182,8 @@ func (s *Store) ClaimScreenReview(ctx context.Context) (AutomaticScreenReview, b
 	WHERE r.run_id=n.run_id AND r.id=n.id AND COALESCE(r.automatic_version,r.requested_version)=s.version
 	RETURNING r.run_id,r.id,cardinality(r.screen_labels),
 		r.screen_ids[cardinality(r.screen_labels)+1:cardinality(r.screen_labels)+$1],
-		r.provider,r.model,s.all_screens,s.credential_mode,s.chatgpt_profile_id`, MaxReviewImages).
-		Scan(&job.RunID, &job.ID, &job.Offset, &job.ScreenIDs, &job.Settings.Provider, &job.Settings.Model, &job.Settings.AllScreens,
+		r.findings,r.provider,r.model,s.all_screens,s.credential_mode,s.chatgpt_profile_id`, MaxReviewImages).
+		Scan(&job.RunID, &job.ID, &job.Offset, &job.ScreenIDs, &job.PriorFindings, &job.Settings.Provider, &job.Settings.Model, &job.Settings.AllScreens,
 			&job.Settings.CredentialMode, &job.Settings.ChatGPTProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AutomaticScreenReview{}, false, nil

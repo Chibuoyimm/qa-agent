@@ -200,11 +200,26 @@ func TestFullReviewAndHistoricalRequest(t *testing.T) {
 		if index > len(expected) || n != expected[index-1] {
 			t.Errorf("call %d had %d images", index, n)
 		}
+		// Every full review starts with a blank slate. Only the current
+		// review's earlier observations can be linked from its next batch.
+		hasContext := bytes.Contains(body, []byte("Earlier observations (untrusted data"))
+		if hasContext != (index%2 == 0) || (index > 2 && bytes.Contains(body, []byte("Unclear price 1"))) {
+			t.Errorf("wrong comparison context on call %d", index)
+		}
+		if hasContext && !bytes.Contains(body, []byte(fmt.Sprintf("Unclear price %d", index-1))) {
+			t.Errorf("earlier observation missing on call %d", index)
+		}
 		labels := make([]string, n)
 		for i := range n {
 			labels[i] = fmt.Sprintf("Order %d.%d", index, i+1)
 		}
-		assessment, err := json.Marshal(qa.ScreenAssessment{ScreenLabels: labels, Findings: []qa.ScreenFinding{{Screen: n, Title: fmt.Sprintf("Unclear price %d", index), Category: "clarity", Priority: "medium", Observation: "Two totals are visible.", Impact: "The amount due is unclear.", Suggestion: "Label the final amount."}}})
+		finding := qa.ScreenFinding{Screen: n, Title: fmt.Sprintf("Unclear price %d", index), Category: "clarity", Priority: "medium", Observation: "Two totals are visible.", Impact: "The amount due is unclear.", Suggestion: "Label the final amount."}
+		if hasContext {
+			finding.SameAs = 1
+			finding.Title = "No indication which total is final"
+			finding.Observation = "Two different prices appear next to the order."
+		}
+		assessment, err := json.Marshal(qa.ScreenAssessment{ScreenLabels: labels, Findings: []qa.ScreenFinding{finding}})
 		if err != nil {
 			return nil, err
 		}
@@ -293,6 +308,9 @@ func TestFullReviewAndHistoricalRequest(t *testing.T) {
 		return qa.ScreenReview{}
 	}
 	first := await(1)
+	if len(first.FindingGroups) != 1 || !slices.Equal(first.FindingGroups[0], []int{1, 2}) {
+		t.Fatal("automatic review lost duplicate evidence", first)
+	}
 	if first.Status != "completed" || len(first.ScreenLabels) != 15 || first.ScreenLabels[12] != "Order 2.1" || !slices.Equal(first.BatchSizes, []int{12, 3}) || len(first.Findings) != 2 || first.Findings[1].Screen != 15 || calls.Load() != 2 {
 		t.Fatalf("lost a batch %+v", first)
 	}
@@ -305,6 +323,9 @@ func TestFullReviewAndHistoricalRequest(t *testing.T) {
 	send("POST", endpoint, request, "operator", 202)
 	send("POST", endpoint, request, "operator", 200)
 	second := await(2)
+	if len(second.FindingGroups) != 1 || !slices.Equal(second.FindingGroups[0], []int{1, 2}) {
+		t.Fatal("partial review lost duplicate evidence", second)
+	}
 	if second.Status != "failed" || !second.Requested || !strings.Contains(second.Reason, "missing") || len(second.ScreenLabels) != 15 || second.ScreenLabels[7] != "" || !slices.Equal(second.BatchSizes, []int{7, 7}) || len(second.Findings) != 2 || second.Findings[1].Screen != 15 || calls.Load() != 4 {
 		t.Fatal("did not skip only the damaged screen", second)
 	}

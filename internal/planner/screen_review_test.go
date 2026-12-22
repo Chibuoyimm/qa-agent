@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Chibuoyimm/qa-agent/internal/qa"
 )
 
 const singleFinding = `{"screen":2,"category":"clarity","priority":"medium","title":"Unclear action","observation":"Two buttons say Go.","impact":"The next action is ambiguous.","suggestion":"Name each destination."}`
@@ -43,6 +45,56 @@ func TestScreenReviewContract(t *testing.T) {
 		if got, err := parseScreenReview(bad, 2); !errors.Is(err, ErrInvalidResponse) || got != nil {
 			t.Errorf("accepted malformed or sensitive output %s", bad)
 		}
+	}
+}
+
+func TestScreenComparisonBudget(t *testing.T) {
+	previous := []qa.ScreenFinding{
+		{Title: "Missing", Observation: "http://example.test"},
+		{Title: "Already grouped", Observation: "Duplicate", SameAs: 1},
+	}
+	if text, ids := screenComparison(previous); text != "" || len(ids) > 0 {
+		t.Fatal("included sensitive or already linked observations")
+	}
+	for range 60 {
+		previous = append(previous, qa.ScreenFinding{Title: "A label", Observation: strings.Repeat("word ", 159) + "label"})
+	}
+	text, ids := screenComparison(previous)
+	if len(text) > 32<<10 || !ids[3] || ids[len(previous)] || len(ids) != strings.Count(text, `"finding_id"`) {
+		t.Fatal("comparison data exceeded its budget or references no longer map back to their original positions")
+	}
+}
+
+func TestReviewBatchReferences(t *testing.T) {
+	for _, provider := range []string{"openai", "anthropic", "google"} {
+		t.Run(provider, func(t *testing.T) {
+			valid := strings.Replace(singleFinding, `"screen":2`, `"screen":2,"same_as":1`, 1)
+			skipped := strings.Replace(strings.Replace(valid, "Unclear action", "Another issue", 1), `"same_as":1`, `"same_as":2`, 1)
+			repeated := strings.Replace(valid, "Unclear action", "Different problem", 1)
+			output := strings.Replace(screenOutput, singleFinding, strings.Join([]string{valid, skipped, repeated}, ","), 1)
+			p, err := NewProviders([]ProviderSettings{{Provider: provider, Models: "vision", ManagedKey: "workspace-secret"}}, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || !bytes.Contains(body, []byte("Earlier caption")) || !bytes.Contains(body, []byte("Previously observed")) || bytes.Contains(body, []byte("private draft")) || bytes.Contains(body, []byte("example.test")) {
+					t.Fatal("unexpected information in comparison", err)
+				}
+				if provider == "openai" {
+					return providerReply("completed", output), nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(adapterReply(provider, output)))}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := Input{Provider: provider, Model: "vision", CredentialMode: "managed", Consent: true, Prompt: "private draft",
+				PriorScreenFindings: []qa.ScreenFinding{
+					{Title: "Earlier caption", Observation: "Previously observed", Impact: "private draft", Suggestion: "private draft"},
+					{Title: "Hidden", Observation: "contact@example.test"},
+				}}
+			got, err := p.ReviewScreens(t.Context(), in, "", [][]byte{{1}, {2}})
+			if err != nil || len(got.Findings) != 3 || got.Findings[0].SameAs != 1 || got.Findings[1].SameAs != 0 || got.Findings[2].SameAs != 0 {
+				t.Fatal("invalid link hid or changed a finding", got, err)
+			}
+		})
 	}
 }
 
