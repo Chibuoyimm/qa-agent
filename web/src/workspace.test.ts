@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
-import type { CoverageData, Run, Scenario, Step } from './api.ts'
+import type { CoverageData, Run, Scenario, ScreenIssue, Step } from './api.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
-import { initialSelection, lastSuccessfulReview, orderedFindings, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
 
 test('visual findings follow the submitted screen order across shared and excluded captures', () => {
   const run: Run = {
@@ -70,6 +70,31 @@ test('visual findings follow the submitted screen order across shared and exclud
     {...completed.findings[0], screen:2, same_as:1, title:'Submit action below fold'}], finding_groups:[[1,2]]}
   assert.equal(reviewSummary(run),'1 visual finding')
   assert.equal(orderedFindings(run.screen_reviews[0])[0][1].title,'Submit action below fold')
+})
+
+test('an empty or failed latest review cannot clear unresolved visual findings from run summaries', () => {
+  const earlier: ScreenIssue = {
+    id:'a',status:'unverified',first_seen:'2026-12-20',last_seen:'2026-12-20',priority:'high',evidence:[],
+  }
+  const run: Run = {
+    id:'check', source_run_id:'original', project_id:'app', base_url:'https://example.test', mode:'blocking',
+    status:'passed', gate:'pass', created_at:'2026-12-22', scenarios:[], results:[], screen_issues:[earlier],
+  }
+  assert.equal(reviewSummary(run), '1 open visual finding · 1 awaiting verification')
+  run.screen_reviews = [{id:'later',run_id:run.id,model:'vision',provider:'openai',status:'completed',
+    screen_ids:['new'],screen_labels:['New screen'],created_at:run.created_at,findings:[]}]
+  assert.equal(reviewSummary(run), '1 open visual finding · 1 awaiting verification')
+  run.screen_reviews[0].status = 'failed'
+  assert.equal(reviewSummary(run), 'Screen review unavailable · 1 open visual finding · 1 awaiting verification')
+  run.screen_reviews[0].status = 'completed'
+  const fixed: ScreenIssue = {...earlier,id:'f',status:'fixed'}
+  const fresh: ScreenIssue = {...earlier,id:'b',status:'new',priority:'low'}
+  const back: ScreenIssue = {...earlier,id:'c',status:'reopened',priority:'medium'}
+  run.screen_issues = [fresh,fixed,earlier,back]
+  assert.deepEqual(issueGroups(run.screen_issues),{open:[earlier,back,fresh],fixed:[fixed],fresh:1,waiting:1,repeated:1})
+  assert.equal(reviewSummary(run), '3 open visual findings · 1 awaiting verification · 1 verified fixed')
+  run.screen_issues = [fixed]
+  assert.equal(reviewSummary(run), '1 verified fixed')
 })
 
 test('screen reviews offer only active sharing connections or explicitly configured API models', () => {

@@ -18,7 +18,7 @@ function ReviewSetup({ token, project, recent, settings, busy, save, close, clea
   function submit() {
     if (!ready || connection.mode === 'byok') return
     save({
-      enabled: true, all_screens: true, provider: connection.provider, credential_mode: connection.mode,
+      enabled: true, all_screens: true, compare_findings: true, provider: connection.provider, credential_mode: connection.mode,
       chatgpt_profile_id: connection.profileID, model,
     })
   }
@@ -31,7 +31,7 @@ function ReviewSetup({ token, project, recent, settings, busy, save, close, clea
     {connection && <div className="review-disclosure-note">
       <ShieldCheck size={18} aria-hidden="true"/>
       <div>
-        <p>After each new run in <strong>{project.name}</strong>, QA Agent will send every distinct screen to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'} in batches of up to {maxReviewImages} masked screenshots. Later batches can include earlier observations from the same review to group duplicates. Each batch uses your {connection.mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
+        <p>After each new run in <strong>{project.name}</strong>, QA Agent will send every distinct screen to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'} in batches of up to {maxReviewImages} masked screenshots. The model can also see brief descriptions of earlier findings for these screens to spot repeats and verify fixes on rechecks. Each batch uses your {connection.mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
         <p>Names and other page text may still be visible. Only enable this if all test environments in this project are safe to share.</p>
       </div>
     </div>}
@@ -69,7 +69,7 @@ function FullReview({ token, target, settings }: {
     try {
       const review = await api<ScreenReview>(token, path + '/screen-reviews', {
         method: 'POST', signal: abort.signal,
-        body: JSON.stringify({ request_id: id, provider, model, credential_mode, chatgpt_profile_id, all_screens: true, consent: true }),
+        body: JSON.stringify({ request_id: id, provider, model, credential_mode, chatgpt_profile_id, all_screens: true, compare_findings: true, consent: true }),
       })
       if (!abort.signal.aborted) target.onRecorded(review)
     } catch (err) {
@@ -104,7 +104,7 @@ function FullReview({ token, target, settings }: {
         <ShieldCheck size={18} aria-hidden="true"/>
         <div>
           <p>Send {target.count === 1 ? 'this masked screenshot' : 'all ' + target.count + ' distinct masked screenshots'} from this run to <strong>{settings.model}</strong> via {settings.credential_mode === 'chatgpt' ? 'ChatGPT' : providerName(settings.provider)}? {batches > 1 && 'This takes at least ' + batches + ' batches. '}Each batch uses your {settings.credential_mode === 'chatgpt' ? 'plan' : 'workspace allowance'}.</p>
-          <p>{batches > 1 && 'Later batches can include earlier observations to group duplicates. '}Page text may still be visible. Earlier reviews stay in history. No tests will run again.</p>
+          <p>This includes brief descriptions of earlier findings for these screens. Page text may still be visible. No tests will run again. A fix needs changed screens from a recheck.</p>
           {error && <p role="alert">{error}</p>}
           <div className="review-actions">
             <button type="button" className="button button-outline" disabled={sending} onClick={close}>Cancel</button>
@@ -181,6 +181,7 @@ export default function AutomaticReviews({ token, project, compact = false, rece
         close()
         if (current.enabled !== value.enabled || (current.enabled && value.enabled &&
           (current.model !== value.model || current.provider !== value.provider || !!current.all_screens !== !!value.all_screens ||
+            !!current.compare_findings !== !!value.compare_findings ||
             current.credential_mode !== value.credential_mode || current.chatgpt_profile_id !== value.chatgpt_profile_id))) {
           setError('The change didn’t save. The current project setting is shown.')
         }
@@ -205,7 +206,7 @@ export default function AutomaticReviews({ token, project, compact = false, rece
           {settings && <span role="status" data-on={settings.enabled}>{settings.enabled ? 'On' : 'Off'}</span>}
         </div>
         {settings?.enabled
-          ? <p>{settings.model} · {settings.credential_mode === 'chatgpt' ? 'ChatGPT' : providerName(settings.provider) + ' workspace'} · {settings.all_screens ? 'All distinct screens' : 'Up to ' + maxReviewImages + ' screens'} on new runs in {project.name}</p>
+          ? <p>{settings.model} · {settings.credential_mode === 'chatgpt' ? 'ChatGPT' : providerName(settings.provider) + ' workspace'} · {settings.all_screens ? 'All distinct screens' : 'Up to ' + maxReviewImages + ' screens'} on new runs in {project.name}{settings.compare_findings && ' · Fix verification on'}</p>
           : settings && !compact && <p>Check screenshots for confusing feedback, layout and navigation issues after each run.</p>}
         {!settings && !error && <p role="status">Checking project settings…</p>}
       </div>
@@ -216,7 +217,7 @@ export default function AutomaticReviews({ token, project, compact = false, rece
         </button>}
         <button ref={editButton} type="button" className={compact ? 'link-button' : 'button button-outline'} disabled={saving}
           aria-controls={editorID} aria-expanded={editing} onClick={() => { setError(''); setEditing(true) }}>
-          {settings.enabled ? settings.all_screens ? 'Change model' : 'Review every screen' : 'Set up automatic reviews'}
+          {settings.enabled ? !settings.all_screens ? 'Review every screen' : settings.compare_findings ? 'Change model' : 'Enable fix verification' : 'Set up automatic reviews'}
         </button>
       </div>}
     </div>

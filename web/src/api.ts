@@ -60,6 +60,25 @@ export type ScreenFinding = {
   impact: string
   suggestion: string
 }
+export type ScreenSample = {
+  run_id: string
+  review_id: string
+  screen_id: string
+  screen: number
+  label: string
+  batch?: number
+  reviewed_at: string
+  sources: { scenario_id: string; check: number; step: number; name: string }[]
+}
+export type ScreenIssue = {
+  id: string
+  status: 'new' | 'repeated' | 'unverified' | 'fixed' | 'reopened'
+  first_seen: string
+  last_seen: string
+  priority: ScreenFinding['priority']
+  evidence: (ScreenSample & { finding: ScreenFinding })[]
+  proof?: (ScreenSample & { change: string })[]
+}
 export type ScreenReview = {
   id: string
   run_id: string
@@ -69,6 +88,7 @@ export type ScreenReview = {
   screen_labels: string[]
   status: 'pending' | 'completed' | 'failed' | 'skipped'
   automatic?: boolean
+  compare_findings?: boolean
   requested?: boolean
   batch_sizes?: number[]
   finding_groups?: number[][]
@@ -80,6 +100,7 @@ export type ScreenReview = {
 export type ScreenReviewSettings = { enabled: false } | {
   enabled: true
   all_screens?: boolean
+  compare_findings?: boolean
   provider: ScreenReview['provider']
   model: string
   credential_mode: 'managed' | 'chatgpt'
@@ -109,6 +130,7 @@ export type PlanScope = {
 }
 export type Run = {
   screen_reviews?: ScreenReview[]
+  screen_issues?: ScreenIssue[]
   saved_journey_id?: string
   plan_scopes?: PlanScope[]
   release?: Pick<Release, "id" | "deployment_key" | "repositories">

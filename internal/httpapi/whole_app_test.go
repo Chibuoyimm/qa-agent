@@ -31,7 +31,7 @@ func TestWholeApp(t *testing.T) {
 	const receipt = `<strong data-testid="status">Order confirmed</strong><a data-testid="receipt-shipment" href="/shipment">Track this order</a>`
 	const login = `<label>Account email<input type="email"></label><label>Password<input type="password"></label><button onclick="document.body.innerHTML='<h1>My orders</h1>'">Continue</button>`
 	const shipment = `<strong data-testid="shipping">Delivered</strong>`
-	var plainLanguage atomic.Bool
+	var plainLanguage, inlineError atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
@@ -46,6 +46,7 @@ func TestWholeApp(t *testing.T) {
 		case "/address":
 			if r.Method == http.MethodPost {
 				plainLanguage.Store(true)
+				inlineError.Store(r.URL.Query().Get("inline") == "true")
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -53,9 +54,14 @@ func TestWholeApp(t *testing.T) {
 			if plainLanguage.Load() {
 				message = "Use at least 3 characters."
 			}
-			fmt.Fprintf(w, `<label>City<input id="city"></label>
-				<button onclick="document.querySelector('input').setAttribute('aria-invalid','true');document.querySelector('p').hidden=false">Save</button>
-				<p role="alert" hidden>%s</p>`, message)
+			button := `<button onclick="document.querySelector('input').setAttribute('aria-invalid','true');document.querySelector('p').hidden=false">Save</button>`
+			alert := fmt.Sprintf(`<p role="alert" hidden>%s</p>`, message)
+			fmt.Fprint(w, `<label>City<input id="city"></label>`)
+			if inlineError.Load() {
+				fmt.Fprint(w, alert, button)
+			} else {
+				fmt.Fprint(w, button, alert)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -149,7 +155,19 @@ func TestWholeApp(t *testing.T) {
 			if bytes.Count(payload.Input, []byte("data:image/png;base64,")) != 1 || bytes.Contains(payload.Input, []byte("checkout.tsx")) {
 				return nil, fmt.Errorf("expected only one selected preview")
 			}
-			if screenReviews.Add(1) > 1 {
+			n := screenReviews.Add(1)
+			if n == 5 || n == 6 {
+				if !bytes.Contains(payload.Input, []byte("The city error appears below Save")) {
+					t.Error("missing historical issue")
+				}
+				if n == 5 {
+					output = qa.ScreenAssessment{ScreenLabels: []string{"City validation"}, Findings: []qa.ScreenFinding{}}
+				} else {
+					output = json.RawMessage(`{"screen_labels":["City validation"],"findings":[],"follow_ups":[{"issue_ref":1,"screen":1,"outcome":"fixed","finding":0,"change":"The error appears directly below City, before the Save button."}]}`)
+				}
+				break
+			}
+			if n > 1 {
 				output = qa.ScreenAssessment{
 					ScreenLabels: []string{"City validation"},
 					Findings: []qa.ScreenFinding{{Screen: 1, Category: "feedback", Priority: "low",
@@ -577,8 +595,8 @@ func TestWholeApp(t *testing.T) {
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("browser verification: %v\n%s", err, output)
 			}
-			if got := screenReviews.Load(); got != 4 {
-				t.Fatalf("expected one manual, one historical and two automatic reviews, got %d", got)
+			if got := screenReviews.Load(); got != 6 {
+				t.Fatalf("expected one manual, two historical and three automatic reviews, got %d", got)
 			}
 		})
 	}

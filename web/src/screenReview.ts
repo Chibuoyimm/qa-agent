@@ -1,11 +1,12 @@
-import { providerName, type AiConfig, type Run, type ScreenReview } from './api'
+import { providerName, type AiConfig, type Run, type ScreenIssue, type ScreenReview, type ScreenSample } from './api'
 
 export const maxReviewImages = 12
 export type Capture = {
   id: string
+  runID?: string
   label?: string
   batch?: number
-  sources: { check: number; step: number; name: string }[]
+  sources: { scenario_id?: string; check: number; step: number; name: string }[]
 }
 
 // A missing file keeps its place in screen_ids so later findings stay
@@ -20,12 +21,27 @@ export function findingCount(review: ScreenReview) {
   return review.finding_groups?.length ?? review.findings.length
 }
 
+const priority = { high: 0, medium: 1, low: 2 }
+
+export function sampleCapture(sample: ScreenSample): Capture {
+  return { id: sample.screen_id, runID: sample.run_id, label: sample.label, batch: sample.batch, sources: sample.sources }
+}
+
+export function issueGroups(issues: ScreenIssue[]) {
+  const open = issues.filter(issue => issue.status !== 'fixed')
+    .sort((a, b) => priority[a.priority] - priority[b.priority] || Date.parse(b.last_seen) - Date.parse(a.last_seen))
+  const fixed = issues.filter(issue => issue.status === 'fixed')
+  const waiting = open.filter(issue => issue.status === 'unverified').length
+  const fresh = open.filter(issue => issue.status === 'new').length
+  const repeated = open.length - waiting - fresh
+  return { open, fixed, fresh, repeated, waiting }
+}
+
 export function orderedFindings(review: ScreenReview) {
   // Group references are one-based positions in findings, not screen IDs.
   // The server puts the most urgent example first in each group.
   const groups = review.finding_groups?.map(group => group.map(n => review.findings[n - 1])) ??
     review.findings.map(finding => [finding])
-  const priority = { high: 0, medium: 1, low: 2 }
   return groups.sort((a, b) => priority[a[0].priority] - priority[b[0].priority])
 }
 
@@ -70,13 +86,26 @@ export function reviewCaptures(run: Run) {
 
 export function sourceLabel(capture: Capture) {
   const first = capture.sources[0]
+  if (!first) return capture.label || 'Earlier screen'
   const other = capture.sources.length - 1
   return `Check ${first.check} · Step ${first.step}${other ? ' · +' + other + ' more' : ''}`
 }
 
 export function reviewSummary(run: Run) {
   const review = run.screen_reviews?.[0]
-  if (!review) return ''
+  const { open, fixed, waiting } = issueGroups(run.screen_issues ?? [])
+  const summary = [
+    open.length && (open.length === 1 ? '1 open visual finding' : open.length + ' open visual findings'),
+    waiting && waiting + ' awaiting verification',
+    fixed.length && fixed.length + ' verified fixed',
+  ].filter(Boolean).join(' · ')
+  if (!review) return summary
+  if (review.status === 'completed' && summary) return summary
+  const current = attemptSummary(review)
+  return summary ? current + ' · ' + summary : current
+}
+
+function attemptSummary(review: ScreenReview) {
   const count = reviewedCount(review)
   if (count && review.status !== 'completed') {
     const progress = count + ' of ' + review.screen_ids.length + ' screens'

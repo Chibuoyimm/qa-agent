@@ -22,6 +22,8 @@ async function checkLayout(name) {
     await page.setViewportSize(size);
     if (['history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name)) {
       await page.evaluate(()=>window.scrollTo(0,0));
+    } else if (name === 'automatic-open' || name === 'automatic-fixed') {
+      await page.locator('.tracked-findings').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name.startsWith('automatic-')) {
       await page.getByRole('region',{name:'Automatic UX reviews'}).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
     } else if (name==='answer') {
@@ -527,6 +529,40 @@ try {
   await visual.getByText('The city error appears below Save').waitFor();
   await visual.getByText(/Automatic · 1 finding · 1 screen/).waitFor();
   await checkLayout('automatic-result');
+  // A quiet review of the same capture leaves the issue in the working list.
+  const summary = visual.locator('.issue-toolbar h3');
+  await summary.filter({hasText:'1 open · Seen again'}).waitFor();
+  const rechecked = page.url();
+  await reviewRun.click();
+  await automatic.getByRole('button',{name:'Start review'}).click();
+  await visual.getByText(/Full review · 0 findings · 1 screen/).waitFor();
+  await summary.filter({hasText:'1 open · Awaiting verification'}).waitFor();
+  await visual.getByText('The city error appears below Save').waitFor();
+  await checkLayout('automatic-open');
+  // Move the same visible message above the button on the real test page.
+  assert.equal((await fetch(target+'/address?inline=true',{method:'POST'})).status,204);
+  const verify = visual.getByRole('button',{name:'Recheck for fixes'});
+  await verify.click();
+  await page.getByRole('dialog').getByText(/review of the new screenshots/).waitFor();
+  await page.keyboard.press('Escape');
+  assert(await verify.evaluate(el=>el===document.activeElement));
+  await verify.click();
+  await page.getByRole('dialog').getByRole('button',{name:'Run 1 check'}).click();
+  await summary.filter({hasText:'1 verified fixed'}).waitFor({timeout:30000});
+  assert.equal(await verify.count(),0);
+  await visual.getByText('The error appears directly below City, before the Save button.').waitFor();
+  const pair = visual.locator('.verification-pair img');
+  await pair.nth(1).waitFor();
+  await pair.evaluateAll(images=>Promise.all(images.map(image=>image.decode())));
+  await checkLayout('automatic-fixed');
+  for (const name of ['View original · Check 1 · Step 4','View fix · Check 1 · Step 4']) {
+    await visual.getByRole('button',{name}).click();
+    await viewer.locator('img').evaluate(img=>img.decode());
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({state:'hidden'});
+  }
+  await page.goto(rechecked);
+  await summary.filter({hasText:'1 open · Awaiting verification'}).waitFor();
   await automatic.getByRole('button',{name:'Change model'}).click();
   await automatic.getByRole('button',{name:'Cancel'}).click();
   await disable.click();

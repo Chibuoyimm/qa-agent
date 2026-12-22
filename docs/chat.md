@@ -64,7 +64,7 @@ Each check keeps up to eight distinct notes, with repeated matches for the same 
 
 Notes never change approved expectations, failure counts or release decisions. **Recheck a deployment** evaluates the wording again and keeps the earlier report intact. Runs recorded before this feature retain their original results.
 
-For feedback on the rest of the interface, open **Results → Visual UX review → Choose screens**. To review each new run in the project, use **Set up automatic reviews** in that panel or under **Settings → AI connections**. Check the [sharing and masking details](testing-workspace.md#visual-ux-review) before enabling this. The server can review screens even when you leave the chat. When a review has finished, the request card and local **Explain result** answer include the latest review. The report keeps earlier attempts. Repeating a review uses the same captured evidence. Rechecking the deployment starts a new run with fresh evidence.
+For feedback on the rest of the interface, open **Results → Visual UX review → Choose screens**. To review each new run in the project, use **Set up automatic reviews** in that panel or under **Settings → AI connections**. Check the [sharing and masking details](testing-workspace.md#visual-ux-review) before enabling this. The server can review screens even when you leave the chat. The request card and local **Explain result** answer include unresolved visual findings, even when the latest review misses them. A new review of the same screenshots cannot establish a fix. Use **Recheck a deployment** after a change to capture fresh evidence at the original steps. The report keeps earlier attempts and shows the before and after screens for verified fixes.
 
 ## Storage and sharing
 

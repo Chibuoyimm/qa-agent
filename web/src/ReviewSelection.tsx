@@ -88,7 +88,7 @@ export default function ReviewSelection({ token, run, captures: allCaptures, enl
     setError('')
     const payload = {
       provider: connection.provider, credential_mode: connection.mode, chatgpt_profile_id: connection.profileID,
-      model, screen_ids: ids, consent: true,
+      model, screen_ids: ids, compare_findings: true, consent: true,
     }
     const selection = JSON.stringify([payload, workspace.trim()])
     if (selection !== request.current.selection) request.current = { selection, id: newRequestID() }
@@ -161,7 +161,7 @@ export default function ReviewSelection({ token, run, captures: allCaptures, enl
     {missing > 0 && <p role="status">Each selected preview must load first. Deselect any unavailable screens.</p>}
     {error && <p role="alert">{error}</p>}
     <div className="flow-row screen-send">
-      {connection && <p>Only the selected images go to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'}. This uses your {byok ? 'API key' : connection.mode === 'managed' ? 'workspace allowance' : 'plan'}.</p>}
+      {connection && <p>Selected images and brief descriptions of related findings go to {providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'}. This uses your {byok ? 'API key' : connection.mode === 'managed' ? 'workspace allowance' : 'plan'}.</p>}
       <button className="button button-primary" disabled={!canSend} onClick={() => void send()}>
         {submitting ? <><LoaderCircle size={16} className="spin" /> Reviewing screens…</>
           : <><ScanEye size={16} />Send {ids.length} {ids.length === 1 ? 'screen' : 'screens'} for review</>}
