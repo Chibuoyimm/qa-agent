@@ -18,11 +18,11 @@ const singleFinding = `{"screen":2,"category":"clarity","priority":"medium","tit
 const screenOutput = `{"screen_labels":["Home","Request form"],"findings":[` + singleFinding + `]}`
 
 func TestScreenReviewContract(t *testing.T) {
-	result, err := parseScreenReview(screenOutput, 2)
+	result, err := parseScreenReview(screenOutput, 2, nil)
 	if err != nil || len(result.Findings) != 1 || result.ScreenLabels[result.Findings[0].Screen-1] != "Request form" {
 		t.Fatal("finding is detached from its screen", result, err)
 	}
-	clean, err := parseScreenReview(`{"screen_labels":["Home"],"findings":[]}`, 1)
+	clean, err := parseScreenReview(`{"screen_labels":["Home"],"findings":[]}`, 1, nil)
 	if err != nil || clean.Findings == nil || len(clean.Findings) != 0 {
 		t.Fatal("empty findings should be a valid completed review", err)
 	}
@@ -42,7 +42,7 @@ func TestScreenReviewContract(t *testing.T) {
 		strings.Replace(screenOutput, `"category"`, `"actions":[],"category"`, 1),
 		strings.Replace(screenOutput, singleFinding, singleFinding+","+singleFinding, 1),
 	} {
-		if got, err := parseScreenReview(bad, 2); !errors.Is(err, ErrInvalidResponse) || got != nil {
+		if got, err := parseScreenReview(bad, 2, nil); !errors.Is(err, ErrInvalidResponse) || got != nil {
 			t.Errorf("accepted malformed or sensitive output %s", bad)
 		}
 	}

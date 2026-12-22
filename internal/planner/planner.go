@@ -56,6 +56,7 @@ type Input struct {
 	// Set only after the server resolves the operator's selection against a run.
 	screens               [][]byte
 	PriorScreenFindings   []qa.ScreenFinding `json:"-"`
+	ScreenTargets         []qa.ScreenTarget  `json:"-"`
 	screenContext         string
 	ProjectRefs           map[string]string   `json:"project_refs,omitempty"`
 	Evidence              *qa.PlanEvidence    `json:"-"`

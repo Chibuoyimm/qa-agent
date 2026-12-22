@@ -59,19 +59,50 @@ var (
 	errScreenLimit       = errors.New("The selected images exceed 12 MB. Select fewer screens.")
 )
 
-func (a *API) selectedScreens(ctx context.Context, runID string, digests []string) ([][]byte, error) {
-	run, err := a.store.GetRun(ctx, runID)
+func (a *API) selectedScreens(ctx context.Context, runID string, digests []string, compareReview string) ([][]byte, []qa.ScreenTarget, error) {
+	run, err := a.store.ScreenReviewRun(ctx, runID, compareReview != "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if a.ArtifactDirectory == "" {
-		return nil, errScreenUnavailable
+		return nil, nil, errScreenUnavailable
 	}
 	root, err := os.OpenRoot(a.ArtifactDirectory)
 	if err != nil {
-		return nil, errScreenUnavailable
+		return nil, nil, errScreenUnavailable
 	}
 	defer root.Close()
+	images, err := readSelectedScreens(ctx, root, run, digests)
+	if compareReview == "" || len(images) == 0 {
+		return images, nil, err
+	}
+	targets := run.ScreenTargets(compareReview, digests[:len(images)])
+	for i, target := range targets {
+		if !target.CanVerify {
+			continue
+		}
+		// Compare the normalized pixels locally. A changed file name, PNG
+		// encoding or private metadata is not a changed user experience.
+		for _, prior := range target.Previous {
+			var old []byte
+			for _, path := range prior.PriorPaths() {
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				}
+				if old = readScreen(root, path, prior.ScreenID); old != nil {
+					break
+				}
+			}
+			if old == nil || bytes.Equal(images[target.Screen-1], old) {
+				targets[i].CanVerify = false
+				break
+			}
+		}
+	}
+	return images, targets, err
+}
+
+func readSelectedScreens(ctx context.Context, root *os.Root, run qa.Run, digests []string) ([][]byte, error) {
 	var images [][]byte
 	size := 0
 	for _, digest := range digests {
@@ -100,7 +131,7 @@ func (a *API) selectedScreens(ctx context.Context, runID string, digests []strin
 }
 
 func (a *API) previewScreen(w http.ResponseWriter, r *http.Request) {
-	images, err := a.selectedScreens(r.Context(), r.PathValue("run_id"), []string{r.PathValue("digest")})
+	images, _, err := a.selectedScreens(r.Context(), r.PathValue("run_id"), []string{r.PathValue("digest")}, "")
 	if err != nil {
 		a.screenError(w, err)
 		return
@@ -114,6 +145,7 @@ func (a *API) previewScreen(w http.ResponseWriter, r *http.Request) {
 
 type screenRequest struct {
 	AllScreens       bool     `json:"all_screens,omitempty"`
+	CompareFindings  bool     `json:"compare_findings,omitempty"`
 	RequestID        string   `json:"request_id"`
 	ScreenIDs        []string `json:"screen_ids"`
 	Provider         string   `json:"provider"`
@@ -152,7 +184,7 @@ func (a *API) reviewScreens(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "Use the project's automatic review connection to review all screens.")
 			return
 		}
-		settings := qa.ScreenReviewSettings{Enabled: true, AllScreens: true, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID}
+		settings := qa.ScreenReviewSettings{Enabled: true, AllScreens: true, CompareFindings: req.CompareFindings, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID}
 		review, fresh, err := a.store.RequestAllScreens(r.Context(), r.PathValue("run_id"), req.RequestID, settings, hex.EncodeToString(fingerprint[:]))
 		if errors.Is(err, qa.ErrConflict) {
 			writeError(w, http.StatusConflict, "Check the current automatic review settings and wait for any active review to finish.")
@@ -170,7 +202,7 @@ func (a *API) reviewScreens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	review, fresh, err := a.store.BeginScreenReview(r.Context(), qa.ScreenReview{
-		ID: req.RequestID, RunID: r.PathValue("run_id"), Provider: req.Provider, Model: req.Model, ScreenIDs: req.ScreenIDs,
+		ID: req.RequestID, RunID: r.PathValue("run_id"), Provider: req.Provider, Model: req.Model, ScreenIDs: req.ScreenIDs, CompareFindings: req.CompareFindings,
 	}, hex.EncodeToString(fingerprint[:]))
 	if err != nil {
 		a.screenError(w, err)
@@ -181,7 +213,12 @@ func (a *API) reviewScreens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var assessment *qa.ScreenAssessment
-	images, reviewErr := a.selectedScreens(r.Context(), review.RunID, review.ScreenIDs)
+	var compareReview string
+	if review.CompareFindings {
+		compareReview = review.ID
+	}
+	images, targets, reviewErr := a.selectedScreens(r.Context(), review.RunID, review.ScreenIDs, compareReview)
+	in.ScreenTargets = targets
 	if reviewErr == nil {
 		assessment, reviewErr = a.planner.ReviewScreens(r.Context(), in, key, images)
 	}

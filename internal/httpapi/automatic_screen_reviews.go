@@ -25,6 +25,7 @@ func (a *API) saveScreenReviewSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled          *bool  `json:"enabled"`
 		AllScreens       bool   `json:"all_screens"`
+		CompareFindings  bool   `json:"compare_findings"`
 		Consent          bool   `json:"consent"`
 		Provider         string `json:"provider"`
 		Model            string `json:"model"`
@@ -53,7 +54,7 @@ func (a *API) saveScreenReviewSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settings = qa.ScreenReviewSettings{
-			Enabled: true, AllScreens: req.AllScreens, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID,
+			Enabled: true, AllScreens: req.AllScreens, CompareFindings: req.CompareFindings, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID,
 		}
 		if err := a.planner.ValidateScreenReview(automaticReviewInput(settings), ""); err != nil {
 			a.screenError(w, err)
@@ -107,13 +108,18 @@ func (a *API) runAutomaticReview(parent context.Context, job qa.AutomaticScreenR
 	ctx, cancel := context.WithTimeout(parent, 210*time.Second)
 	defer cancel()
 	var assessment *qa.ScreenAssessment
-	images, err := a.selectedScreens(ctx, job.RunID, job.ScreenIDs)
+	var compareReview string
+	if job.Settings.CompareFindings {
+		compareReview = job.ID
+	}
+	images, targets, err := a.selectedScreens(ctx, job.RunID, job.ScreenIDs, compareReview)
 	missing := errors.Is(err, errScreenUnavailable) && job.Settings.AllScreens
 	// Commit a usable prefix first. On the next claim, skip only the
 	// unavailable file instead of losing the rest of the run.
 	if err == nil || ((errors.Is(err, errScreenLimit) || missing) && len(images) > 0) {
 		in := automaticReviewInput(job.Settings)
 		in.PriorScreenFindings = job.PriorFindings
+		in.ScreenTargets = targets
 		in.AuthorizeScreens = func(ctx context.Context) error {
 			return a.store.SubmitScreenReview(ctx, job, len(images))
 		}

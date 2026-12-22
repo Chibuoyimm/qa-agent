@@ -20,6 +20,24 @@ type ReviewScreen struct {
 	SHA256 string `json:"sha256"`
 }
 
+// A thumbnail needs only the paths recorded on this run. Avoid loading
+// plans, models and the full recheck history for every image in a gallery.
+func (s *Store) ScreenReviewRun(ctx context.Context, id string, withHistory bool) (Run, error) {
+	if withHistory {
+		return s.GetRun(ctx, id)
+	}
+	var run Run
+	err := s.db.QueryRow(ctx, "SELECT id,results FROM runs WHERE id=$1", id).Scan(&run.ID, &run.Results)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Run{}, ErrNotFound
+	}
+	return run, err
+}
+
+func reviewScreenPath(runID, scenarioID string, step int) string {
+	return fmt.Sprintf("%s/%s/screen-%d.png", artifactPart(runID), artifactPart(scenarioID), step)
+}
+
 // ReviewScreenPaths resolves only the separate, masked images recorded for
 // this run. Identical captures can appear at several steps or in other checks.
 func (run Run) ReviewScreenPaths(digest string) []string {
@@ -27,7 +45,7 @@ func (run Run) ReviewScreenPaths(digest string) []string {
 	for _, result := range run.Results {
 		for _, screen := range result.ReviewScreens {
 			if screen.SHA256 == digest {
-				paths = append(paths, fmt.Sprintf("%s/%s/screen-%d.png", artifactPart(run.ID), artifactPart(result.ScenarioID), screen.Step))
+				paths = append(paths, reviewScreenPath(run.ID, result.ScenarioID, screen.Step))
 			}
 		}
 	}
@@ -52,27 +70,30 @@ type ScreenFinding struct {
 // ScreenLabels follows ScreenIDs. For a running review it covers the processed
 // prefix. An empty label is reserved for an unavailable image skipped locally.
 type ScreenAssessment struct {
-	ScreenLabels []string        `json:"screen_labels"`
-	Findings     []ScreenFinding `json:"findings"`
+	// Bound to the server’s own issue IDs after validating the model response.
+	FollowUps    []ScreenFollowUp `json:"-"`
+	ScreenLabels []string         `json:"screen_labels"`
+	Findings     []ScreenFinding  `json:"findings"`
 }
 
 type ScreenReview struct {
 	ScreenAssessment
 	// When any observations repeat, these groups partition Findings using
 	// one-based indices. The highest-priority example leads each group.
-	FindingGroups [][]int   `json:"finding_groups,omitempty"`
-	Automatic     bool      `json:"automatic,omitempty"`
-	Requested     bool      `json:"requested,omitempty"`
-	BatchSizes    []int     `json:"batch_sizes,omitempty"`
-	Queued        bool      `json:"queued,omitempty"`
-	Reason        string    `json:"reason,omitempty"`
-	ID            string    `json:"id"`
-	RunID         string    `json:"run_id"`
-	Provider      string    `json:"provider"`
-	Model         string    `json:"model"`
-	ScreenIDs     []string  `json:"screen_ids"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
+	FindingGroups   [][]int   `json:"finding_groups,omitempty"`
+	CompareFindings bool      `json:"compare_findings,omitempty"`
+	Automatic       bool      `json:"automatic,omitempty"`
+	Requested       bool      `json:"requested,omitempty"`
+	BatchSizes      []int     `json:"batch_sizes,omitempty"`
+	Queued          bool      `json:"queued,omitempty"`
+	Reason          string    `json:"reason,omitempty"`
+	ID              string    `json:"id"`
+	RunID           string    `json:"run_id"`
+	Provider        string    `json:"provider"`
+	Model           string    `json:"model"`
+	ScreenIDs       []string  `json:"screen_ids"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) error {
@@ -108,7 +129,7 @@ const reviewStart = `(CASE WHEN automatic_version IS NULL AND requested_version 
 const expiredReview = `status='pending' AND ` + reviewStart + ` < clock_timestamp()-interval '4 minutes'`
 const screenReviewColumns = `run_id,id,provider,model,screen_ids,
  CASE WHEN ` + expiredReview + ` THEN 'failed' ELSE status END,
- screen_labels,findings,created_at,fingerprint,automatic_version IS NOT NULL,requested_version IS NOT NULL,batch_sizes,
+ screen_labels,findings,NULLIF(follow_ups,'[]'::jsonb),compare_findings,created_at,fingerprint,automatic_version IS NOT NULL,requested_version IS NOT NULL,batch_sizes,
  (automatic_version IS NOT NULL OR requested_version IS NOT NULL) AND status='pending' AND claimed_at IS NULL,
  CASE WHEN ` + expiredReview + ` THEN 'The review timed out or was interrupted.' ELSE reason END`
 
@@ -116,7 +137,7 @@ func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 	var review ScreenReview
 	var fingerprint string
 	err := row.Scan(&review.RunID, &review.ID, &review.Provider, &review.Model, &review.ScreenIDs,
-		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint,
+		&review.Status, &review.ScreenLabels, &review.Findings, &review.FollowUps, &review.CompareFindings, &review.CreatedAt, &fingerprint,
 		&review.Automatic, &review.Requested, &review.BatchSizes, &review.Queued, &review.Reason)
 	if err == nil {
 		review.FindingGroups = review.groupFindings()
@@ -125,15 +146,19 @@ func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 }
 
 func (s *Store) attachScreenReviews(ctx context.Context, runs []Run, ids []string) error {
+	byID, err := s.screenRunHistory(ctx, runs, ids)
+	if err != nil {
+		return err
+	}
+	ids = make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
 	rows, err := s.db.Query(ctx, "SELECT "+screenReviewColumns+" FROM screen_reviews WHERE run_id=ANY($1) ORDER BY created_at DESC,id DESC", ids)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	byID := make(map[string]*Run, len(runs))
-	for i := range runs {
-		byID[runs[i].ID] = &runs[i]
-	}
 	for rows.Next() {
 		review, _, err := scanScreenReview(rows)
 		if err != nil {
@@ -142,7 +167,13 @@ func (s *Store) attachScreenReviews(ctx context.Context, runs []Run, ids []strin
 		run := byID[review.RunID]
 		run.ScreenReviews = append(run.ScreenReviews, review)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range runs {
+		runs[i].ScreenIssues = trackScreenIssues(&runs[i], byID)
+	}
+	return nil
 }
 
 // Reserve a single request before spending provider usage. Replaying an ID
@@ -200,9 +231,9 @@ func (s *Store) BeginScreenReview(ctx context.Context, in ScreenReview, fingerpr
 		WHERE run_id=$1 AND `+expiredReview, in.RunID); err != nil {
 		return ScreenReview{}, false, err
 	}
-	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews(run_id,id,provider,model,screen_ids,fingerprint,status)
-		VALUES ($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING RETURNING `+screenReviewColumns,
-		in.RunID, in.ID, in.Provider, in.Model, in.ScreenIDs, fingerprint))
+	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews(run_id,id,provider,model,screen_ids,fingerprint,status,compare_findings)
+		VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING RETURNING `+screenReviewColumns,
+		in.RunID, in.ID, in.Provider, in.Model, in.ScreenIDs, fingerprint, in.CompareFindings))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, false, ErrConflict
 	}
@@ -227,11 +258,11 @@ func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assess
 	if err != nil {
 		return ScreenReview{}, err
 	}
-	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5,reason=$6
+	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5,reason=$6,follow_ups=COALESCE($7::jsonb,'[]'::jsonb)
 		WHERE run_id=$1 AND id=$2 AND status='pending' AND `+reviewStart+` >= clock_timestamp()-interval '4 minutes'
 		AND automatic_version IS NULL AND requested_version IS NULL
 		AND ($3='failed' OR cardinality(screen_ids) = cardinality($5::text[]))
-		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels, reason))
+		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels, reason, assessment.FollowUps))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, ErrConflict
 	}

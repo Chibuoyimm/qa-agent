@@ -228,8 +228,7 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 			lines = append(lines, "Outside this run · "+strings.Join(scope.Omitted, " · "))
 		}
 	}
-	// The same images can be reviewed more than once. Match the latest
-	// attempt in Results and keep prior reviews available in its history.
+	// Report the latest attempt's coverage separately from tracked issues.
 	if len(run.ScreenReviews) > 0 {
 		review := run.ScreenReviews[0]
 		reviewed := 0
@@ -261,14 +260,19 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 				title += fmt.Sprintf(" · %d batches", len(review.BatchSizes))
 			}
 			lines = append(lines, title)
-			if len(review.Findings) == 0 {
+			if len(review.Findings) == 0 && len(run.ScreenIssues) == 0 {
 				lines = append(lines, "The model flagged no issues in these screens.")
 			}
 		}
 		if review.Status != "completed" && reviewed > 0 {
 			lines = append(lines, fmt.Sprintf("%d of %d screens reviewed.", reviewed, len(review.ScreenIDs)))
 		}
-		lines = append(lines, review.findingLines()...)
+		if len(run.ScreenIssues) == 0 {
+			lines = append(lines, review.findingLines()...)
+		}
+	}
+	if len(run.ScreenIssues) > 0 {
+		lines = append(lines, run.screenIssueLines()...)
 	}
 	lines = append(lines, "Only the recorded checks are covered. No new tests were started.")
 	prior, fresh, err := s.BeginTaskChat(ctx, project, task, id, prompt, fingerprint)

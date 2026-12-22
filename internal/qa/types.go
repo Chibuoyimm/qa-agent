@@ -159,6 +159,7 @@ type ScenarioResult struct {
 
 type Run struct {
 	ScreenReviews  []ScreenReview   `json:"screen_reviews,omitempty"`
+	ScreenIssues   []ScreenIssue    `json:"screen_issues,omitempty"`
 	SavedJourneyID string           `json:"saved_journey_id,omitempty"`
 	Scopes         []PlanScope      `json:"plan_scopes,omitempty"`
 	Release        *RunDeployment   `json:"release,omitempty"`

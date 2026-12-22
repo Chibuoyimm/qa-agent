@@ -13,6 +13,7 @@ import (
 type ScreenReviewSettings struct {
 	Enabled          bool   `json:"enabled"`
 	AllScreens       bool   `json:"all_screens,omitempty"`
+	CompareFindings  bool   `json:"compare_findings,omitempty"`
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model,omitempty"`
 	CredentialMode   string `json:"credential_mode,omitempty"`
@@ -21,10 +22,10 @@ type ScreenReviewSettings struct {
 
 func (s *Store) ScreenReviewSettings(ctx context.Context, project string) (ScreenReviewSettings, error) {
 	var settings ScreenReviewSettings
-	err := s.db.QueryRow(ctx, `SELECT s.version IS NOT NULL, COALESCE(s.all_screens,false), COALESCE(s.provider,''), COALESCE(s.model,''),
+	err := s.db.QueryRow(ctx, `SELECT s.version IS NOT NULL, COALESCE(s.all_screens,false), COALESCE(s.compare_findings,false), COALESCE(s.provider,''), COALESCE(s.model,''),
 		COALESCE(s.credential_mode,''), COALESCE(s.chatgpt_profile_id,'')
 		FROM projects p LEFT JOIN project_screen_review_settings s ON s.project_id=p.id
-		WHERE p.id=$1`, project).Scan(&settings.Enabled, &settings.AllScreens, &settings.Provider, &settings.Model, &settings.CredentialMode, &settings.ChatGPTProfileID)
+		WHERE p.id=$1`, project).Scan(&settings.Enabled, &settings.AllScreens, &settings.CompareFindings, &settings.Provider, &settings.Model, &settings.CredentialMode, &settings.ChatGPTProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReviewSettings{}, ErrNotFound
 	}
@@ -56,9 +57,9 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 	}
 	var previous ScreenReviewSettings
 	var version string
-	err = tx.QueryRow(ctx, `SELECT version, all_screens, provider, model, credential_mode, chatgpt_profile_id
+	err = tx.QueryRow(ctx, `SELECT version, all_screens, compare_findings, provider, model, credential_mode, chatgpt_profile_id
 		FROM project_screen_review_settings WHERE project_id=$1 FOR UPDATE`, project).
-		Scan(&version, &previous.AllScreens, &previous.Provider, &previous.Model, &previous.CredentialMode, &previous.ChatGPTProfileID)
+		Scan(&version, &previous.AllScreens, &previous.CompareFindings, &previous.Provider, &previous.Model, &previous.CredentialMode, &previous.ChatGPTProfileID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -83,8 +84,8 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO project_screen_review_settings(project_id,version,provider,model,credential_mode,chatgpt_profile_id,all_screens)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, project, next, in.Provider, in.Model, in.CredentialMode, in.ChatGPTProfileID, in.AllScreens)
+		_, err = tx.Exec(ctx, `INSERT INTO project_screen_review_settings(project_id,version,provider,model,credential_mode,chatgpt_profile_id,all_screens,compare_findings)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, project, next, in.Provider, in.Model, in.CredentialMode, in.ChatGPTProfileID, in.AllScreens, in.CompareFindings)
 		if err != nil {
 			return err
 		}
@@ -125,11 +126,11 @@ func automaticScreenIDs(run Run) []string {
 // request or artifact read runs inside the completion transaction.
 func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 	var version, provider, model string
-	var allScreens bool
-	err := tx.QueryRow(ctx, `SELECT s.version,s.provider,s.model,s.all_screens
+	var allScreens, compare bool
+	err := tx.QueryRow(ctx, `SELECT s.version,s.provider,s.model,s.all_screens,s.compare_findings
 		FROM project_screen_review_settings s JOIN runs r
 		ON s.project_id=r.project_id AND s.version=r.screen_review_version
-		WHERE r.id=$1 FOR SHARE OF s`, run.ID).Scan(&version, &provider, &model, &allScreens)
+		WHERE r.id=$1 FOR SHARE OF s`, run.ID).Scan(&version, &provider, &model, &allScreens, &compare)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -149,9 +150,9 @@ func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 		status, reason = "skipped", "This run captured no masked screens. No images were sent."
 	}
 	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews
-		(run_id,id,provider,model,screen_ids,fingerprint,status,reason,automatic_version)
-		VALUES ($1,$2,$3,$4,$5,'automatic',$6,$7,$8) RETURNING `+screenReviewColumns,
-		run.ID, id, provider, model, ids, status, reason, version))
+		(run_id,id,provider,model,screen_ids,fingerprint,status,reason,automatic_version,compare_findings)
+		VALUES ($1,$2,$3,$4,$5,'automatic',$6,$7,$8,$9) RETURNING `+screenReviewColumns,
+		run.ID, id, provider, model, ids, status, reason, version, compare))
 	if err != nil {
 		return err
 	}
@@ -182,8 +183,8 @@ func (s *Store) ClaimScreenReview(ctx context.Context) (AutomaticScreenReview, b
 	WHERE r.run_id=n.run_id AND r.id=n.id AND COALESCE(r.automatic_version,r.requested_version)=s.version
 	RETURNING r.run_id,r.id,cardinality(r.screen_labels),
 		r.screen_ids[cardinality(r.screen_labels)+1:cardinality(r.screen_labels)+$1],
-		r.findings,r.provider,r.model,s.all_screens,s.credential_mode,s.chatgpt_profile_id`, MaxReviewImages).
-		Scan(&job.RunID, &job.ID, &job.Offset, &job.ScreenIDs, &job.PriorFindings, &job.Settings.Provider, &job.Settings.Model, &job.Settings.AllScreens,
+		r.findings,r.provider,r.model,s.all_screens,r.compare_findings,s.credential_mode,s.chatgpt_profile_id`, MaxReviewImages).
+		Scan(&job.RunID, &job.ID, &job.Offset, &job.ScreenIDs, &job.PriorFindings, &job.Settings.Provider, &job.Settings.Model, &job.Settings.AllScreens, &job.Settings.CompareFindings,
 			&job.Settings.CredentialMode, &job.Settings.ChatGPTProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AutomaticScreenReview{}, false, nil

@@ -66,9 +66,9 @@ func (s *Store) RequestAllScreens(ctx context.Context, runID, id string, setting
 		return ScreenReview{}, false, err
 	}
 	review, _, err := scanScreenReview(tx.QueryRow(ctx, `INSERT INTO screen_reviews
-		(run_id,id,provider,model,screen_ids,fingerprint,status,requested_version)
-		VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING RETURNING `+screenReviewColumns,
-		runID, id, settings.Provider, settings.Model, ids, fingerprint, version))
+		(run_id,id,provider,model,screen_ids,fingerprint,status,requested_version,compare_findings)
+		VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,$8) ON CONFLICT DO NOTHING RETURNING `+screenReviewColumns,
+		runID, id, settings.Provider, settings.Model, ids, fingerprint, version, settings.CompareFindings))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, false, ErrConflict
 	}
@@ -126,6 +126,7 @@ func (s *Store) FinishScreenBatch(ctx context.Context, job AutomaticScreenReview
 	status := "failed"
 	var labels []string
 	findings := []ScreenFinding{}
+	followUps := []ScreenFollowUp{}
 	if assessment != nil {
 		labels = assessment.ScreenLabels
 		if sent == 0 || sent != len(labels) || job.Offset+sent > total || slices.Contains(labels, "") {
@@ -137,6 +138,16 @@ func (s *Store) FinishScreenBatch(ctx context.Context, job AutomaticScreenReview
 			}
 			item.Screen += job.Offset
 			findings = append(findings, item)
+		}
+		for _, item := range assessment.FollowUps {
+			if item.Screen < 1 || item.Screen > sent || item.Finding < 0 || item.Finding > len(findings) {
+				return ErrInvalid
+			}
+			item.Screen += job.Offset
+			if item.Finding > 0 {
+				item.Finding += len(job.PriorFindings)
+			}
+			followUps = append(followUps, item)
 		}
 		status = "pending"
 	}
@@ -154,10 +165,10 @@ func (s *Store) FinishScreenBatch(ctx context.Context, job AutomaticScreenReview
 	}
 	_, err = tx.Exec(ctx, `UPDATE screen_reviews SET
 		screen_labels=screen_labels || $3::text[],
-		findings=findings || $4::jsonb,
+		findings=findings || $4::jsonb, follow_ups=follow_ups || $7::jsonb,
 		batch_sizes=CASE WHEN cardinality($3::text[])>0 THEN array_append(batch_sizes,submitted_count) ELSE batch_sizes END,
 		status=$5,reason=$6,submitted=false,submitted_count=0,claimed_at=NULL
-		WHERE run_id=$1 AND id=$2`, job.RunID, job.ID, labels, raw, status, reason)
+		WHERE run_id=$1 AND id=$2`, job.RunID, job.ID, labels, raw, status, reason, followUps)
 	if err != nil {
 		return err
 	}

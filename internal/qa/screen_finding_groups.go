@@ -9,13 +9,8 @@ import (
 	"unicode"
 )
 
-// Build a presentation index at read time. The stored findings and their
-// original screen numbers remain intact, including in partial reviews.
-func (r ScreenReview) groupFindings() [][]int {
-	if len(r.BatchSizes) < 2 || len(r.Findings) < 2 {
-		return nil
-	}
-	// Unavailable files occupy a screen number but no place in a batch.
+// Unavailable files occupy a screen number but no place in a batch.
+func (r ScreenReview) screenBatches() []int {
 	batches := make([]int, len(r.ScreenLabels)+1)
 	batch, used := 0, 0
 	for i, label := range r.ScreenLabels {
@@ -36,6 +31,16 @@ func (r ScreenReview) groupFindings() [][]int {
 		return nil
 	}
 
+	return batches
+}
+
+// Build a presentation index at read time. The stored findings and their
+// original screen numbers remain intact, including in partial reviews.
+func (r ScreenReview) groupFindings() [][]int {
+	if len(r.BatchSizes) < 2 || len(r.Findings) < 2 {
+		return nil
+	}
+	batches := r.screenBatches()
 	var groups [][]int
 	for i, finding := range r.Findings {
 		if finding.Screen < 1 || finding.Screen >= len(batches) || batches[finding.Screen] == 0 {
