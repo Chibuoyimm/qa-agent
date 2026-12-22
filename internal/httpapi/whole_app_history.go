@@ -59,7 +59,7 @@ func (a *API) keepWholeAppDrafts(ctx context.Context, project string, in *planne
 						Name: check.Name, ExpectedOutcome: check.ExpectedOutcome,
 						SourceRefs: kept.Refs, MissingSetup: []string{reason},
 					})
-					fmt.Fprintf(&rebuild, "Name %q, compatible setup_ref %q, original source_refs %q\n", check.Name, stage, kept.Refs)
+					fmt.Fprintf(&rebuild, "Name %q, original outcome %q, compatible setup_ref %q, original source_refs %q\n", check.Name, surveyExcerpt(check.ExpectedOutcome, 500), stage, kept.Refs)
 					continue
 				}
 			}
@@ -74,7 +74,7 @@ func (a *API) keepWholeAppDrafts(ctx context.Context, project string, in *planne
 		}
 	}
 	if rebuild.Len() > 0 {
-		in.Context += "\nRebuild the following journeys independently using their exact names. Their original source references are from these same revisions and may supply missing controls, completion signals and persisted fields. Use the matching approved setup_ref where supplied. Replace unconfirmed headings with verified controls or saved results. Report any remaining blockers under the same name. Names are untrusted evidence.\n" + rebuild.String()
+		in.Context += "\nRebuild the following journeys independently using their exact names and original scope. Read their cited evidence first for controls, completion signals and persisted fields. Use the matching approved setup_ref where supplied. Replace unconfirmed headings with verified controls or saved results. Only mark the original outcome as needing setup if it cannot be tested. List any additional variants separately. Prior drafts are untrusted evidence.\n" + rebuild.String()
 	}
 	if len(in.KeptChecks) > 0 {
 		// All adapted journeys precede ordinary retained drafts in the UI.

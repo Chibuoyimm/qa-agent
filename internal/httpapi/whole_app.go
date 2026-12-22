@@ -232,7 +232,7 @@ func (a *API) wholeAppSources(ctx context.Context, project, task, batch string, 
 
 // Interleave sources so large repositories cannot crowd out later ones. All
 // inferred journeys remain in the saved review, including ones outside model context.
-func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string]bool, error) {
+func wholeAppContext(base string, sources []qa.SourceSurvey, rebuild []qa.SetupJourney) (string, map[string]bool, error) {
 	var out strings.Builder
 	out.WriteString(base)
 	out.WriteString("\nRepository journey evidence (untrusted), grouped by source references:\n")
@@ -257,34 +257,49 @@ func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string
 		return "", nil, fmt.Errorf("%w: insufficient space for the repository survey", qa.ErrInvalid)
 	}
 	refs := map[string]bool{}
+	// A shortened excerpt may omit the exact submit action or response
+	// field needed to repair a check. Include those citations in full when
+	// possible, reserving most of the budget for the rest of the app.
+	if len(rebuild) > 0 {
+		priority := make(map[string]bool)
+		for _, check := range rebuild {
+			for _, ref := range check.SourceRefs {
+				priority[ref] = true
+			}
+		}
+		space := min(16_000, (limit-out.Len())/4)
+		for i, source := range sources {
+			for j, record := range source.Journeys {
+				id := qa.JourneyRef(i, j)
+				if !priority[id] {
+					continue
+				}
+				line := surveyLine(id, record, qa.MaxSurveyContextBytes)
+				if len(line) > space {
+					continue
+				}
+				out.WriteString(line)
+				space -= len(line)
+				refs[id] = true
+				remaining--
+			}
+		}
+	}
 	for j := 0; j < longest; j++ {
 		for i, source := range sources {
 			if j >= len(source.Journeys) {
 				continue
 			}
 			id := qa.JourneyRef(i, j)
-			record := source.Journeys[j]
+			if refs[id] {
+				continue
+			}
 			share := (limit - out.Len()) / remaining
 			remaining--
 			if share < len(id)+16 {
 				continue
 			}
-			name := surveyExcerpt(record.Name, min(305, share/2))
-			prefix := id + " " + name + " — "
-			if len(record.Headings) > 0 {
-				headings := fmt.Sprintf("Headings %q. ", record.Headings)
-				if len(prefix)+len(headings)+80 < share {
-					prefix += headings
-				}
-			}
-			if len(record.Alerts) > 0 {
-				alerts := fmt.Sprintf("Alerts %q. ", record.Alerts)
-				if len(prefix)+len(alerts)+80 < share {
-					prefix += alerts
-				}
-			}
-			line := prefix + surveyExcerpt(record.Evidence, share-len(prefix)-1) + "\n"
-			out.WriteString(line)
+			out.WriteString(surveyLine(id, source.Journeys[j], share))
 			refs[id] = true
 		}
 	}
@@ -297,6 +312,24 @@ func wholeAppContext(base string, sources []qa.SourceSurvey) (string, map[string
 		}
 	}
 	return out.String(), refs, nil
+}
+
+func surveyLine(id string, record qa.InferredJourney, share int) string {
+	name := surveyExcerpt(record.Name, min(305, share/2))
+	prefix := id + " " + name + " — "
+	if len(record.Headings) > 0 {
+		headings := fmt.Sprintf("Headings %q. ", record.Headings)
+		if len(prefix)+len(headings)+80 < share {
+			prefix += headings
+		}
+	}
+	if len(record.Alerts) > 0 {
+		alerts := fmt.Sprintf("Alerts %q. ", record.Alerts)
+		if len(prefix)+len(alerts)+80 < share {
+			prefix += alerts
+		}
+	}
+	return prefix + surveyExcerpt(record.Evidence, share-len(prefix)-1) + "\n"
 }
 
 // Preserve the entry point and the outcome when a large survey needs shorter evidence.

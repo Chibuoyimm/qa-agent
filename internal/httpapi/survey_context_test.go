@@ -62,8 +62,15 @@ func TestSurveyContextIncludesLateJourneys(t *testing.T) {
 			sources[i].Journeys = append(sources[i].Journeys, qa.InferredJourney{Name: fmt.Sprintf("Checkout %d", j), Evidence: "Open checkout " + strings.Repeat("界", 900) + " expect receipt"})
 		}
 	}
-	text, refs, err := wholeAppContext("Inspect shopping", sources)
+	text, refs, err := wholeAppContext("Inspect shopping", sources, nil)
 	if err != nil || len(refs) != 400 || !refs["R2.J200"] || len(text) > qa.MaxSurveyContextBytes || !utf8.ValidString(text) || strings.Count(text, "expect receipt") != 400 {
 		t.Fatalf("invalid synthesis: %v, %d references, %d bytes", err, len(refs), len(text))
+	}
+	sources[1].Journeys[199].Evidence = strings.Repeat("界", 350) + "Submit replacement order" + strings.Repeat("界", 350)
+	cited := []qa.SetupJourney{{SourceRefs: []string{"R2.J200", "R1.J5"}}}
+	text, refs, err = wholeAppContext("Inspect shopping", sources, cited)
+	if err != nil || len(refs) != 400 || !utf8.ValidString(text) || len(text) > qa.MaxSurveyContextBytes ||
+		strings.Count(text, "Submit replacement order") != 1 || strings.Count(text, "R2.J200 ") != 1 {
+		t.Fatal("lost or duplicated the submission control while repairing the earlier journey", err)
 	}
 }

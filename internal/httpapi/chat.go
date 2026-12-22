@@ -249,11 +249,18 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Turns = turns
 	}
-	in.Context, err = chatContext(in.Context, page.Turns)
-	if err != nil {
-		planningErr = err
-		a.fail(w, err)
-		return
+	// An exact repeat uses the retained checks and their source citations.
+	// Old guesses about missing setup can otherwise override current evidence.
+	repeatWholeApp = repeatWholeApp && request.RunContextID == "" && !slices.ContainsFunc(page.Turns, func(t qa.ChatTurn) bool {
+		return t.Status == "completed" && (t.Prompt != request.Prompt || t.Proposal == nil || t.Proposal.WholeApp == nil)
+	})
+	if !repeatWholeApp {
+		in.Context, err = chatContext(in.Context, page.Turns)
+		if err != nil {
+			planningErr = err
+			a.fail(w, err)
+			return
+		}
 	}
 	in.Evidence.BrowserUnavailable = browserUnavailable
 	if err := a.addProjectEvidence(r.Context(), projectID, &in, focus); err != nil {
@@ -267,18 +274,14 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
-		// A retry or an exact repeat may carry checks forward. Stop when
-		// someone has changed the request or reviewed a plan.
-		if repeatWholeApp && request.RunContextID == "" && !slices.ContainsFunc(page.Turns, func(t qa.ChatTurn) bool {
-			return t.Status == "completed" && (t.Prompt != request.Prompt || t.Proposal == nil || t.Proposal.WholeApp == nil)
-		}) {
+		if repeatWholeApp {
 			if err := a.keepWholeAppDrafts(r.Context(), projectID, &in, surveys); err != nil {
 				planningErr = err
 				a.fail(w, err)
 				return
 			}
 		}
-		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys)
+		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys, in.RebuildChecks)
 		if err != nil {
 			planningErr = err
 			a.fail(w, err)
