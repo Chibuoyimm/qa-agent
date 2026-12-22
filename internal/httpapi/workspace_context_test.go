@@ -71,7 +71,8 @@ func TestWholeAppFollowUpKeepsReusedInputsLocal(t *testing.T) {
 		Steps: []qa.Step{{Action: "fill", TestID: "email", Value: &literal}}}
 	newDraft := qa.ScenarioInput{Name: "Browse", Steps: []qa.Step{{Action: "navigate", Path: "/catalog"}}}
 	turn := qa.ChatTurn{Status: "completed", Proposal: &qa.Proposal{
-		WholeApp: &qa.WholeAppPlan{ReusedChecks: 1}, Scenarios: []qa.ScenarioInput{reused, newDraft},
+		WholeApp:  &qa.WholeAppPlan{ReusedChecks: 1, Adapted: []qa.AdaptedCheck{{Index: 1, SetupSteps: 1}}, KeptChecks: 1},
+		Scenarios: []qa.ScenarioInput{reused, reused, newDraft, reused},
 	}}
 	context, err := chatContext("Source evidence", []qa.ChatTurn{turn})
 	if err != nil || !strings.Contains(context, "Order accepted") || !strings.Contains(context, "/catalog") {

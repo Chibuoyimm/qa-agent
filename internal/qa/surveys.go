@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Chibuoyimm/qa-agent/internal/repository"
@@ -115,9 +116,10 @@ func (s *Store) TaskSurvey(ctx context.Context, project, task, batch, source str
 }
 
 type InferredJourney struct {
-	Name     string   `json:"name"`
-	Evidence string   `json:"evidence"`
-	Paths    []string `json:"paths"`
+	Name             string   `json:"name"`
+	Evidence         string   `json:"evidence"`
+	Paths            []string `json:"paths"`
+	FromEarlierDraft bool     `json:"from_earlier_draft,omitempty"`
 }
 
 type SourceSurvey struct {
@@ -156,14 +158,59 @@ type SetupJourney struct {
 
 type WholeAppPlan struct {
 	// Reused checks precede newly generated checks in both scenarios and coverage.
-	ReusedChecks int            `json:"reused_checks,omitempty"`
-	NeedsSetup   []SetupJourney `json:"needs_setup"`
-	Sources      []SourceSurvey `json:"sources"`
+	ReusedChecks int `json:"reused_checks,omitempty"`
+	// Kept drafts follow the newly generated checks. They have never been approved.
+	KeptChecks int            `json:"kept_checks,omitempty"`
+	Adapted    []AdaptedCheck `json:"adapted,omitempty"`
+	NeedsSetup []SetupJourney `json:"needs_setup"`
+	Sources    []SourceSurvey `json:"sources"`
 	// Each row corresponds to one scenario and contains the source journey IDs it covers.
 	Coverage [][]string `json:"coverage"`
 }
 
+// AdaptedCheck identifies the approved setup copied into a new, independent check.
+type AdaptedCheck struct {
+	Index      int    `json:"index"`
+	FromCheck  string `json:"from_check"`
+	SetupSteps int    `json:"setup_steps"`
+}
+
+// HasLocalSteps identifies inputs restored locally that must stay out of
+// provider requests, including any later discussion of this draft.
+func (p *WholeAppPlan) HasLocalSteps(index, count int) bool {
+	return index < p.ReusedChecks || index >= count-p.KeptChecks ||
+		slices.ContainsFunc(p.Adapted, func(item AdaptedCheck) bool { return item.Index == index })
+}
+
 func JourneyRef(source, journey int) string { return fmt.Sprintf("R%d.J%d", source+1, journey+1) }
+
+// EarlierWholeAppDrafts returns recent unreviewed plans for a repeat request.
+// Stop at the last review: checks the user left out must not silently return.
+func (s *Store) EarlierWholeAppDrafts(ctx context.Context, project, prompt string) ([]Proposal, error) {
+	rows, err := s.db.Query(ctx, `SELECT c.proposal->'scenarios', c.proposal->'whole_app'
+		FROM chat_turns c JOIN testing_tasks t ON t.id=c.task_id AND t.project_id=c.project_id
+		WHERE c.project_id=$1 AND c.status='completed' AND c.proposal->'whole_app' IS NOT NULL
+			AND t.journey_id IS NULL AND lower(trim(c.prompt))=lower(trim($2)) AND c.prompt=t.request
+			AND NOT EXISTS (SELECT FROM chat_turns later WHERE later.task_id=c.task_id
+				AND later.sequence>c.sequence AND later.status='completed' AND later.proposal IS NOT NULL)
+			AND NOT EXISTS (SELECT FROM task_approvals a JOIN testing_tasks reviewed ON reviewed.id=a.task_id
+				WHERE reviewed.project_id=$1 AND lower(trim(reviewed.request))=lower(trim($2))
+				AND a.created_at>=c.created_at)
+		ORDER BY c.sequence DESC LIMIT 4`, project, prompt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var plans []Proposal
+	for rows.Next() {
+		var p Proposal
+		if err := rows.Scan(&p.Scenarios, &p.WholeApp); err != nil {
+			return nil, err
+		}
+		plans = append(plans, p)
+	}
+	return plans, rows.Err()
+}
 
 func (s *Store) TaskSurveys(ctx context.Context, projectID, taskID, batch string) (map[string]SourceSurvey, error) {
 	rows, err := s.db.Query(ctx, `SELECT r.survey FROM repository_surveys r JOIN testing_tasks t ON t.id=r.task_id

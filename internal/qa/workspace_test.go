@@ -61,6 +61,44 @@ func TestWholeAppChecksRespectApprovalTargetAndRevision(t *testing.T) {
 	}
 }
 
+func TestWholeAppDraftHistoryStopsAtReview(t *testing.T) {
+	ctx := t.Context()
+	store, _ := testStore(t)
+	app, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Shop", BaseURL: "http://localhost:4174"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prompt = "Test the whole shop"
+	draft := qa.ScenarioInput{Name: "Receipt", ExpectedOutcome: "Receipt shown", Steps: []qa.Step{{Action: "assert_path", Path: "/receipt"}}}
+	omitted := qa.ScenarioInput{Name: "Basket", ExpectedOutcome: "Basket shown", Steps: []qa.Step{{Action: "assert_path", Path: "/basket"}}}
+	for i, want := range []int{1, 0, 1} {
+		task, err := store.CreateTask(ctx, app.ID, qa.TaskInput{RequestID: fmt.Sprintf("%032x", i), Prompt: prompt, Title: "Shop", ProjectWide: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn, _, err := store.BeginTaskChat(ctx, app.ID, task.ID, fmt.Sprintf("%032x", i+10), prompt, "draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := &qa.Proposal{Scenarios: []qa.ScenarioInput{draft, omitted}, WholeApp: &qa.WholeAppPlan{}}
+		if _, err := store.FinishChat(ctx, app.ID, turn.ID, "Review", plan); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			_, err := store.ApproveTask(ctx, app.ID, task.ID, qa.TaskApprovalInput{TurnID: turn.ID, Drafts: []qa.ReviewedDraft{{Index: 0, ScenarioInput: draft}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		history, err := store.EarlierWholeAppDrafts(ctx, app.ID, strings.ToLower(prompt))
+		// The partial approval also closes older drafts. New unreviewed
+		// checks can be retained again after that review.
+		if err != nil || len(history) != want {
+			t.Fatalf("after draft %d got %d previous plans: %v", i, len(history), err)
+		}
+	}
+}
+
 func TestWorkspaceApprovalCoverageAndFrozenRecheck(t *testing.T) {
 	store, db := testStore(t)
 	ctx := context.Background()

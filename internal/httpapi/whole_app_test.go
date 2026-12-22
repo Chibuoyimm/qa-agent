@@ -28,7 +28,7 @@ func TestWholeApp(t *testing.T) {
 	ctx := context.Background()
 	// Serve the same checkout journey the fixture repositories describe.
 	const checkout = `<a data-testid="checkout" href="/receipt">Place order</a><a data-testid="track" href="/shipment">Track shipment</a>`
-	const receipt = `<strong data-testid="status">Order confirmed</strong>`
+	const receipt = `<strong data-testid="status">Order confirmed</strong><a data-testid="receipt-shipment" href="/shipment">Track this order</a>`
 	const login = `<label>Account email<input type="email"></label><label>Password<input type="password"></label><button onclick="document.body.innerHTML='<h1>My orders</h1>'">Continue</button>`
 	const shipment = `<strong data-testid="shipping">Delivered</strong>`
 	var plainLanguage atomic.Bool
@@ -267,7 +267,15 @@ func TestWholeApp(t *testing.T) {
 				}
 			}
 			if len(reuse) == 2 {
-				scenarios, coverage = []qa.ScenarioInput{}, [][]string{}
+				ref := offered[scenario.Name] + ".S3"
+				if !strings.Contains(input, `"setup_ref":"`+ref+`"`) {
+					t.Error("missing order confirmation setup")
+				}
+				continuation := map[string]any{"name": "Follow a shipment from a confirmed receipt", "expected_outcome": "The confirmed order has been delivered.", "setup_ref": ref, "steps": []qa.Step{
+					{Action: "click", TestID: "receipt-shipment"}, {Action: "assert_text", TestID: "shipping", Value: &delivery},
+				}}
+				output = map[string]any{"reuse": reuse, "scenarios": []any{continuation}, "coverage": [][]string{{"R1.J1", "R2.J2"}}, "questions": []string{}, "assumptions": []string{}, "needs_setup": []qa.SetupJourney{setup}}
+				break
 			}
 			switch {
 			case strings.Contains(input, "setup-only fixture"):
@@ -500,6 +508,58 @@ func TestWholeApp(t *testing.T) {
 		t.Fatal("a plan can consist entirely of journeys needing setup")
 	}
 	delete(input, "context")
+	// The next model response omits a previously proposed public check.
+	// Repeating a request must keep it even if the survey reordered its findings.
+	const repeatPrompt = "Review the entire store"
+	historyTask := func(id string) qa.TestingTask {
+		t.Helper()
+		task, err := store.CreateTask(ctx, project.ID, qa.TaskInput{RequestID: strings.Repeat(id, 16), Prompt: repeatPrompt, Title: "Repeat review", ProjectWide: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	priorTask := historyTask("31")
+	previous, _, err := store.BeginTaskChat(ctx, project.ID, priorTask.ID, strings.Repeat("32", 16), repeatPrompt, "earlier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlierSources := append([]qa.SourceSurvey(nil), drafted.Proposal.WholeApp.Sources...)
+	earlierSources[1].Journeys = []qa.InferredJourney{{Name: "Guest order help", Evidence: "Open the order help screen", Paths: []string{"checkout.tsx"}}}
+	earlierCheck := qa.ScenarioInput{Name: "Guest order help", ExpectedOutcome: "Public help is available", Steps: []qa.Step{
+		{Action: "navigate", Path: "/help"}, {Action: "assert_visible", TestID: "instructions"},
+	}}
+	unauthorized := earlierCheck
+	unauthorized.Name = "Ineligible account"
+	retired := "QA_TEST_UNUSED"
+	unauthorized.Steps = append([]qa.Step{{Action: "fill", TestID: "email", SecretEnv: &retired}}, earlierCheck.Steps...)
+	earlier := qa.Proposal{Scenarios: []qa.ScenarioInput{earlierCheck, unauthorized}, WholeApp: &qa.WholeAppPlan{Sources: earlierSources, Coverage: [][]string{{"R2.J1"}, {"R2.J1"}}}}
+	if _, err := store.FinishChat(ctx, project.ID, previous.ID, "Review", &earlier); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"35", "36"} {
+		current := historyTask(id)
+		for _, src := range drafted.Proposal.WholeApp.Sources {
+			if i == 1 && src.Role == "backend" {
+				src.CommitSHA = strings.Repeat("c", 40)
+			}
+			if _, err := store.SaveTaskSurvey(ctx, project.ID, current.ID, batch, qa.SurveyWork{SourceSurvey: src}, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		repeat := map[string]any{"request_id": strings.Repeat(id, 16), "prompt": repeatPrompt, "model": "fixture", "credential_mode": "managed", "consent": true, "whole_app": true, "survey_batch": batch}
+		var currentTurn qa.ChatTurn
+		if err := json.Unmarshal(call("POST", root+"/tasks/"+current.ID+"/chat", "", repeat, 200), &currentTurn); err != nil {
+			t.Fatal(err)
+		}
+		plan := currentTurn.Proposal
+		if plan == nil || len(plan.Scenarios) != 3-i || plan.WholeApp.KeptChecks != 1-i || plan.WholeApp.ReusedChecks != 0 || currentTurn.RunID != "" {
+			t.Fatal("expected exactly one retained draft only on identical revisions")
+		}
+		if i == 0 && (!reflect.DeepEqual(plan.Scenarios[2], earlierCheck) || plan.WholeApp.Coverage[2][0] != "R2.J4" || !plan.WholeApp.Sources[1].Journeys[3].FromEarlierDraft) {
+			t.Fatal("retained check lost its original steps or source citation")
+		}
+	}
 	if os.Getenv("QA_VERIFY_WHOLE_APP_BROWSER") == "1" {
 		t.Run("browser approval and worker execution", func(t *testing.T) {
 			startScreenReviewer(t, service)

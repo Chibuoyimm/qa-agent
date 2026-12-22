@@ -49,6 +49,8 @@ var setupSchema json.RawMessage
 type Input struct {
 	// Server-scoped originals, keyed only by references offered in this draft.
 	ReusableChecks map[string]qa.ScenarioInput `json:"-"`
+	KeptChecks     []KeptCheck                 `json:"-"`
+	setupOptions   map[string]setupOption
 	// Set only after the server resolves the operator's selection against a run.
 	screens               [][]byte
 	ProjectRefs           map[string]string   `json:"project_refs,omitempty"`
@@ -138,7 +140,7 @@ func NewProviders(settings []ProviderSettings, transport http.RoundTripper) (*Pl
 	if !json.Valid(schema) {
 		return nil, errors.New("invalid embedded proposal schema")
 	}
-	wholeSchema, err := wholeAppSchema(schema)
+	wholeSchema, err := wholeAppSchema()
 	if err != nil {
 		return nil, err
 	}
@@ -365,17 +367,24 @@ type providerOutputItem struct {
 	} `json:"content"`
 }
 
+type proposedCheck struct {
+	qa.ScenarioInput
+	SetupRef string `json:"setup_ref,omitempty"`
+}
+
 type proposalOutput struct {
-	Reuse []struct {
+	kept    int
+	adapted []qa.AdaptedCheck
+	Reuse   []struct {
 		CheckRef   string   `json:"check_ref"`
 		SourceRefs []string `json:"source_refs"`
 	} `json:"reuse,omitempty"`
-	SetupActions []string           `json:"setup_actions,omitempty"`
-	NeedsSetup   []qa.SetupJourney  `json:"needs_setup,omitempty"`
-	Coverage     [][]string         `json:"coverage,omitempty"`
-	Scenarios    []qa.ScenarioInput `json:"scenarios"`
-	Questions    []string           `json:"questions"`
-	Assumptions  []string           `json:"assumptions"`
+	SetupActions []string          `json:"setup_actions,omitempty"`
+	NeedsSetup   []qa.SetupJourney `json:"needs_setup,omitempty"`
+	Coverage     [][]string        `json:"coverage,omitempty"`
+	Scenarios    []proposedCheck   `json:"scenarios"`
+	Questions    []string          `json:"questions"`
+	Assumptions  []string          `json:"assumptions"`
 }
 
 const baseInstructions = `Return JSON matching the supplied schema. Propose only executable scenarios for the allowed step actions and supplied targets. Browser control steps (fill, click, select_option, assert_text, assert_visible, assert_absent, assert_invalid) must use exactly one target: test_id, locator {label}, or locator {role,name}. Locators match the complete accessible name exactly and must uniquely identify the control. Prefer supplied discovery locators; never invent selectors, CSS, XPath, indexes, or names. Use null for unused fields. Password fields can use a label locator. An assert_visible checks presence only. assert_text checks exact inner text.
@@ -450,14 +459,18 @@ func (p *Planner) Propose(ctx context.Context, in Input, byokKey string) (Result
 	}
 	if in.ResolveSetup && len(proposed.Questions) > 0 {
 		// A partial draft is never executable while a prerequisite is unresolved.
-		proposed.Scenarios = []qa.ScenarioInput{}
+		proposed.Scenarios = nil
 	}
-	for i := range proposed.Scenarios {
-		if in.Journey && (!qa.IsJourney(proposed.Scenarios[i].Steps) || len(proposed.Scenarios) != 1) {
+	scenarios := make([]qa.ScenarioInput, len(proposed.Scenarios))
+	for i, check := range proposed.Scenarios {
+		if !in.WholeApp && check.SetupRef != "" {
+			return Result{}, fmt.Errorf("%w: setup references require a whole-app plan", ErrInvalidPlan)
+		}
+		if in.Journey && (!qa.IsJourney(check.Steps) || len(proposed.Scenarios) != 1) {
 			return Result{}, fmt.Errorf("%w: complete journey must be one ordered check", ErrInvalidPlan)
 		}
-		proposed.Scenarios[i].Approved = true
-		validated, err := qa.ValidateScenario(proposed.Scenarios[i])
+		check.Approved = true
+		validated, err := qa.ValidateScenario(check.ScenarioInput)
 		if err != nil {
 			return Result{}, fmt.Errorf("%w: scenario %d: %v", ErrInvalidPlan, i+1, err)
 		}
@@ -465,7 +478,7 @@ func (p *Planner) Propose(ctx context.Context, in Input, byokKey string) (Result
 			return Result{}, err
 		}
 		validated.Approved = false
-		proposed.Scenarios[i] = validated
+		scenarios[i] = validated
 	}
 	for _, line := range append(append([]string{}, proposed.Questions...), proposed.Assumptions...) {
 		if strings.TrimSpace(line) == "" || len(line) > 4000 {
@@ -475,9 +488,9 @@ func (p *Planner) Propose(ctx context.Context, in Input, byokKey string) (Result
 	hash := sha256.Sum256([]byte(in.Context))
 	var whole *qa.WholeAppPlan
 	if in.WholeApp {
-		whole = &qa.WholeAppPlan{ReusedChecks: len(proposed.Reuse), Coverage: proposed.Coverage, NeedsSetup: proposed.NeedsSetup}
+		whole = &qa.WholeAppPlan{ReusedChecks: len(proposed.Reuse), KeptChecks: proposed.kept, Adapted: proposed.adapted, Coverage: proposed.Coverage, NeedsSetup: proposed.NeedsSetup}
 	}
-	return Result{SetupActions: proposed.SetupActions, Evidence: in.Evidence, WholeApp: whole, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, Provider: providerName, Model: in.Model, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: proposed.Scenarios, Questions: proposed.Questions, Assumptions: proposed.Assumptions, RepositorySnapshots: []qa.RepositorySummary{}}, nil
+	return Result{SetupActions: proposed.SetupActions, Evidence: in.Evidence, WholeApp: whole, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, Provider: providerName, Model: in.Model, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: scenarios, Questions: proposed.Questions, Assumptions: proposed.Assumptions, RepositorySnapshots: []qa.RepositorySummary{}}, nil
 }
 
 // CanReuse checks the complete stored definition, never a redacted excerpt.

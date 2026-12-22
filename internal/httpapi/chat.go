@@ -101,6 +101,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	var preparedFlow string
 	focus := request.Prompt
 	browserUnavailable := false
+	repeatWholeApp := false
 	if taskID != "" {
 		task, err := a.store.GetTask(r.Context(), r.PathValue("id"), taskID)
 		if err != nil {
@@ -110,6 +111,9 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		if task.Request != request.Prompt {
 			focus += "\nOriginal request: " + task.Request
 		}
+		repeatWholeApp = request.WholeApp && task.JourneyID == "" && task.Request == request.Prompt &&
+			request.FixtureID == "" && strings.TrimSpace(request.Context) == "" &&
+			request.RunContextID == "" && request.DiscoveryID == "" && len(request.RepositorySnapshotIDs) == 0
 		if request.Consent && !request.WholeApp && (request.SavedFlowID != "" || task.JourneyID != "") {
 			journey := task.JourneyID
 			if request.SavedFlowID != "" {
@@ -258,6 +262,20 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.WholeApp {
+		// An interrupted attempt can be retried. A completed exchange or an
+		// explicit change of scope must not revive earlier drafts.
+		if repeatWholeApp && !slices.ContainsFunc(page.Turns, func(t qa.ChatTurn) bool { return t.Status == "completed" }) {
+			if err := a.keepWholeAppDrafts(r.Context(), projectID, &in, surveys); err != nil {
+				planningErr = err
+				a.fail(w, err)
+				return
+			}
+		}
+		if err := in.AddSetupOptions(); err != nil {
+			planningErr = err
+			a.fail(w, err)
+			return
+		}
 		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys)
 		if err != nil {
 			planningErr = err
@@ -395,17 +413,17 @@ func chatContext(appContext string, turns []qa.ChatTurn) (string, error) {
 			continue
 		}
 		entry := historyTurn{Request: turn.Prompt, Scenarios: turn.Proposal.Scenarios, Questions: turn.Proposal.Questions, Assumptions: turn.Proposal.Assumptions}
-		reused := 0
-		if turn.Proposal.WholeApp != nil {
-			entry.NeedsSetup = turn.Proposal.WholeApp.NeedsSetup
-			reused = turn.Proposal.WholeApp.ReusedChecks
-		} else if turn.Proposal.SavedFlowID != "" && turn.Proposal.FlowVersion != turn.ID {
-			// Saved copies can contain the same local steps as a whole-app draft.
-			reused = len(entry.Scenarios)
+		plan := turn.Proposal.WholeApp
+		savedCopy := turn.Proposal.SavedFlowID != "" && turn.Proposal.FlowVersion != turn.ID
+		if plan != nil {
+			entry.NeedsSetup = plan.NeedsSetup
 		}
-		if reused > 0 {
+		if plan != nil || savedCopy {
 			entry.Scenarios = slices.Clone(entry.Scenarios)
-			for i := range min(reused, len(entry.Scenarios)) {
+			for i := range entry.Scenarios {
+				if !savedCopy && !plan.HasLocalSteps(i, len(entry.Scenarios)) {
+					continue
+				}
 				entry.Scenarios[i].Description = ""
 				entry.Scenarios[i].Steps = nil
 			}
