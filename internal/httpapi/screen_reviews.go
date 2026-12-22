@@ -86,12 +86,12 @@ func (a *API) selectedScreens(ctx context.Context, runID string, digests []strin
 			}
 		}
 		if image == nil {
-			return nil, errScreenUnavailable
+			return images, errScreenUnavailable
 		}
 		size += len(image)
 		if size > 12<<20 {
-			// Manual requests require the exact selection. Automatic reviews
-			// may use the verified prefix, in priority order, within budget.
+			// A full review picks up this image in the next batch.
+			// Manual selections still require the entire group to fit.
 			return images, errScreenLimit
 		}
 		images = append(images, image)
@@ -113,6 +113,7 @@ func (a *API) previewScreen(w http.ResponseWriter, r *http.Request) {
 }
 
 type screenRequest struct {
+	AllScreens       bool     `json:"all_screens,omitempty"`
 	RequestID        string   `json:"request_id"`
 	ScreenIDs        []string `json:"screen_ids"`
 	Provider         string   `json:"provider"`
@@ -145,6 +146,29 @@ func (a *API) reviewScreens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fingerprint := sha256.Sum256(append(raw, in.WorkspaceID...))
+	if req.AllScreens {
+		if len(req.ScreenIDs) > 0 || len(r.Header.Values("X-QA-Provider-Key")) > 0 || len(r.Header.Values("X-QA-Anthropic-Workspace")) > 0 ||
+			(req.CredentialMode != "managed" && req.CredentialMode != "chatgpt") {
+			writeError(w, http.StatusBadRequest, "Use the project's automatic review connection to review all screens.")
+			return
+		}
+		settings := qa.ScreenReviewSettings{Enabled: true, AllScreens: true, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID}
+		review, fresh, err := a.store.RequestAllScreens(r.Context(), r.PathValue("run_id"), req.RequestID, settings, hex.EncodeToString(fingerprint[:]))
+		if errors.Is(err, qa.ErrConflict) {
+			writeError(w, http.StatusConflict, "Check the current automatic review settings and wait for any active review to finish.")
+			return
+		}
+		if err != nil {
+			a.screenError(w, err)
+			return
+		}
+		if !fresh {
+			writeJSON(w, http.StatusOK, review)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, review)
+		return
+	}
 	review, fresh, err := a.store.BeginScreenReview(r.Context(), qa.ScreenReview{
 		ID: req.RequestID, RunID: r.PathValue("run_id"), Provider: req.Provider, Model: req.Model, ScreenIDs: req.ScreenIDs,
 	}, hex.EncodeToString(fingerprint[:]))

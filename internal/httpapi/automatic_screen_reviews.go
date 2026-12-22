@@ -24,6 +24,7 @@ func (a *API) getScreenReviewSettings(w http.ResponseWriter, r *http.Request) {
 func (a *API) saveScreenReviewSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled          *bool  `json:"enabled"`
+		AllScreens       bool   `json:"all_screens"`
 		Consent          bool   `json:"consent"`
 		Provider         string `json:"provider"`
 		Model            string `json:"model"`
@@ -52,7 +53,7 @@ func (a *API) saveScreenReviewSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settings = qa.ScreenReviewSettings{
-			Enabled: true, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID,
+			Enabled: true, AllScreens: req.AllScreens, Provider: req.Provider, Model: req.Model, CredentialMode: req.CredentialMode, ChatGPTProfileID: req.ChatGPTProfileID,
 		}
 		if err := a.planner.ValidateScreenReview(automaticReviewInput(settings), ""); err != nil {
 			a.screenError(w, err)
@@ -107,16 +108,24 @@ func (a *API) runAutomaticReview(parent context.Context, job qa.AutomaticScreenR
 	defer cancel()
 	var assessment *qa.ScreenAssessment
 	images, err := a.selectedScreens(ctx, job.RunID, job.ScreenIDs)
-	if err == nil || (errors.Is(err, errScreenLimit) && len(images) > 0) {
+	missing := errors.Is(err, errScreenUnavailable) && job.Settings.AllScreens
+	// Commit a usable prefix first. On the next claim, skip only the
+	// unavailable file instead of losing the rest of the run.
+	if err == nil || ((errors.Is(err, errScreenLimit) || missing) && len(images) > 0) {
 		in := automaticReviewInput(job.Settings)
 		in.AuthorizeScreens = func(ctx context.Context) error {
-			return a.store.SubmitScreenReview(ctx, job.RunID, job.ID, len(images))
+			return a.store.SubmitScreenReview(ctx, job, len(images))
 		}
 		assessment, err = a.planner.ReviewScreens(ctx, in, "", images)
 	}
 	finish, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer stop()
-	_, saveErr := a.store.FinishScreenReview(finish, job.RunID, job.ID, assessment, automaticReviewReason(err))
+	var saveErr error
+	if missing && len(images) == 0 {
+		saveErr = a.store.SkipMissingScreen(finish, job)
+	} else {
+		saveErr = a.store.FinishScreenBatch(finish, job, assessment, automaticReviewReason(err))
+	}
 	// Opting out may already have recorded a skipped review.
 	if saveErr != nil && !errors.Is(saveErr, qa.ErrConflict) {
 		a.logger.Error("could not record automatic screen review", "run", job.RunID, "error", saveErr)

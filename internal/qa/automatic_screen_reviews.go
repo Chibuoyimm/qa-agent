@@ -12,6 +12,7 @@ import (
 // remain with their existing credential owners.
 type ScreenReviewSettings struct {
 	Enabled          bool   `json:"enabled"`
+	AllScreens       bool   `json:"all_screens,omitempty"`
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model,omitempty"`
 	CredentialMode   string `json:"credential_mode,omitempty"`
@@ -20,10 +21,10 @@ type ScreenReviewSettings struct {
 
 func (s *Store) ScreenReviewSettings(ctx context.Context, project string) (ScreenReviewSettings, error) {
 	var settings ScreenReviewSettings
-	err := s.db.QueryRow(ctx, `SELECT s.version IS NOT NULL, COALESCE(s.provider,''), COALESCE(s.model,''),
+	err := s.db.QueryRow(ctx, `SELECT s.version IS NOT NULL, COALESCE(s.all_screens,false), COALESCE(s.provider,''), COALESCE(s.model,''),
 		COALESCE(s.credential_mode,''), COALESCE(s.chatgpt_profile_id,'')
 		FROM projects p LEFT JOIN project_screen_review_settings s ON s.project_id=p.id
-		WHERE p.id=$1`, project).Scan(&settings.Enabled, &settings.Provider, &settings.Model, &settings.CredentialMode, &settings.ChatGPTProfileID)
+		WHERE p.id=$1`, project).Scan(&settings.Enabled, &settings.AllScreens, &settings.Provider, &settings.Model, &settings.CredentialMode, &settings.ChatGPTProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReviewSettings{}, ErrNotFound
 	}
@@ -55,9 +56,9 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 	}
 	var previous ScreenReviewSettings
 	var version string
-	err = tx.QueryRow(ctx, `SELECT version, provider, model, credential_mode, chatgpt_profile_id
+	err = tx.QueryRow(ctx, `SELECT version, all_screens, provider, model, credential_mode, chatgpt_profile_id
 		FROM project_screen_review_settings WHERE project_id=$1 FOR UPDATE`, project).
-		Scan(&version, &previous.Provider, &previous.Model, &previous.CredentialMode, &previous.ChatGPTProfileID)
+		Scan(&version, &previous.AllScreens, &previous.Provider, &previous.Model, &previous.CredentialMode, &previous.ChatGPTProfileID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -71,9 +72,9 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 		}
 		// A call that has already been submitted may finish. Unsent work
 		// must not follow a switch to another provider or a new opt-in.
-		if _, err := tx.Exec(ctx, `UPDATE screen_reviews SET status='skipped',
-			reason='Automatic reviews were turned off or changed before these screens were sent.'
-			WHERE automatic_version=$1 AND status='pending' AND NOT submitted`, version); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE screen_reviews SET status=CASE WHEN submitted THEN 'pending' ELSE 'skipped' END,
+			reason='Automatic reviews were turned off or changed. Unsent screens will stay local.'
+			WHERE COALESCE(automatic_version,requested_version)=$1 AND status='pending'`, version); err != nil {
 			return err
 		}
 	}
@@ -82,8 +83,8 @@ func (s *Store) SetScreenReviewSettings(ctx context.Context, project string, in 
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO project_screen_review_settings(project_id,version,provider,model,credential_mode,chatgpt_profile_id)
-			VALUES($1,$2,$3,$4,$5,$6)`, project, next, in.Provider, in.Model, in.CredentialMode, in.ChatGPTProfileID)
+		_, err = tx.Exec(ctx, `INSERT INTO project_screen_review_settings(project_id,version,provider,model,credential_mode,chatgpt_profile_id,all_screens)
+			VALUES($1,$2,$3,$4,$5,$6,$7)`, project, next, in.Provider, in.Model, in.CredentialMode, in.ChatGPTProfileID, in.AllScreens)
 		if err != nil {
 			return err
 		}
@@ -113,9 +114,6 @@ func automaticScreenIDs(run Run) []string {
 				if !seen[digest] {
 					ids = append(ids, digest)
 					seen[digest] = true
-					if len(ids) == MaxReviewImages {
-						return ids
-					}
 				}
 			}
 		}
@@ -127,10 +125,11 @@ func automaticScreenIDs(run Run) []string {
 // request or artifact read runs inside the completion transaction.
 func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 	var version, provider, model string
-	err := tx.QueryRow(ctx, `SELECT s.version,s.provider,s.model
+	var allScreens bool
+	err := tx.QueryRow(ctx, `SELECT s.version,s.provider,s.model,s.all_screens
 		FROM project_screen_review_settings s JOIN runs r
 		ON s.project_id=r.project_id AND s.version=r.screen_review_version
-		WHERE r.id=$1 FOR SHARE OF s`, run.ID).Scan(&version, &provider, &model)
+		WHERE r.id=$1 FOR SHARE OF s`, run.ID).Scan(&version, &provider, &model, &allScreens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -142,6 +141,9 @@ func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 		return err
 	}
 	ids := automaticScreenIDs(*run)
+	if !allScreens && len(ids) > MaxReviewImages {
+		ids = ids[:MaxReviewImages]
+	}
 	status, reason := "pending", ""
 	if len(ids) == 0 {
 		status, reason = "skipped", "This run captured no masked screens. No images were sent."
@@ -160,6 +162,7 @@ func queueScreenReview(ctx context.Context, tx pgx.Tx, run *Run) error {
 type AutomaticScreenReview struct {
 	RunID     string
 	ID        string
+	Offset    int
 	ScreenIDs []string
 	Settings  ScreenReviewSettings
 }
@@ -169,15 +172,17 @@ type AutomaticScreenReview struct {
 func (s *Store) ClaimScreenReview(ctx context.Context) (AutomaticScreenReview, bool, error) {
 	var job AutomaticScreenReview
 	err := s.db.QueryRow(ctx, `WITH next AS (
-		SELECT run_id,id FROM screen_reviews WHERE automatic_version IS NOT NULL
+		SELECT run_id,id FROM screen_reviews WHERE (automatic_version IS NOT NULL OR requested_version IS NOT NULL)
 		AND status='pending' AND claimed_at IS NULL ORDER BY created_at,run_id
 		LIMIT 1 FOR UPDATE SKIP LOCKED
 	)
 	UPDATE screen_reviews r SET claimed_at=clock_timestamp()
 	FROM next n,project_screen_review_settings s
-	WHERE r.run_id=n.run_id AND r.id=n.id AND r.automatic_version=s.version
-	RETURNING r.run_id,r.id,r.screen_ids,r.provider,r.model,s.credential_mode,s.chatgpt_profile_id`).
-		Scan(&job.RunID, &job.ID, &job.ScreenIDs, &job.Settings.Provider, &job.Settings.Model,
+	WHERE r.run_id=n.run_id AND r.id=n.id AND COALESCE(r.automatic_version,r.requested_version)=s.version
+	RETURNING r.run_id,r.id,cardinality(r.screen_labels),
+		r.screen_ids[cardinality(r.screen_labels)+1:cardinality(r.screen_labels)+$1],
+		r.provider,r.model,s.all_screens,s.credential_mode,s.chatgpt_profile_id`, MaxReviewImages).
+		Scan(&job.RunID, &job.ID, &job.Offset, &job.ScreenIDs, &job.Settings.Provider, &job.Settings.Model, &job.Settings.AllScreens,
 			&job.Settings.CredentialMode, &job.Settings.ChatGPTProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AutomaticScreenReview{}, false, nil
@@ -191,14 +196,17 @@ func (s *Store) ClaimScreenReview(ctx context.Context) (AutomaticScreenReview, b
 
 // Authorize exactly once, after reading the images and checking model access.
 // An intervening opt-out cancels preparation without spending any usage.
-func (s *Store) SubmitScreenReview(ctx context.Context, runID, id string, count int) error {
-	// Persist exactly the prefix that fit the encoded image budget so that
-	// a finding always links to the same image the model saw.
-	tag, err := s.db.Exec(ctx, `UPDATE screen_reviews r SET submitted=true, screen_ids=r.screen_ids[1:$3]
+func (s *Store) SubmitScreenReview(ctx context.Context, job AutomaticScreenReview, count int) error {
+	if count < 1 || count > MaxReviewImages || count > len(job.ScreenIDs) {
+		return ErrConflict
+	}
+	// A late worker cannot send a previous batch after the queue advances.
+	tag, err := s.db.Exec(ctx, `UPDATE screen_reviews r SET submitted=true, submitted_count=$3,
+		screen_ids=CASE WHEN s.all_screens THEN r.screen_ids ELSE r.screen_ids[1:$3] END
 		FROM project_screen_review_settings s WHERE r.run_id=$1 AND r.id=$2
-		AND $3 BETWEEN 1 AND cardinality(r.screen_ids)
-		AND r.automatic_version=s.version AND r.status='pending' AND NOT r.submitted
-		AND r.claimed_at >= clock_timestamp()-interval '4 minutes'`, runID, id, count)
+		AND cardinality(r.screen_labels)=$4 AND r.screen_ids[$4+1:$4+$3]=$5::text[]
+		AND COALESCE(r.automatic_version,r.requested_version)=s.version AND r.status='pending' AND NOT r.submitted
+		AND r.claimed_at >= clock_timestamp()-interval '4 minutes'`, job.RunID, job.ID, count, job.Offset, job.ScreenIDs[:count])
 	if err != nil {
 		return err
 	}

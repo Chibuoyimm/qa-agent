@@ -34,7 +34,8 @@ func (run Run) ReviewScreenPaths(digest string) []string {
 	return paths
 }
 
-// Screen is a one-based index into the exact images sent in this review.
+// Screen is a one-based index into ScreenIDs. Batch-local numbers are
+// translated when their results are saved.
 type ScreenFinding struct {
 	Screen      int    `json:"screen"`
 	Category    string `json:"category"`
@@ -45,8 +46,8 @@ type ScreenFinding struct {
 	Suggestion  string `json:"suggestion"`
 }
 
-// ScreenLabels and ScreenIDs follow the same order. The model must account
-// for each image, including screens where it found nothing to flag.
+// ScreenLabels follows ScreenIDs. For a running review it covers the processed
+// prefix. An empty label is reserved for an unavailable image skipped locally.
 type ScreenAssessment struct {
 	ScreenLabels []string        `json:"screen_labels"`
 	Findings     []ScreenFinding `json:"findings"`
@@ -54,16 +55,18 @@ type ScreenAssessment struct {
 
 type ScreenReview struct {
 	ScreenAssessment
-	Automatic bool      `json:"automatic,omitempty"`
-	Queued    bool      `json:"queued,omitempty"`
-	Reason    string    `json:"reason,omitempty"`
-	ID        string    `json:"id"`
-	RunID     string    `json:"run_id"`
-	Provider  string    `json:"provider"`
-	Model     string    `json:"model"`
-	ScreenIDs []string  `json:"screen_ids"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	Automatic  bool      `json:"automatic,omitempty"`
+	Requested  bool      `json:"requested,omitempty"`
+	BatchSizes []int     `json:"batch_sizes,omitempty"`
+	Queued     bool      `json:"queued,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	ID         string    `json:"id"`
+	RunID      string    `json:"run_id"`
+	Provider   string    `json:"provider"`
+	Model      string    `json:"model"`
+	ScreenIDs  []string  `json:"screen_ids"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) error {
@@ -95,12 +98,12 @@ func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult) 
 
 // Queue time is not model time. Never replay a claimed call after a crash.
 // Manual reviews start at creation. Unclaimed automatic reviews have no clock.
-const reviewStart = `(CASE WHEN automatic_version IS NULL THEN created_at ELSE claimed_at END)`
+const reviewStart = `(CASE WHEN automatic_version IS NULL AND requested_version IS NULL THEN created_at ELSE claimed_at END)`
 const expiredReview = `status='pending' AND ` + reviewStart + ` < clock_timestamp()-interval '4 minutes'`
 const screenReviewColumns = `run_id,id,provider,model,screen_ids,
  CASE WHEN ` + expiredReview + ` THEN 'failed' ELSE status END,
- screen_labels,findings,created_at,fingerprint,automatic_version IS NOT NULL,
- automatic_version IS NOT NULL AND status='pending' AND claimed_at IS NULL,
+ screen_labels,findings,created_at,fingerprint,automatic_version IS NOT NULL,requested_version IS NOT NULL,batch_sizes,
+ (automatic_version IS NOT NULL OR requested_version IS NOT NULL) AND status='pending' AND claimed_at IS NULL,
  CASE WHEN ` + expiredReview + ` THEN 'The review timed out or was interrupted.' ELSE reason END`
 
 func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
@@ -108,7 +111,7 @@ func scanScreenReview(row rowScanner) (ScreenReview, string, error) {
 	var fingerprint string
 	err := row.Scan(&review.RunID, &review.ID, &review.Provider, &review.Model, &review.ScreenIDs,
 		&review.Status, &review.ScreenLabels, &review.Findings, &review.CreatedAt, &fingerprint,
-		&review.Automatic, &review.Queued, &review.Reason)
+		&review.Automatic, &review.Requested, &review.BatchSizes, &review.Queued, &review.Reason)
 	return review, fingerprint, err
 }
 
@@ -217,7 +220,8 @@ func (s *Store) FinishScreenReview(ctx context.Context, runID, id string, assess
 	}
 	review, _, err := scanScreenReview(s.db.QueryRow(ctx, `UPDATE screen_reviews SET status=$3,findings=$4,screen_labels=$5,reason=$6
 		WHERE run_id=$1 AND id=$2 AND status='pending' AND `+reviewStart+` >= clock_timestamp()-interval '4 minutes'
-		AND ($3='failed' OR ((automatic_version IS NULL OR submitted) AND cardinality(screen_ids) = cardinality($5::text[])))
+		AND automatic_version IS NULL AND requested_version IS NULL
+		AND ($3='failed' OR cardinality(screen_ids) = cardinality($5::text[]))
 		RETURNING `+screenReviewColumns, runID, id, status, raw, assessment.ScreenLabels, reason))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScreenReview{}, ErrConflict

@@ -232,29 +232,44 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 	// attempt in Results and keep prior reviews available in its history.
 	if len(run.ScreenReviews) > 0 {
 		review := run.ScreenReviews[0]
-		switch review.Status {
-		case "pending":
+		reviewed := 0
+		for _, label := range review.ScreenLabels {
+			if label != "" {
+				reviewed++
+			}
+		}
+		switch {
+		case review.Status == "pending":
 			lines = append(lines, "Screen review in progress.")
-		case "skipped":
+		case review.Status != "completed" && reviewed > 0:
+			lines = append(lines, "Partial screen review. "+review.Reason)
+		case review.Status == "skipped":
 			lines = append(lines, "Screen review skipped. "+review.Reason)
-		case "failed":
+		case review.Status == "failed":
 			if review.Reason != "" {
 				lines = append(lines, "Screen review unavailable. "+review.Reason)
 			} else {
 				lines = append(lines, "Latest screen review unavailable. Check Results for any earlier reviews.")
 			}
-		case "completed":
+		case review.Status == "completed":
 			unit := "screens"
 			if len(review.ScreenIDs) == 1 {
 				unit = "screen"
 			}
-			lines = append(lines, fmt.Sprintf("Screen review · %s · %d %s", review.Model, len(review.ScreenIDs), unit))
+			title := fmt.Sprintf("Screen review · %s · %d %s", review.Model, len(review.ScreenIDs), unit)
+			if len(review.BatchSizes) > 1 {
+				title += fmt.Sprintf(" · %d batches", len(review.BatchSizes))
+			}
+			lines = append(lines, title)
 			if len(review.Findings) == 0 {
 				lines = append(lines, "The model flagged no issues in these screens.")
 			}
-			for _, finding := range review.Findings {
-				lines = append(lines, fmt.Sprintf("• Screen %d · %s — %s", finding.Screen, finding.Title, finding.Suggestion))
-			}
+		}
+		if review.Status != "completed" && reviewed > 0 {
+			lines = append(lines, fmt.Sprintf("%d of %d screens reviewed.", reviewed, len(review.ScreenIDs)))
+		}
+		for _, finding := range review.Findings {
+			lines = append(lines, fmt.Sprintf("• Screen %d · %s — %s", finding.Screen, finding.Title, finding.Suggestion))
 		}
 	}
 	lines = append(lines, "Only the recorded checks are covered. No new tests were started.")
