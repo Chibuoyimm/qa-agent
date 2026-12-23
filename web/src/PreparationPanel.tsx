@@ -1,4 +1,4 @@
-import { CircleCheck, ListChecks, LoaderCircle, Pause, Play, RotateCw } from 'lucide-react'
+import { CircleCheck, Clock3, ListChecks, LoaderCircle, Pause, Play, RotateCw } from 'lucide-react'
 import { formatDate, type PreparationItem } from './api'
 import type { useJourneyDiscovery } from './DiscoverySettings'
 import { preparationActivity, preparationTitle } from './journeyDiscovery'
@@ -28,8 +28,8 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
     return <section className="setup-panel" aria-label="Journey preparation">
       <div className="setup-main">
         <div className="setup-line" role="status">
-          {!stopped && <LoaderCircle size={16} className="spin" aria-hidden="true" />}
-          <h3>{preparationTitle[job.status]}</h3>
+          {job.resume_at ? <Clock3 size={16} aria-hidden="true" /> : !stopped && <LoaderCircle size={16} className="spin" aria-hidden="true" />}
+          <h3>{preparationTitle(job)}</h3>
           <span>{job.finished} of {job.total} reviewed</span>
         </div>
         <progress aria-label="Journeys reviewed" value={job.finished} max={job.total} />
@@ -43,8 +43,9 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
             return goal && <li key={entry.item}><span>{goal.name}</span><strong>{labels[entry.status]}</strong></li>
           })}</ul>
         </details>}
-        <p>{job.problem || (stopped ? 'Completed work is saved. Resume to finish the remaining journeys.' :
-          'You can leave this page. The updated plan will appear here when preparation finishes.')}</p>
+        {job.resume_at ? <p>The repository provider reached its request limit. QA Agent will retry automatically at <time dateTime={job.resume_at}>{formatDate(job.resume_at, true)}</time>. You can close this page.</p> :
+          <p>{job.problem || (stopped ? 'Completed work is saved. Resume to finish the remaining journeys.' :
+            'You can leave this page. The updated plan will appear here when preparation finishes.')}</p>}
       </div>
       <button type="button" className="button button-outline" disabled={disabled}
         onClick={() => void update(stopped ? 'resume' : 'pause')}>

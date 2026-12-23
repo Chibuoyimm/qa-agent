@@ -1,7 +1,11 @@
 import type { CoverageData, Journey, JourneyDiscovery, PreparationItem, PreparationProgress, SourceSurvey, Step } from './api'
 
-export const preparationTitle: Record<PreparationProgress['status'], string> = {
+const titles: Record<PreparationProgress['status'], string> = {
   queued: 'Setup queued', working: 'Preparing journeys', paused: 'Setup paused', failed: 'Setup interrupted',
+}
+
+export function preparationTitle(job: PreparationProgress) {
+  return job.status === 'queued' && job.resume_at ? 'Waiting for repository access' : titles[job.status]
 }
 
 export function preparationActivity(job: PreparationProgress) {

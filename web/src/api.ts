@@ -292,6 +292,7 @@ export type PreparationProgress = {
   current?: string
   activity?: string
   activity_seconds?: number
+  resume_at?: string
   problem?: string
 }
 export type SetupSource = { repository: string; role?: string; ref?: string; provider?: string; commit?: string; paths: string[]; note?: string; limited?: boolean }

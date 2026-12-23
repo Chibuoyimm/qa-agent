@@ -49,10 +49,20 @@ func (a *API) RunJourneyPreparation(ctx context.Context) {
 			}
 			problem := ""
 			if ctx.Err() == nil {
+				var limited *repository.RateLimitError
 				switch {
+				case errors.As(err, &limited):
+					waitErr := a.store.DeferPreparation(ctx, job, limited.RetryAt)
+					if waitErr == nil || errors.Is(waitErr, qa.ErrConflict) {
+						continue
+					}
+					a.logger.Error("schedule preparation retry", "error", waitErr)
+					problem = "Couldn’t schedule another repository read. Resume from the last completed journey."
 				case errors.Is(err, errSourcesChanged):
 					problem = "The original sources changed. Scan the repositories again."
-				case errors.Is(err, repository.ErrAccess), errors.Is(err, repository.ErrUpstream), errors.Is(err, repository.ErrRateLimit), errors.Is(err, repository.ErrTimeout):
+				case errors.Is(err, repository.ErrRateLimit):
+					problem = "The repository request limit was reached. Resume setup after the limit resets."
+				case errors.Is(err, repository.ErrAccess), errors.Is(err, repository.ErrUpstream), errors.Is(err, repository.ErrTimeout):
 					problem = "Couldn’t read the original revisions. Check repository access and resume."
 				case errors.Is(err, planner.ErrTimeout):
 					problem = "The model took too long. Resume to retry the current journey. Completed work is saved."

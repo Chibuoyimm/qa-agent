@@ -20,6 +20,7 @@ type PreparationProgress struct {
 	Current         string               `json:"current,omitempty"`
 	Activity        string               `json:"activity,omitempty"`
 	ActivitySeconds int                  `json:"activity_seconds,omitempty"`
+	ResumeAt        *time.Time           `json:"resume_at,omitempty"`
 	Problem         string               `json:"problem,omitempty"`
 	Reviewed        []PreparationPreview `json:"reviewed,omitempty"`
 }
@@ -96,10 +97,12 @@ func (s *Store) ControlPreparation(ctx context.Context, project string, command 
  WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready' AND cardinality(f.items) BETWEEN 1 AND 50
  FOR UPDATE OF d ON CONFLICT(project_id) DO NOTHING`
 	case "pause":
-		query = `UPDATE journey_preparations SET status='paused', lease=NULL
+		query = `UPDATE journey_preparations SET status='paused', lease=NULL,
+ available_at=CASE WHEN status='working' THEN now() ELSE available_at END
  WHERE project_id=$1 AND version=$2 AND status IN ('queued','working')`
 	case "resume":
-		query = `UPDATE journey_preparations SET status='queued',problem='',attempts=0,available_at=now()
+		query = `UPDATE journey_preparations SET status='queued',problem='',attempts=0,
+ repository_waits=CASE WHEN status='failed' THEN 0 ELSE repository_waits END,available_at=GREATEST(now(),available_at)
  WHERE project_id=$1 AND version=$2 AND status IN ('paused','failed')`
 	default:
 		return ErrInvalid
@@ -252,7 +255,7 @@ func (s *Store) CheckpointPreparation(ctx context.Context, job *PreparationJob, 
 		return ErrInvalid
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE journey_preparations SET results=results || jsonb_build_array($4::jsonb),
- current_name='',activity='',attempts=1,available_at=now()+interval '15 minutes'
+ current_name='',activity='',attempts=1,repository_waits=0,available_at=now()+interval '15 minutes'
  WHERE project_id=$1 AND version=$2 AND lease=$3 AND jsonb_array_length(results)=$5
  AND status='working' AND available_at>now()`, job.ProjectID, job.Version, job.Lease, result, n)
 	if err != nil {
@@ -262,6 +265,26 @@ func (s *Store) CheckpointPreparation(ctx context.Context, job *PreparationJob, 
 		return ErrConflict
 	}
 	job.Results = append(job.Results, result)
+	return nil
+}
+
+// DeferPreparation releases this worker to take another project. Two
+// consecutive provider waits without completing a journey require a
+// manual retry. An expired lease cannot reschedule a replacement job.
+func (s *Store) DeferPreparation(ctx context.Context, job PreparationJob, reset time.Time) error {
+	tag, err := s.db.Exec(ctx, `UPDATE journey_preparations SET
+ status=CASE WHEN repository_waits<2 THEN 'queued' ELSE 'failed' END,
+ problem=CASE WHEN repository_waits<2 THEN '' ELSE 'The repository request limit was reached repeatedly. Resume setup after the limit resets.' END,
+ lease=NULL,attempts=0,repository_waits=repository_waits+1,activity='',
+ available_at=GREATEST(now(),$4::timestamptz)+interval '2 seconds'
+ WHERE project_id=$1 AND version=$2 AND lease=$3 AND status='working' AND available_at>now()`,
+		job.ProjectID, job.Version, job.Lease, reset)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
 	return nil
 }
 

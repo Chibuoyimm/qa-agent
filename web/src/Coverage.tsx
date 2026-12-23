@@ -75,13 +75,13 @@ export default function Coverage({ token, project, revision, discovered, selecte
       <nav className="coverage-views" aria-label="Coverage views">
         <a href={'#/coverage?project=' + project.id} aria-current={!discovered ? 'page' : undefined}>Tracked journeys</a>
         <a href={discoveryURL(project.id)} aria-current={discovered ? 'page' : undefined}>
-          {discovery.pending && !discovered ? <LoaderCircle className="spin" size={16} aria-label="Scanning" /> : <GitBranch size={16} aria-hidden="true" />}
+          {discovery.pending && !discovered && !discovery.scan?.setup?.resume_at ? <LoaderCircle className="spin" size={16} aria-label="Scanning" /> : <GitBranch size={16} aria-hidden="true" />}
           Discovered
           {discovery.scan?.status === 'ready' && <span className="discovered-total">{(discovery.scan.ready_count ?? 0) + (discovery.scan.setup_count ?? 0)}</span>}
         </a>
       </nav>
       {!discovered && (discovery.pending || discovery.scan?.setup) && <p role="status" className="discovery-progress">
-        {discovery.scan?.setup ? `${preparationTitle[discovery.scan.setup.status]} · ${discovery.scan.setup.finished} of ${discovery.scan.setup.total} reviewed` :
+        {discovery.scan?.setup ? `${preparationTitle(discovery.scan.setup)} · ${discovery.scan.setup.finished} of ${discovery.scan.setup.total} reviewed` :
           discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>{discovery.pending ? 'View progress' : 'View setup'}</a>
       </p>}
       {error && (

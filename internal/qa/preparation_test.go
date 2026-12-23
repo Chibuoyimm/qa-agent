@@ -3,6 +3,7 @@ package qa_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Chibuoyimm/qa-agent/internal/qa"
 )
@@ -327,4 +328,113 @@ func TestDiscoveryPreparation(t *testing.T) {
 	if err = store.AuthorizePreparation(ctx, auto, "no"); !errors.Is(err, qa.ErrConflict) {
 		t.Fatal("opted out", err)
 	}
+}
+
+func TestPreparationWaitsForRepository(t *testing.T) {
+	ctx := t.Context()
+	store, db := testStore(t)
+	queue := func(name string) qa.JourneyScan {
+		t.Helper()
+		project, err := store.CreateProject(ctx, qa.ProjectInput{Name: name, BaseURL: "http://localhost:4174"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := qa.JourneyDiscoverySettings{Provider: "openai", CredentialMode: "managed", Model: "fixture", PrepareSetup: true}
+		if err := store.SetJourneyDiscovery(ctx, project.ID, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		scan, ok, err := store.ClaimJourneyScan(ctx)
+		if err != nil || !ok || scan.ProjectID != project.ID {
+			t.Fatal("claim", err)
+		}
+		plan := qa.Proposal{WholeApp: &qa.WholeAppPlan{NeedsSetup: []qa.SetupJourney{{Name: "Order"}, {Name: "Cancel"}}}}
+		if err := store.FinishJourneyScan(ctx, scan, &plan, ""); err != nil {
+			t.Fatal(err)
+		}
+		return scan
+	}
+	first := queue("Shop")
+	claim := func(id string) qa.PreparationJob {
+		t.Helper()
+		job, found, err := store.ClaimPreparation(ctx)
+		if err != nil || found != (id != "") || job.ProjectID != id {
+			t.Fatal("wrong job", found, job.ProjectID, err)
+		}
+		return job
+	}
+	check := func(status string) *qa.PreparationProgress {
+		t.Helper()
+		scan, err := store.JourneyDiscovery(ctx, first.ProjectID, true)
+		if err != nil || scan.Setup == nil || scan.Setup.Status != status || scan.Setup.Finished != 1 {
+			t.Fatal("unexpected progress", scan.Setup, err)
+		}
+		return scan.Setup
+	}
+	command := func(action string) {
+		t.Helper()
+		if err := store.ControlPreparation(ctx, first.ProjectID, qa.PreparationCommand{Version: first.Version, Action: action}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := func() {
+		t.Helper()
+		if _, err := db.Exec(ctx, "UPDATE journey_preparations SET available_at=now() WHERE project_id=$1", first.ProjectID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := claim(first.ProjectID)
+	firstResult := qa.PreparationResult{Status: "blocked", Missing: []string{"An account"}}
+	if err := store.CheckpointPreparation(ctx, &job, firstResult); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(time.Hour)
+	if err := store.DeferPreparation(ctx, job, reset); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeferPreparation(ctx, job, reset); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("stale lease rescheduled", err)
+	}
+	if err := store.AuthorizePreparation(ctx, job, "Cancel"); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("kept working during a rate limit", err)
+	}
+	second := queue("Books")
+	other := claim(second.ProjectID)
+	if err := store.ReleasePreparation(ctx, other, "Other project paused"); err != nil {
+		t.Fatal(err)
+	}
+	claim("")
+	command("pause")
+	if check("paused").ResumeAt != nil {
+		t.Fatal("paused work should not show an automatic retry")
+	}
+	command("resume")
+	if next := check("queued").ResumeAt; next == nil || next.Before(reset) {
+		t.Fatal("lost provider reset time")
+	}
+	claim("")
+	for i := 0; i < 2; i++ {
+		due()
+		job = claim(first.ProjectID)
+		if len(job.Results) != 1 || job.Results[0].Missing[0] != "An account" {
+			t.Fatal("lost completed work")
+		}
+		if err := store.DeferPreparation(ctx, job, reset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if check("failed").Problem == "" {
+		t.Fatal("repeated limit needs an explanation")
+	}
+	claim("")
+	command("resume")
+	claim("")
+	due()
+	job = claim(first.ProjectID)
+	if err := store.CheckpointPreparation(ctx, &job, firstResult); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PublishPreparation(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	claim("")
 }

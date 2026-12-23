@@ -46,7 +46,7 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
         if (abort.signal.aborted) return
         setScan(next)
         setError('')
-        if (active(next)) timer = setTimeout(() => void load(next), next.setup ? 5000 : 3000)
+        if (active(next)) timer = setTimeout(() => void load(next), next.setup?.resume_at ? 20000 : next.setup ? 5000 : 3000)
       } catch (err) {
         if (!abort.signal.aborted) {
           setError(errorText(err))
@@ -188,7 +188,7 @@ export function DiscoverySettings({ token, project, state, compact = false }: {
           {scan?.completed_at && ' · Last scan ' + formatDate(scan.completed_at)}</p>}
         {scan?.settings?.prepare_setup && <p className="discovery-model">Automatic setup is on</p>}
         {scan?.setup ? <p role="status" className="discovery-progress">
-          {preparationTitle[scan.setup.status]} · {scan.setup.finished} of {scan.setup.total} reviewed
+          {preparationTitle(scan.setup)} · {scan.setup.finished} of {scan.setup.total} reviewed
         </p> : pending && <p role="status" className="discovery-progress">{scan?.progress || 'Queued for discovery…'}</p>}
         {scan?.status === 'waiting' && <p role="status">Ready for your first repository.</p>}
       </div>

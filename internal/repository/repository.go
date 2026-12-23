@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +25,38 @@ var (
 	ErrTimeout          = errors.New("repository import timed out")
 	ErrBusy             = errors.New("repository importer busy")
 )
+
+// A background job may release its lease only when the provider gives
+// a usable reset time. Keep the normal ErrRateLimit match for other callers.
+type RateLimitError struct {
+	RetryAt time.Time
+}
+
+func (e *RateLimitError) Error() string { return ErrRateLimit.Error() }
+func (e *RateLimitError) Unwrap() error { return ErrRateLimit }
+
+func rateLimitError(header http.Header, now time.Time) error {
+	var until time.Time
+	if raw := header.Get("Retry-After"); raw != "" {
+		if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+			until = now.Add(time.Duration(seconds) * time.Second)
+		} else if until, err = http.ParseTime(raw); err != nil {
+			return ErrRateLimit
+		}
+	}
+	// Do not shorten a server-directed wait when both headers are set.
+	if header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			if at := time.Unix(reset, 0); at.After(until) {
+				until = at
+			}
+		}
+	}
+	if !until.After(now) || until.Sub(now) > 24*time.Hour {
+		return ErrRateLimit
+	}
+	return &RateLimitError{RetryAt: until.UTC()}
+}
 
 const (
 	maxFiles         = 20
@@ -354,7 +387,7 @@ func (c *Client) read(ctx context.Context, endpoint, token, accept string, limit
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") {
-		return nil, ErrRateLimit
+		return nil, rateLimitError(resp.Header, time.Now())
 	}
 	if req.URL.Host == "dev.azure.com" && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 203 || resp.StatusCode == 302 || resp.StatusCode == 303) {
 		return nil, ErrAccess

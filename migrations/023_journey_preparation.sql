@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS journey_preparations (
 ALTER TABLE journey_preparations ADD COLUMN IF NOT EXISTS selected_items text[];
 ALTER TABLE journey_preparations ADD COLUMN IF NOT EXISTS activity text NOT NULL DEFAULT '';
 ALTER TABLE journey_preparations ADD COLUMN IF NOT EXISTS activity_started_at timestamptz;
+ALTER TABLE journey_preparations ADD COLUMN IF NOT EXISTS repository_waits int NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS journey_preparations_pending ON journey_preparations(available_at)
     WHERE status IN ('queued','working');
 

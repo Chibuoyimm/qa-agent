@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference, validateScenario } from './api.ts'
 import type { CoverageData, JourneyDiscovery, Run, Scenario, ScreenIssue, SourceSurvey, Step } from './api.ts'
-import { discoveryItems, isTracked, preparationActivity } from './journeyDiscovery.ts'
+import { discoveryItems, isTracked, preparationActivity, preparationTitle } from './journeyDiscovery.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
 import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, recheckCoverage, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
 
@@ -13,6 +13,8 @@ test('preparation explains long requests and stops reporting elapsed time while 
   assert.equal(preparationActivity({...current,activity_seconds:59}), 'Reviewing steps')
   assert.equal(preparationActivity({...current,activity_seconds:129}), 'Reviewing steps · 2 min elapsed')
   assert.equal(preparationActivity({...current,status:'paused',activity_seconds:185}), '')
+  assert.equal(preparationTitle({...current,status:'queued',resume_at:'2026-12-23T12:00:00Z'}), 'Waiting for repository access')
+  assert.equal(preparationTitle({...current,status:'queued'}), 'Setup queued')
 })
 
 test('recheck previews put flagged steps first and show gaps even on identical visits', () => {

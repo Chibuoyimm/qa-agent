@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -246,6 +248,38 @@ func TestGitHubRateLimitIsDistinctFromAccessFailure(t *testing.T) {
 		_, err := client.SurveyInventory(t.Context(), Input{Provider: "github", Repository: "shop/ui", Ref: "main", Role: "frontend"}, "")
 		if !errors.Is(err, ErrUpstream) || errors.Is(err, ErrRateLimit) != (status != http.StatusNotFound) {
 			t.Errorf("unexpected result for %d: %v", status, err)
+		}
+	}
+}
+
+func TestRepositoryRetryTime(t *testing.T) {
+	now := time.Date(2026, 12, 23, 11, 30, 0, 0, time.UTC)
+	later := now.Add(90 * time.Second)
+	reset := strconv.FormatInt(later.Unix(), 10)
+	for _, tc := range []struct {
+		delay, remaining, reset string
+		want                    time.Duration
+	}{
+		{"", "0", reset, 90 * time.Second},
+		{"10", "0", reset, 90 * time.Second},
+		{"100", "0", reset, 100 * time.Second},
+		{"15", "4", reset, 15 * time.Second},
+		{later.Format(http.TimeFormat), "", "", 90 * time.Second},
+		{"", "0", "1000", 0},
+		{"", "4", reset, 0},
+		{"bad", "0", reset, 0},
+		{"2400000000", "", "", 0},
+		{"", "0", "not a date", 0},
+	} {
+		header := http.Header{}
+		header.Set("Retry-After", tc.delay)
+		header.Set("X-RateLimit-Remaining", tc.remaining)
+		header.Set("X-RateLimit-Reset", tc.reset)
+		err := rateLimitError(header, now)
+		var limit *RateLimitError
+		if !errors.Is(err, ErrRateLimit) || !errors.Is(err, ErrUpstream) ||
+			errors.As(err, &limit) != (tc.want != 0) || limit != nil && limit.RetryAt.Sub(now) != tc.want {
+			t.Errorf("wrong wait for %+v: %#v", tc, err)
 		}
 	}
 }
