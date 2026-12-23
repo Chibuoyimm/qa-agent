@@ -701,8 +701,22 @@ async function verifyDiscoveredJourneys() {
   await checkLayout('discovered-updated');
   const prepare = library.getByRole('region',{name:'Journey preparation'});
   const beforeSetup = await read('tasks');
+  // Drop the reply after the server has queued the job. The page must
+  // recover using status reads without issuing a second paid request.
+  let starts = 0;
+  const preparationRoute = root+'/journey-discovery/prepare';
+  await page.route(preparationRoute, async route=>{
+    starts++;
+    assert.equal(route.request().postDataJSON().action,'start');
+    const accepted = await route.fetch();
+    assert.ok(accepted.ok());
+    await route.abort('connectionreset');
+  });
   await prepare.getByRole('button',{name:'Prepare missing setup'}).click();
   await prepare.getByRole('button',{name:'1 newly ready'}).click({timeout:25000});
+  await page.unroute(preparationRoute);
+  assert.equal(starts,1);
+  assert.equal(await library.getByRole('alert').count(),0);
   assert.equal(await library.getByRole('article').count(),1);
   await gap.getByText('Cancel a guest order',{exact:true}).click();
   await gap.getByText('Place a fresh guest order and cancel it from its receipt.').waitFor();

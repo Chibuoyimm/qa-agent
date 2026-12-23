@@ -216,7 +216,9 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
         <input aria-label="Search discovered journeys" placeholder="Search journeys" type="search" value={search} onChange={e => setSearch(e.target.value)} />
       </div>
     </div>}
-    {(problem || error) && <p role="alert" className="discovery-error">{problem || error}</p>}
+    {(problem || error) && <p role="alert" className="discovery-error">{problem || error}{' '}
+      <button type="button" className="link-button" disabled={saving || !!busy} onClick={() => { setProblem(''); refresh() }}>Refresh</button>
+    </p>}
     <div role="status" className="visually-hidden">{notice || visible.length + ' journeys shown'}</div>
     {!items.length ? <p>No journeys were identified in these files. Check repository access and the selected revisions.</p> :
     !visible.length && <p>No matching journeys. <button className="link-button" onClick={() => { setFilter('All'); setResult(undefined); setSearch('') }}>

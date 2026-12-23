@@ -15,6 +15,7 @@ function active(scan?: JourneyDiscovery) {
 export function useJourneyDiscovery(token: string, project: string, revision: number, summary: boolean) {
   const [scan, setScan] = useState<JourneyDiscovery>()
   const [error, setError] = useState('')
+  const [changeError, setChangeError] = useState('')
   const [saving, setSaving] = useState(false)
   const [reload, setReload] = useState(0)
   const changing = useRef<AbortController | null>(null)
@@ -22,6 +23,8 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
   const path = '/api/projects/' + project + '/journey-discovery'
   const query = summary ? '?summary=1' : ''
   const pending = active(scan)
+
+  useEffect(() => setChangeError(''), [scan?.version, scan?.status, scan?.setup?.status])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -56,10 +59,12 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
     }
     void load()
     window.addEventListener('focus', refresh)
+    window.addEventListener('online', refresh)
     return () => {
       abort.abort()
       clearTimeout(timer)
       window.removeEventListener('focus', refresh)
+      window.removeEventListener('online', refresh)
     }
   }, [token, path, query, summary, revision, reload])
   useEffect(() => () => changing.current?.abort(), [])
@@ -71,6 +76,7 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
     reading.current?.abort()
     setSaving(true)
     setError('')
+    setChangeError('')
     try {
       const rescan = change === 'rescan'
       const prepare = change === 'start' || change === 'retry_failed' || change === 'retry_one' || change === 'pause' || change === 'resume'
@@ -81,21 +87,31 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
       })
       if (abort.signal.aborted) return false
       setScan(next)
-      setReload(value => value + 1)
       return true
     } catch (err) {
-      if (!abort.signal.aborted) {
-        if (err instanceof ApiError && err.status === 409) setReload(value => value + 1)
-        else setError(errorText(err))
+      if (!abort.signal.aborted && !(err instanceof ApiError && err.status === 409)) {
+        setChangeError(err instanceof ApiError && err.status === 0
+          ? 'We couldn’t confirm the change. Check the current status before trying again.'
+          : errorText(err))
       }
       return false
     } finally {
       changing.current = null
-      if (!abort.signal.aborted) setSaving(false)
+      if (!abort.signal.aborted) {
+        setSaving(false)
+        // A lost reply can hide an accepted command. Restart status reads
+        // even on failure, without repeating the command.
+        setReload(value => value + 1)
+      }
     }
   }
 
-  return { scan, error, saving, pending, update, refresh: () => setReload(value => value + 1) }
+  function refresh() {
+    setChangeError('')
+    setReload(value => value + 1)
+  }
+
+  return { scan, error: error || changeError, saving, pending, update, refresh }
 }
 
 type DiscoveryState = ReturnType<typeof useJourneyDiscovery>
