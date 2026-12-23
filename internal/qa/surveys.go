@@ -46,9 +46,15 @@ func (s *Store) ProjectSources(ctx context.Context, projectID string) ([]Project
 	 )
  SELECT roots.*,COALESCE(r.survey->>'commit_sha',''),r.surveyed_at,COALESCE(r.survey->>'status','')
  FROM roots LEFT JOIN LATERAL (
- SELECT s.survey,s.surveyed_at FROM repository_surveys s JOIN testing_tasks t ON t.id=s.task_id
+ (SELECT s.survey,s.surveyed_at FROM repository_surveys s JOIN testing_tasks t ON t.id=s.task_id
  WHERE t.project_id=$1 AND s.source_id=roots.id AND s.survey->>'ref'=roots.ref AND s.surveyed_at IS NOT NULL
- AND s.survey->>'status'<>'scanning' ORDER BY s.surveyed_at DESC LIMIT 1
+ AND s.survey->>'status'<>'scanning' ORDER BY s.surveyed_at DESC LIMIT 1)
+ UNION ALL
+ SELECT src,d.completed_at FROM project_journey_discovery d
+ CROSS JOIN LATERAL jsonb_array_elements(d.proposal #> '{whole_app,sources}') src
+ WHERE d.project_id=$1 AND d.completed_at IS NOT NULL AND src->>'source_id'=roots.id
+ AND src->>'ref'=roots.ref AND src->>'role'=roots.role
+ ORDER BY surveyed_at DESC LIMIT 1
  ) r ON true ORDER BY 2,3`, projectID)
 	if err != nil {
 		return nil, err
@@ -159,6 +165,8 @@ type SetupJourney struct {
 }
 
 type WholeAppPlan struct {
+	Individual      bool     `json:"individual,omitempty"`
+	SharedQuestions []string `json:"shared_questions,omitempty"`
 	// Reused checks precede newly generated checks in both scenarios and coverage.
 	ReusedChecks int `json:"reused_checks,omitempty"`
 	// Kept drafts follow the newly generated checks. They have never been approved.

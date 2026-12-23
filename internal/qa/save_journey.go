@@ -24,6 +24,11 @@ type JourneyPlan struct {
 	SourceRefs      []string `json:"source_refs,omitempty"`
 }
 
+func (plan JourneyPlan) sameJourney(other JourneyPlan) bool {
+	return plan.ExpectedOutcome == other.ExpectedOutcome && slices.Equal(plan.MissingSetup, other.MissingSetup) &&
+		(ScenarioInput{Steps: plan.Steps}).SameSteps(ScenarioInput{Steps: other.Steps})
+}
+
 func (s *Store) SavedJourneyPlan(ctx context.Context, project, journey string) (*JourneyPlan, error) {
 	var plan *JourneyPlan
 	err := s.db.QueryRow(ctx, `SELECT saved_plan FROM journeys WHERE project_id=$1 AND id=$2`, project, journey).Scan(&plan)
@@ -252,27 +257,13 @@ func (s *Store) SavePlanJourney(ctx context.Context, project, task string, in Sa
 		}
 	}
 	selected := matches[0]
-	planJSON, err := json.Marshal(selected.plan)
-	if err != nil {
-		return result, err
-	}
-	id, err := newID()
-	if err != nil {
-		return result, err
-	}
 	name := selected.Name
 	if strings.EqualFold(name, parentName) {
 		name += " (saved journey)"
 	}
-	var existingPlan JourneyPlan
-	err = tx.QueryRow(ctx, `INSERT INTO journeys(id,project_id,name,saved_plan) VALUES($1,$2,$3,$4)
-   ON CONFLICT(project_id,lower(name)) DO UPDATE SET saved_plan=COALESCE(journeys.saved_plan,excluded.saved_plan)
-   RETURNING id,saved_plan`, id, project, name, planJSON).Scan(&id, &existingPlan)
+	id, err := saveJourneyCandidate(ctx, tx, project, name, selected)
 	if err != nil {
 		return result, err
-	}
-	if existingPlan.TurnID != src.ID || existingPlan.Item != selected.Item {
-		return result, ErrJourneyNameTaken
 	}
 	reply := fmt.Sprintf("Saved “%s” as a separate journey in Coverage.", name)
 	turn, err := scanChatTurn(tx.QueryRow(ctx, `INSERT INTO chat_turns(id,project_id,task_id,fingerprint,prompt,status,reply,saved_journey_id)
@@ -284,4 +275,28 @@ func (s *Store) SavePlanJourney(ctx context.Context, project, task string, in Sa
 		return result, err
 	}
 	return SaveJourneyResult{Turn: &turn}, nil
+}
+
+func saveJourneyCandidate(ctx context.Context, tx pgx.Tx, project, name string, selected journeyCandidate) (string, error) {
+	planJSON, err := json.Marshal(selected.plan)
+	if err != nil {
+		return "", err
+	}
+	id, err := newID()
+	if err != nil {
+		return "", err
+	}
+	var existingPlan JourneyPlan
+	err = tx.QueryRow(ctx, `INSERT INTO journeys(id,project_id,name,saved_plan) VALUES($1,$2,$3,$4)
+   ON CONFLICT(project_id,lower(name)) DO UPDATE SET saved_plan=COALESCE(journeys.saved_plan,excluded.saved_plan)
+   RETURNING id,saved_plan`, id, project, name, planJSON).Scan(&id, &existingPlan)
+	if err != nil {
+		return "", err
+	}
+	// An item opened on its own and the same item in the full plan have
+	// different turn IDs. Keep the original provenance if the content matches.
+	if !existingPlan.sameJourney(selected.plan) {
+		return "", ErrJourneyNameTaken
+	}
+	return id, nil
 }
