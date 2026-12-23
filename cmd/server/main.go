@@ -104,6 +104,7 @@ func run(logger *slog.Logger) error {
 	var workers sync.WaitGroup
 	workers.Go(func() { api.RunAutomaticScreenReviews(ctx) })
 	workers.Go(func() { api.RunJourneyDiscovery(ctx) })
+	workers.Go(func() { api.RunJourneyPreparation(ctx) })
 	defer func() {
 		stop()
 		workers.Wait()

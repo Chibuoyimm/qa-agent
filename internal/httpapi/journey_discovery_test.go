@@ -116,6 +116,26 @@ func checkJourneyDiscovery(t *testing.T, base, project, sha string, fixture *dis
 		t.Fatal("did not refresh just the changed repository", updated.Status, updated.Progress)
 	}
 	request("POST", endpoint+"/review", "operator", map[string]string{"version": scan.Version, "item": "ready:0"}, 409, nil)
+	start := map[string]string{"version": updated.Version, "action": "start"}
+	request("POST", endpoint+"/prepare", "worker", start, 401, nil)
+	request("POST", endpoint+"/prepare", "operator", map[string]string{"version": scan.Version, "action": "start"}, 409, nil)
+	request("POST", endpoint+"/prepare", "operator", start, 200, nil)
+	deadline := time.Now().Add(15 * time.Second)
+	prepared := get()
+	for prepared.Setup != nil && time.Now().Before(deadline) && prepared.Setup.Status != "failed" {
+		time.Sleep(70 * time.Millisecond)
+		prepared = get()
+	}
+	if prepared.Setup != nil || prepared.Version == updated.Version || prepared.Proposal == nil || len(prepared.Proposal.Scenarios) != 3 {
+		t.Fatalf("did not finish setup %+v, %v", prepared.Setup, prepared.Progress)
+	}
+	whole := prepared.Proposal.WholeApp
+	check := prepared.Proposal.Scenarios[2]
+	if whole.Preparation == nil || len(whole.Preparation.Items) != 1 || whole.Preparation.Items[0].Status != "ready" ||
+		len(whole.NeedsSetup) != 0 || check.Approved || len(check.Steps) != 5 || check.Steps[3].TestID != "cancel" {
+		t.Fatal("did not apply review feedback or preserve the approval boundary")
+	}
+	request("POST", endpoint+"/review", "operator", map[string]string{"version": updated.Version, "item": "setup:0"}, 409, nil)
 	request("POST", "/repository-sources/"+sources[0].SourceID+"/revision", "operator", map[string]string{"previous_ref": "main", "ref": "release"}, 200, nil)
 	if queued := get(); queued.Status != "queued" || queued.Version == updated.Version || queued.Proposal != nil {
 		t.Fatal("new ref did not retire old suggestions")

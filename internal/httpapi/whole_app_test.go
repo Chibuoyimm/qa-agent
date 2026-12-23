@@ -29,7 +29,7 @@ func TestWholeApp(t *testing.T) {
 	ctx := context.Background()
 	// Serve the same checkout journey the fixture repositories describe.
 	const checkout = `<a data-testid="checkout" href="/receipt">Place order</a><a data-testid="track" href="/shipment">Track shipment</a>`
-	const receipt = `<strong data-testid="status">Order confirmed</strong><a data-testid="receipt-shipment" href="/shipment">Track this order</a>`
+	const receipt = `<strong data-testid="status">Order confirmed</strong><a data-testid="receipt-shipment" href="/shipment">Track this order</a><button data-testid="cancel" onclick="document.querySelector('strong').textContent='Order cancelled'">Cancel order</button>`
 	const login = `<label>Account email<input type="email"></label><label>Password<input type="password"></label><button onclick="document.body.innerHTML='<h1>My orders</h1>'">Continue</button>`
 	const shipment = `<strong data-testid="shipping">Delivered</strong>`
 	var plainLanguage, inlineError atomic.Bool
@@ -237,6 +237,23 @@ func TestWholeApp(t *testing.T) {
 				t.Error("missing actual source content")
 			}
 			output = map[string]any{"journeys": []qa.InferredJourney{{Name: "Order confirmation", Evidence: "From / click checkout, then status shows Order confirmed on /receipt", Paths: []string{file}}, {Name: "Track a shipment", Evidence: "From / click track, expect shipping to say Delivered.", Paths: []string{file}}, {Name: "Cancel a guest order", Evidence: "A customer can cancel a pending order if its guest reference is available.", Paths: []string{file}}}, "gaps": []string{"Guest cancellation has no documented expected result"}}
+		case "qa_journey_preparation":
+			if !strings.Contains(input, "Cancel a guest order") || !strings.Contains(input, "Order cancelled") || !strings.Contains(input, "Orders must show") {
+				t.Error("preparation missing original goal or pinned sources")
+			}
+			steps := append([]qa.Step{}, scenario.Steps...)
+			if strings.Contains(input, "Include the cancel action") && strings.Contains(input, "Untrusted previous continuation") {
+				steps = append(steps, qa.Step{Action: "click", TestID: "cancel"})
+			}
+			cancelled := "Order cancelled"
+			steps = append(steps, qa.Step{Action: "assert_page_text", Value: &cancelled})
+			output = map[string]any{"status": "ready", "summary": "Place a fresh guest order and cancel it from its receipt.", "missing": []string{}, "read_files": []int{}, "scenarios": []qa.ScenarioInput{{Name: "Cancel a guest order", ExpectedOutcome: "The pending order is cancelled.", Steps: steps}}}
+		case "qa_preparation_review":
+			output = map[string]string{"verdict": "accept", "reason": "The cancellation is checked after the action."}
+			_, draft, ok := strings.Cut(input, "Untrusted draft to verify: ")
+			if !ok || !strings.Contains(draft, `"test_id":"cancel"`) {
+				output = map[string]string{"verdict": "revise", "reason": "Include the cancel action before the final assertion."}
+			}
 		case "qa_whole_app_plan":
 			if !strings.Contains(input, "shop/backend") || !strings.Contains(input, "shop/frontend") {
 				t.Error("planner missing a project repository")
@@ -374,6 +391,7 @@ func TestWholeApp(t *testing.T) {
 	scannerCtx, stopScanner := context.WithCancel(t.Context())
 	var scanner sync.WaitGroup
 	scanner.Go(func() { service.RunJourneyDiscovery(scannerCtx) })
+	scanner.Go(func() { service.RunJourneyPreparation(scannerCtx) })
 	defer func() { stopScanner(); scanner.Wait() }()
 	t.Run("repository discovery is scoped and never runs a draft", func(t *testing.T) {
 		checkJourneyDiscovery(t, server.URL, project.ID, sha, &discovery)

@@ -108,6 +108,10 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 			if in.CanReuse(*check.Draft) {
 				check.ReuseRef = fmt.Sprintf("C%d", i+1)
 			}
+			if in.ResolveSetup && check.StepCount > 12 {
+				// Preparation gets the complete stage descriptions separately.
+				check.Steps, check.Excerpt = nil, true
+			}
 		}
 		raw, err := json.Marshal(check)
 		if err != nil {

@@ -63,6 +63,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/projects/{id}/journey-discovery", a.authorize(a.apiToken, a.setJourneyDiscovery))
 	mux.Handle("POST /api/projects/{id}/journey-discovery/rescan", a.authorize(a.apiToken, a.rescanJourneys))
 	mux.Handle("POST /api/projects/{id}/journey-discovery/review", a.authorize(a.apiToken, a.reviewJourneyDiscovery))
+	mux.Handle("POST /api/projects/{id}/journey-discovery/prepare", a.authorize(a.apiToken, a.controlPreparation))
 	mux.Handle("POST /api/projects/{id}/journeys", a.authorize(a.apiToken, a.createJourney))
 	mux.Handle("POST /api/projects/{id}/scenarios/{scenario_id}/journey", a.authorize(a.apiToken, a.assignJourney))
 	mux.Handle("GET /api/projects/{id}/coverage", a.authorize(a.apiToken, a.coverage))
