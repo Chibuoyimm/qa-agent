@@ -255,8 +255,13 @@ func (s ScreenSample) includes(src ScreenSource) bool {
 }
 
 func (s ScreenSample) overlaps(other ScreenSample) bool {
+	// A shared screen can be sampled by a different check on the next
+	// run. Unchanged pixels give context but can never prove a fix.
+	if s.ScreenID != "" && s.ScreenID == other.ScreenID {
+		return true
+	}
 	if s.RunID == other.RunID {
-		return s.ScreenID == other.ScreenID
+		return false
 	}
 	for _, src := range other.Sources {
 		if s.includes(src) {
@@ -304,15 +309,25 @@ func repeatedObservation(a, b ScreenEvidence) bool {
 	if sameScreenIssue(left, right) {
 		return true
 	}
-	if a.ScreenID != b.ScreenID || left.Observation == "" || left.Title == "" {
+	if a.ScreenID == "" || a.ScreenID != b.ScreenID || left.Observation == "" || left.Title == "" {
 		return false
 	}
-	// An identical capture is a stronger anchor than two similar screens.
-	// Allow a different categorization when both the title and detail agree.
-	if wordOverlap(left.Observation, right.Observation) < .7 {
+	overlap := wordOverlap(left.Observation, right.Observation)
+	if overlap < .6 {
 		return false
 	}
 	x, y := quotedUI.FindAllStringSubmatch(left.Observation, -1), quotedUI.FindAllStringSubmatch(right.Observation, -1)
+	// Two descriptions of the same conflict can quote the labels in
+	// opposite order, with sentence punctuation inside the quotes.
+	if len(x) >= 2 && len(y) >= 2 && left.Category == right.Category && wordOverlap(left.Title, right.Title) >= .45 {
+		labels := quotedLabels(x)
+		if len(labels) >= 2 && slices.Equal(labels, quotedLabels(y)) {
+			return true
+		}
+	}
+	if overlap < .7 {
+		return false
+	}
 	if strings.EqualFold(left.Title, right.Title) {
 		// Two similar messages naming different controls can have exactly
 		// the same title. Require at least one shared label when both quote UI.
@@ -330,6 +345,18 @@ func repeatedObservation(a, b ScreenEvidence) bool {
 	}
 	return left.Category == right.Category && wordOverlap(left.Title, right.Title) >= .3 && len(x) > 0 &&
 		slices.EqualFunc(x, y, func(a, b []string) bool { return strings.EqualFold(a[1], b[1]) })
+}
+
+func quotedLabels(matches [][]string) []string {
+	var labels []string
+	for _, match := range matches {
+		label := strings.Join(strings.Fields(strings.ToLower(match[1])), " ")
+		if label = strings.TrimRight(label, ".,"); label != "" {
+			labels = append(labels, label)
+		}
+	}
+	slices.Sort(labels)
+	return slices.Compact(labels)
 }
 
 func (run Run) screenIssueLines() []string {

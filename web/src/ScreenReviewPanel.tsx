@@ -20,7 +20,8 @@ function screenCount(count: number) {
 function ScreenViewer({ token, runID, items, initial, close }: {
   token: string; runID: string; items: Capture[]; initial: Capture; close: () => void
 }) {
-  const [index, setIndex] = useState(() => items.findIndex(item => item.id === initial.id))
+  const [index, setIndex] = useState(() => items.findIndex(item =>
+    item.id === initial.id && (item.runID ?? runID) === (initial.runID ?? runID)))
   const [zoomed, setZoomed] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -45,7 +46,7 @@ function ScreenViewer({ token, runID, items, initial, close }: {
         <button aria-label="Close preview" onClick={close}><X size={18}/></button>
       </div>
     </header>
-    <div key={current.id} className="screen-canvas" data-zoomed={zoomed} tabIndex={zoomed ? 0 : undefined}>
+    <div key={(current.runID ?? runID) + '/' + current.id} className="screen-canvas" data-zoomed={zoomed} tabIndex={zoomed ? 0 : undefined}>
       <ScreenImage token={token} runID={current.runID ?? runID} capture={current} />
     </div>
     <footer aria-live="polite">{current.label && <h3>{current.label}</h3>}{current.sources.map(s => <p key={s.check + '-' + s.step}>
@@ -183,7 +184,7 @@ function TrackedFindings({ run, captures, token, enlarge, onRecheck }: {
             <div className="verification-pair">
               {[before, after].map((items, i) => <div key={i}>
                 <h4>{i ? issue.proof?.[0].run_id === run.id ? 'Verified on this recheck' : 'Verified on an earlier recheck' : 'Earlier evidence'}</h4>
-                {items.map((image, j) => <div key={image.id}>
+                {items.map((image, j) => <div key={(image.runID ?? run.id) + '/' + image.id}>
                   <button className="finding-preview" onClick={() => enlarge(image, items)} aria-label={'View ' + (i ? 'fix' : 'original') + ' · ' + sourceLabel(image)}>
                     <ScreenImage token={token} runID={image.runID ?? run.id} capture={image}/>
                     <span><Expand size={14}/>{sourceLabel(image)}</span>

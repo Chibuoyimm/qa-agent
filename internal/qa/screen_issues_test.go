@@ -133,6 +133,62 @@ func TestScreenIssuesKeepGroupedEvidenceAndMatchOlderWording(t *testing.T) {
 	}
 }
 
+func TestSameCaptureOnDifferentChecksRetainsBothSteps(t *testing.T) {
+	first := issueRun("first", "", "other", "shared")
+	old := ScreenFinding{Screen: 1, Category: "clarity", Priority: "low",
+		Title:       "Verification notice leaves the current step ambiguous",
+		Observation: "The account badge says “Pending,” while “Verify before posting” asks users to open verification to “start a check or see its progress.”"}
+	first.ScreenReviews = []ScreenReview{issueReview(first.ID, "a", []string{"shared"}, old)}
+	second := issueRun("second", "first", "shared", "other")
+	parents := map[string]*Run{"first": first, "second": second}
+	second.ScreenIssues = trackScreenIssues(second, parents)
+	targets := second.ScreenTargets("b", []string{"shared"})
+	if len(targets) != 1 || targets[0].CanVerify {
+		t.Fatalf("same pixels must give context, never proof: %+v", targets)
+	}
+	next := ScreenFinding{Screen: 1, Category: "clarity", Priority: "medium",
+		Title:       "Verification banner leaves the current check status unclear",
+		Observation: "The “Verify before posting” banner says to “start a check or see its progress,” while the account badge says “Pending.” Neither distinguishes an unstarted check from one already submitted."}
+	second.ScreenReviews = []ScreenReview{issueReview(second.ID, "b", []string{"shared"}, next)}
+	got := trackScreenIssues(second, parents)
+	if len(got) != 1 || got[0].Status != "repeated" || got[0].Priority != "medium" || len(got[0].Evidence) != 2 ||
+		got[0].Evidence[0].RunID != second.ID || got[0].Evidence[1].RunID != first.ID {
+		t.Fatalf("expected one issue with both observations: %+v", got)
+	}
+	third := issueRun("third", "second", "updated", "changed")
+	third.ScreenIssues = trackScreenIssues(third, parents)
+	report := issueReview(third.ID, "c", []string{"updated", "changed"})
+	for i := 1; i <= 2; i++ {
+		report.FollowUps = append(report.FollowUps, ScreenFollowUp{IssueID: got[0].ID, Screen: i, Change: "Submission status is now explicit."})
+		third.ScreenReviews = []ScreenReview{report}
+		want := "unverified"
+		if i == 2 {
+			want = "fixed"
+		}
+		if got := trackScreenIssues(third, parents); len(got) != 1 || got[0].Status != want {
+			t.Fatalf("proof for %d steps, want %s: %+v", i, want, got)
+		}
+	}
+
+	// Identical chrome can surround unrelated controls or concerns.
+	for name, change := range map[string]func(*ScreenFinding){
+		"another action": func(f *ScreenFinding) {
+			f.Observation = strings.Replace(f.Observation, "Verify before posting", "Cancel", 1)
+		},
+		"another category": func(f *ScreenFinding) { f.Category = "layout" },
+		"another problem":  func(f *ScreenFinding) { f.Title = "Low contrast text" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := next
+			change(&other)
+			second.ScreenReviews = []ScreenReview{issueReview(second.ID, "b", []string{"shared"}, other)}
+			if got := trackScreenIssues(second, parents); len(got) != 2 {
+				t.Fatalf("merged distinct concerns: %+v", got)
+			}
+		})
+	}
+}
+
 func TestScreenFixRejectsAReturnToOlderEvidence(t *testing.T) {
 	first := issueRun("first", "", "old")
 	first.ScreenReviews = []ScreenReview{issueReview(first.ID, "a", []string{"old"}, missingAction)}
