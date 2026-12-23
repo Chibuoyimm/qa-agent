@@ -76,7 +76,7 @@ type PreparationCommand struct {
 }
 
 func (s *Store) ControlPreparation(ctx context.Context, project string, command PreparationCommand) error {
-	if command.Version == "" || (command.Action == "retry_one") != (command.Item != "") ||
+	if command.Version == "" || (command.Action == "retry_one" || command.Action == "refresh_draft") != (command.Item != "") ||
 		(command.Action == "retry_selected") != (len(command.Items) > 0) || len(command.Items) > 50 {
 		return ErrInvalid
 	}
@@ -89,6 +89,18 @@ func (s *Store) ControlPreparation(ctx context.Context, project string, command 
  FROM project_journey_discovery d JOIN projects p ON p.id=d.project_id
  WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready'
  AND jsonb_array_length(NULLIF(d.proposal #> '{whole_app,needs_setup}','null'::jsonb)) BETWEEN 1 AND 50
+ FOR UPDATE OF d ON CONFLICT(project_id) DO NOTHING`
+	case "refresh_draft":
+		// Only a draft produced by setup on this same deployment is replaceable.
+		// Saved journeys, approved checks and retained drafts have no such receipt.
+		args = append(args, command.Item)
+		query = `INSERT INTO journey_preparations(project_id,version,target,total,selected_items)
+ SELECT d.project_id,d.version,p.base_url,1,ARRAY[$3::text]
+ FROM project_journey_discovery d JOIN projects p ON p.id=d.project_id
+ WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready'
+ AND d.proposal #>> '{whole_app,preparation,target}'=p.base_url
+ AND EXISTS (SELECT FROM jsonb_array_elements(d.proposal #> '{whole_app,preparation,items}') entry
+ WHERE entry->>'status'='ready' AND entry->>'item'=$3 AND entry->>'item' LIKE 'ready:%')
  FOR UPDATE OF d ON CONFLICT(project_id) DO NOTHING`
 	case "retry_failed", "retry_one", "retry_selected":
 		selected := command.Items
@@ -159,7 +171,14 @@ func (s *Store) ClaimPreparation(ctx context.Context) (PreparationJob, bool, err
 	if err != nil {
 		return job, false, err
 	}
-	if plan := job.Plan.WholeApp; plan != nil {
+	if job.RefreshingDraft() {
+		i, _, err := job.Plan.preparedDraft(job.SelectedItems[0], job.Target)
+		if err != nil {
+			return job, true, err
+		}
+		check := job.Plan.Scenarios[i]
+		job.Goals = []SetupJourney{{Name: check.Name, ExpectedOutcome: check.ExpectedOutcome, SourceRefs: job.Plan.WholeApp.Coverage[i]}}
+	} else if plan := job.Plan.WholeApp; plan != nil {
 		for i, goal := range plan.NeedsSetup {
 			if job.SelectedItems != nil && !slices.Contains(job.SelectedItems, fmt.Sprintf("setup:%d", i)) {
 				continue
@@ -196,6 +215,29 @@ func (report *PreparationReport) forGap(index int) *PreparationResult {
 		}
 	}
 	return nil
+}
+
+func (job PreparationJob) RefreshingDraft() bool {
+	return len(job.SelectedItems) == 1 && strings.HasPrefix(job.SelectedItems[0], "ready:")
+}
+
+func (plan *Proposal) preparedDraft(item, target string) (int, *PreparationResult, error) {
+	w := plan.WholeApp
+	if w == nil || w.Preparation == nil || w.Preparation.Target != target || len(w.Coverage) != len(plan.Scenarios) {
+		return 0, nil, ErrInvalid
+	}
+	for i, check := range plan.Scenarios {
+		if i < w.ReusedChecks || i >= len(plan.Scenarios)-w.KeptChecks || check.Approved || item != fmt.Sprintf("ready:%d", i) {
+			continue
+		}
+		for n := range w.Preparation.Items {
+			prior := &w.Preparation.Items[n]
+			if prior.Item == item && prior.Status == "ready" {
+				return i, prior, nil
+			}
+		}
+	}
+	return 0, nil, ErrInvalid
 }
 
 func (job PreparationJob) currentItem() string {
@@ -236,6 +278,9 @@ func (job PreparationJob) ConflictsWithDraft(result PreparationResult) bool {
 		return prior != nil && (strings.EqualFold(prior.Name, check.Name) || prior.SameSteps(*check))
 	}
 	for i := range job.Plan.Scenarios {
+		if job.RefreshingDraft() && job.SelectedItems[0] == fmt.Sprintf("ready:%d", i) {
+			continue
+		}
 		if duplicate(&job.Plan.Scenarios[i]) {
 			return true
 		}
@@ -392,7 +437,7 @@ func (s *Store) PublishPreparation(ctx context.Context, job PreparationJob) erro
 	if plan.WholeApp == nil {
 		return ErrInvalid
 	}
-	if len(job.Answers) > 0 {
+	if len(job.Answers) > 0 && !job.RefreshingDraft() {
 		// A model can link an earlier question only to the exact outcome
 		// already prepared. Keep that choice visible for human review.
 		unanswered := []string{}
@@ -415,21 +460,62 @@ func (s *Store) PublishPreparation(ctx context.Context, job PreparationJob) erro
 		}
 		plan.Questions = unanswered
 	}
-	if selected != nil {
-		if err := report.restoreSkipped(plan.WholeApp, selected); err != nil {
+	if len(selected) == 1 && strings.HasPrefix(selected[0], "ready:") {
+		if changes == nil {
+			changes = make(map[string]string)
+		}
+		if err := plan.refreshDraft(selected[0], report, changes); err != nil {
+			return err
+		}
+	} else {
+		if selected != nil {
+			if err := report.restoreSkipped(plan.WholeApp, selected); err != nil {
+				return err
+			}
+		}
+		changes, err = plan.applyPreparation(report, changes)
+		if err != nil {
 			return err
 		}
 	}
-	updated, err := plan.applyPreparation(report, changes)
-	if err != nil {
-		return err
-	}
 	_, err = tx.Exec(ctx, `UPDATE project_journey_discovery SET version=gen_random_uuid()::text,proposal=$2,
- changes=$3,task_id=NULL,turn_id=NULL,updated_at=now() WHERE project_id=$1`, job.ProjectID, plan, updated)
+ changes=$3,task_id=NULL,turn_id=NULL,updated_at=now() WHERE project_id=$1`, job.ProjectID, plan, changes)
 	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// A fresh draft must cover exactly the same outcome. Keep the existing
+// steps and surface the reason if the replacement would narrow coverage.
+func (plan *Proposal) refreshDraft(item string, report PreparationReport, changes map[string]string) error {
+	i, prior, err := plan.preparedDraft(item, report.Target)
+	if err != nil || len(report.Items) != 1 {
+		return ErrInvalid
+	}
+	next := report.Items[0]
+	w := plan.WholeApp
+	w.Preparation.CompletedAt = report.CompletedAt
+	if next.Status != "ready" {
+		prior.RetryProblem = "Couldn’t prepare a complete replacement. " + next.Summary
+		return nil
+	}
+	old := plan.Scenarios[i]
+	if next.Check == nil || next.Check.Approved || next.Check.Name != old.Name || next.Check.ExpectedOutcome != old.ExpectedOutcome {
+		return ErrInvalid
+	}
+	w.Adapted = slices.DeleteFunc(w.Adapted, func(a AdaptedCheck) bool { return a.Index == i })
+	w.AdjustedAlerts = slices.DeleteFunc(w.AdjustedAlerts, func(index int) bool { return index == i })
+	if next.Adapted != nil {
+		next.Adapted.Index = i
+		w.Adapted = append(w.Adapted, *next.Adapted)
+		next.Adapted = nil
+	}
+	plan.Scenarios[i] = *next.Check
+	next.Item, next.Answered, next.Check = item, prior.Answered, nil
+	*prior = next
+	changes[item] = "changed"
+	return nil
 }
 
 // A selective retry must keep all other assessments, including any

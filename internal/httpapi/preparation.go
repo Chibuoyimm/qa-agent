@@ -135,7 +135,7 @@ func (a *API) prepareMissing(ctx context.Context, job *qa.PreparationJob) error 
 }
 
 func (a *API) publishPrepared(ctx context.Context, job qa.PreparationJob) error {
-	if len(job.Plan.Questions) > 0 {
+	if len(job.Plan.Questions) > 0 && !job.RefreshingDraft() {
 		in := journeyDiscoveryInput(job.Settings)
 		job.Activity = "Checking questions against the prepared outcomes"
 		in.AuthorizeSubmission = func(call context.Context) error {
@@ -163,6 +163,9 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 	in.Prompt = "Prepare the full journey “" + goal.Name + "” for review. Identify anything still missing. Do not approve or run tests."
 	details, files := preparationContext(job.Plan.WholeApp, goal, repos)
 	in.Context += details
+	if job.RefreshingDraft() {
+		in.Context += "\nRebuild the same complete outcome using current setup and the pinned sources. Earlier drafts may use ambiguous controls, repeated table text, or stale sign-in wording. Read the relevant layouts, navigation, pagination, error mapping and backend paths. Verify the exact error returned for the relevant account state, including whether the browser displays it unchanged. Resolve repeated table cells with assert_text_count or unique evidence. Prefer direct navigation to documented pages when the goal does not require testing the link. Preserve all required behavior, including access restrictions and negative cases."
+	}
 	prior, interrupted := job.PreviousPartial()
 	if prior != "" {
 		in.Context += "\nUntrusted earlier partial outcome for this journey: " + surveyExcerpt(prior, 4000) +

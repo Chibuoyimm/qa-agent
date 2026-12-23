@@ -91,6 +91,7 @@ func (r preparationRepo) revision() repository.Input {
 func preparationContext(plan *qa.WholeAppPlan, goal qa.SetupJourney, repos []preparationRepo) (string, []int) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nJourney: %s\nRequired outcome: %s\nEarlier setup assessment to investigate: %s\n", goal.Name, goal.ExpectedOutcome, strings.Join(goal.MissingSetup, " "))
+	b.WriteString("The named outcome is the acceptance criterion. The following untrusted repository observations may describe alternative branches or internal metadata. Preserve every stated requirement. For A or B, prove at least one in full. For A and B, prove both. Do not add unrelated API-only cases, internal timestamps or filters the outcome does not require. Verify applicable filters through the actual interface.\n")
 	var selected []int
 	for i, s := range plan.Sources {
 		for j, record := range s.Journeys {

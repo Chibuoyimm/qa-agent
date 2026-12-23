@@ -323,6 +323,73 @@ func TestDiscoveryPreparation(t *testing.T) {
 		len(w.Adapted) != 1 || w.Adapted[0].Index != 1 || w.AdjustedAlerts[0] != 2 || done.Proposal.Scenarios[2].Name != "Retained" {
 		t.Fatal("retry did not preserve the old draft or the retained checks")
 	}
+	t.Run("refresh one prepared check without rewriting its review", func(t *testing.T) {
+		opened, err := store.OpenJourneyDiscovery(ctx, id, done.Version, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, invalid := range []string{"ready:2", "setup:0", "ready:01"} {
+			if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "refresh_draft", Item: invalid}); !errors.Is(err, qa.ErrConflict) {
+				t.Fatalf("refreshed an ineligible draft %s: %v", invalid, err)
+			}
+		}
+		refresh := func() qa.PreparationJob {
+			t.Helper()
+			if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "refresh_draft", Item: "ready:1"}); err != nil {
+				t.Fatal(err)
+			}
+			job := claim()
+			if !job.RefreshingDraft() || len(job.Goals) != 1 || job.Goals[0].Name != "Pay" || job.Goals[0].SourceRefs[0] != "R1.J1" {
+				t.Fatal("wrong goal for refresh")
+			}
+			return job
+		}
+		attempt := refresh()
+		if err := store.CheckpointPreparation(ctx, &attempt, qa.PreparationResult{Status: "blocked", Summary: "Account unavailable", Missing: []string{"Need a test account"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PublishPreparation(ctx, attempt); err != nil {
+			t.Fatal(err)
+		}
+		done, err = store.JourneyDiscovery(ctx, id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := done.Proposal.WholeApp.Preparation.Items[1]
+		if kept.RetryProblem == "" || kept.Status != "ready" || done.Proposal.Scenarios[1].Name != "Pay" || len(done.Proposal.WholeApp.Adapted) != 1 {
+			t.Fatal("lost the earlier check or hid an incomplete replacement")
+		}
+		retry := refresh()
+		result := qa.PreparationResult{Status: "ready", Check: check("Pay")}
+		if !retry.ConflictsWithDraft(result) {
+			t.Fatal("duplicate of a different check allowed")
+		}
+		result.Check.Steps[1].TestID = "payment-complete"
+		if retry.ConflictsWithDraft(result) {
+			t.Fatal("a draft conflicts with its own name")
+		}
+		if err := store.CheckpointPreparation(ctx, &retry, result); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PublishPreparation(ctx, retry); err != nil {
+			t.Fatal(err)
+		}
+		done, err = store.JourneyDiscovery(ctx, id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := done.Proposal.WholeApp
+		if done.Version == retry.Version || len(done.Proposal.Scenarios) != 3 || done.Proposal.Scenarios[1].Steps[1].TestID != "payment-complete" ||
+			done.Proposal.Scenarios[1].Approved || len(w.Adapted) != 0 || w.AdjustedAlerts[0] != 2 || len(w.NeedsSetup) != 1 ||
+			w.Preparation.Items[0].Check.Name != "Send locally" || w.Preparation.Items[1].RetryProblem != "" || w.Preparation.Items[1].Check != nil ||
+			w.Preparation.Items[2].Item != "ready:0" {
+			t.Fatal("refresh affected unrelated state or published invalid steps")
+		}
+		previous, err := store.ListTaskChat(ctx, id, opened.TaskID, 0)
+		if err != nil || len(previous.Turns) != 1 || previous.Turns[0].Proposal.Scenarios[1].Steps[1].TestID != "done" {
+			t.Fatal("refresh rewrote the earlier review", err)
+		}
+	})
 	control(done.Version, "start")
 	incomplete := claim()
 	if prior, interrupted := incomplete.PreviousPartial(); prior != "Send locally complete" || interrupted {
