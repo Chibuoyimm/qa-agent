@@ -261,6 +261,41 @@ func TestDiscoveryPreparation(t *testing.T) {
 	if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_one"}); !errors.Is(err, qa.ErrInvalid) {
 		t.Fatal("retry requires a specific journey", err)
 	}
+	for _, bad := range []struct {
+		items []string
+		want  error
+	}{
+		{nil, qa.ErrInvalid}, {[]string{"setup:1", "setup:1"}, qa.ErrInvalid},
+		{[]string{"setup:1", "ready:0"}, qa.ErrConflict}, {[]string{"setup:1", "setup:9"}, qa.ErrConflict},
+	} {
+		if err = store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_selected", Items: bad.items}); !errors.Is(err, bad.want) {
+			t.Fatalf("unexpected selection result for %v: %v", bad.items, err)
+		}
+	}
+	batch := qa.PreparationCommand{Version: done.Version, Action: "retry_selected", Items: []string{"setup:1", "setup:0"}}
+	if err = store.ControlPreparation(ctx, id, batch); err != nil {
+		t.Fatal(err)
+	}
+	group := claim()
+	if len(group.Goals) != 2 || group.Goals[0].Name != "Send" || group.Goals[1].Name != "Pay" || group.SelectedItems[0] != "setup:0" {
+		t.Fatal("selection did not follow original journey order")
+	}
+	if err = store.CheckpointPreparation(ctx, &group, part); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.CheckpointPreparation(ctx, &group, qa.PreparationResult{Status: "blocked", Missing: []string{"Test card required"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.PublishPreparation(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.ControlPreparation(ctx, id, batch); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("stale selection retried after publication", err)
+	}
+	done, err = store.JourneyDiscovery(ctx, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_one", Item: "setup:1"}); err != nil {
 		t.Fatal(err)
 	}

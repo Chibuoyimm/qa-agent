@@ -16,7 +16,7 @@ import (
 
 func (a *API) controlPreparation(w http.ResponseWriter, r *http.Request) {
 	var req qa.PreparationCommand
-	if !decodeJSONLimit(w, r, &req, 512) {
+	if !decodeJSONLimit(w, r, &req, 2048) {
 		return
 	}
 	if req.Version == "" || len(r.Header.Values("X-QA-Provider-Key")) > 0 || len(r.Header.Values("X-QA-Anthropic-Workspace")) > 0 {

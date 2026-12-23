@@ -69,13 +69,15 @@ type PreparationJob struct {
 }
 
 type PreparationCommand struct {
-	Version string `json:"version"`
-	Action  string `json:"action"`
-	Item    string `json:"item,omitempty"`
+	Version string   `json:"version"`
+	Action  string   `json:"action"`
+	Item    string   `json:"item,omitempty"`
+	Items   []string `json:"items,omitempty"`
 }
 
 func (s *Store) ControlPreparation(ctx context.Context, project string, command PreparationCommand) error {
-	if command.Version == "" || (command.Action == "retry_one") != (command.Item != "") {
+	if command.Version == "" || (command.Action == "retry_one") != (command.Item != "") ||
+		(command.Action == "retry_selected") != (len(command.Items) > 0) || len(command.Items) > 50 {
 		return ErrInvalid
 	}
 	var query string
@@ -88,16 +90,31 @@ func (s *Store) ControlPreparation(ctx context.Context, project string, command 
  WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready'
  AND jsonb_array_length(NULLIF(d.proposal #> '{whole_app,needs_setup}','null'::jsonb)) BETWEEN 1 AND 50
  FOR UPDATE OF d ON CONFLICT(project_id) DO NOTHING`
-	case "retry_failed", "retry_one":
-		args = append(args, command.Item)
+	case "retry_failed", "retry_one", "retry_selected":
+		selected := command.Items
+		if command.Action == "retry_one" {
+			selected = []string{command.Item}
+		}
+		if command.Action == "retry_failed" {
+			selected = nil
+		}
+		for i, item := range selected {
+			if item == "" || slices.Contains(selected[:i], item) {
+				return ErrInvalid
+			}
+		}
+		// Use scan order regardless of selection order. A stale or ineligible
+		// selection rejects the whole request before starting any work.
+		args = append(args, selected)
 		query = `INSERT INTO journey_preparations(project_id,version,target,total,selected_items)
  SELECT d.project_id,d.version,p.base_url,cardinality(f.items),f.items
  FROM project_journey_discovery d JOIN projects p ON p.id=d.project_id
  CROSS JOIN LATERAL (SELECT array_agg(entry->>'item' ORDER BY ord) AS items
  FROM jsonb_array_elements(d.proposal #> '{whole_app,preparation,items}') WITH ORDINALITY AS report(entry,ord)
- WHERE ($3='' AND entry->>'status'='failed')
-    OR (entry->>'item'=$3 AND entry->>'status' IN ('partial','blocked','failed'))) f
+ WHERE ($3::text[] IS NULL AND entry->>'status'='failed')
+    OR (entry->>'item'=ANY($3) AND entry->>'status' IN ('partial','blocked','failed'))) f
  WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready' AND cardinality(f.items) BETWEEN 1 AND 50
+ AND ($3 IS NULL OR cardinality(f.items)=cardinality($3))
  FOR UPDATE OF d ON CONFLICT(project_id) DO NOTHING`
 	case "pause":
 		query = `UPDATE journey_preparations SET status='paused', lease=NULL,
