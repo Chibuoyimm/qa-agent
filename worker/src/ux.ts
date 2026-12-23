@@ -27,7 +27,7 @@ export function classifyError(message: string, step: number): UXNote | undefined
 const errorRegions = '[role~="alert" i], [aria-live="assertive" i], [data-testid$="-error" i], [id$="-error" i]';
 const invalidFields = '[aria-invalid="true" i], input:invalid, textarea:invalid, select:invalid';
 const reviewActions = new Set<Step['action']>([
-  'click', 'click_with_failure', 'assert_print', 'assert_page_text', 'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_path', 'assert_absent'
+  'click', 'click_with_failure', 'assert_print', 'assert_page_text', 'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_path', 'assert_link_path', 'assert_absent'
 ]);
 const maxNotes = 8;
 

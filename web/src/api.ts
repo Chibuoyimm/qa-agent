@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -235,7 +235,7 @@ export const defaultStep = (action: StepAction): Step => {
     case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
     case 'assert_alert': case 'assert_page_text': return { action, value: '' }
     case 'phase': case 'use_actor': case 'prepare_fixture': case 'cleanup_fixture': return { action, value: '' }
-    case 'assert_path': return { action, path: '/' }
+    case 'assert_path': case 'assert_link_path': return { action, path: '/' }
     case 'capture_id': return { action, path: '/', save_as: '' }
     case 'capture_json': return { action, path: '/', save_as: '', json_pointer: '/id' }
     case 'assert_json_count': return { action, path: '/', json_pointer: '/items', value: '0' }
@@ -477,7 +477,7 @@ function validateJourneyStep(step: Record<string, unknown>): Step {
   return {action,value:step.value}
  }
  if(!safePath(step.path)) throw new Error('Use an approved same-origin path.')
- if(action==='assert_path') {if(Object.keys(step).some(k=>!['action','path'].includes(k))) throw new Error('Path assertions only accept path.');return {action,path:step.path}}
+ if(action==='assert_path'||action==='assert_link_path') {if(Object.keys(step).some(k=>!['action','path'].includes(k))) throw new Error('Path assertions only accept path.');return {action,path:step.path}}
  if(action==='capture_id') {if(Object.keys(step).some(k=>!['action','path','save_as'].includes(k)) || !step.path.endsWith('/') || typeof step.save_as!=='string' || !bindingName.test(step.save_as))throw new Error('Record capture needs a path prefix and a saved name.');return {action,path:step.path,save_as:step.save_as}}
  if(typeof step.json_pointer!=='string'||!step.json_pointer.startsWith('/')||step.json_pointer.length>300||/~(?![01])/.test(step.json_pointer))throw new Error('A valid JSON pointer is required.')
  if (action === 'assert_json_count') {
@@ -548,8 +548,8 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
-    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path'].includes(String(action))) return validateJourneyStep(step)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','assert_link_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path','assert_link_path'].includes(String(action))) return validateJourneyStep(step)
     if (action === 'assert_http_status') {
       if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
           typeof step.value !== 'string' || !supportedStatuses.includes(step.value)) {

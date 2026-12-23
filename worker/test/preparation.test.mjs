@@ -17,6 +17,7 @@ const after = { ...before,action:'assert_revision_unchanged' };
 const count = value => ({ action:'assert_json_count',path:'/mine',json_pointer:'/items',value });
 const save = { action: 'click', test_id:'save' };
 const state = (test_id, value) => ({ action:'assert_control_state', test_id, value });
+const link = path => ({ action:'assert_link_path', path });
 
 test('setup actions accept only one target, exact messages and bounded same-origin requests', () => {
   for (const step of [
@@ -27,6 +28,7 @@ test('setup actions accept only one target, exact messages and bounded same-orig
     fail('../data', 'network'), fail('/data', '200'), fail('https://example.test', 'network'),
     { ...fail('/data', '503'), secret_env: 'QA_TEST_ACCOUNT' },
     state('field', 'other'), { ...state('field', 'disabled'), path:'/' },
+    link('//example.org/'), link('/mine?x=1'), link('/orders/{{unknown}}'), { ...link('/'), test_id: 'extra' },
     { ...state('field', 'checked'), secret_env:'QA_TEST_ACCOUNT' },
     count('-1'),count('1.0'),count('01'),count('100000'),{...count('1'),value_ref:'run_id'}
   ]) assert.throws(() => parseScenario({ id: 'case', steps: [step, text('Done')] }));
@@ -77,9 +79,10 @@ test('visible switches and checkboxes distinguish on and off from enabled and lo
   }
 });
 
-test('browser verifies printing, status, and simulated outages without sending unintended writes', async t => {
-  let writes = 0;
+test('browser verifies printing, links, status, and simulated outages without sending unintended writes', async t => {
+  let writes = 0, recordVisits = 0;
   const app = createServer((req, res) => {
+    if (req.url === '/orders/123') recordVisits++;
     if (req.url === '/mine') {
       res.writeHead(200, {'Content-Type':'application/json'});
       return res.end(JSON.stringify({updated_at:'local-revision-'+writes,items:writes?[{id:'private-id'}]:[],scalar:'text'}));
@@ -93,6 +96,11 @@ test('browser verifies printing, status, and simulated outages without sending u
     res.end(`<button onclick="setTimeout(()=>window.print(),50)">Print</button>
     <button data-testid="save" onclick="save()">Save</button>
     <button data-testid="exit" onclick="leave()">Exit</button>
+    <a href="/orders/123">See order</a>
+    <a href="/orders/456" hidden>Inactive</a>
+    <a href="https://example.org/orders/456">Other app</a>
+    <a href="/orders/456?mode=details">Other query</a>
+    <a href="/orders/456#status">Other fragment</a>
     <p hidden>Hidden response</p><p id="response">Ready</p>
     <script>
       window.print=()=>{document.querySelector('#response').textContent='Unexpected print'};
@@ -121,6 +129,13 @@ test('browser verifies printing, status, and simulated outages without sending u
     browser, { id, base_url }, parseScenario({ id, steps: [{ action: 'navigate', path: '/' }, ...steps] }),
     new Set([base_url]), directory, new AbortController().signal, []
   );
+  const linked = await run('found', {action:'navigate',path:'/orders/123'},
+    {action:'capture_id',path:'/orders/',save_as:'order_id'}, {action:'navigate',path:'/'}, link('/orders/{{order_id}}'));
+  assert.equal(linked.status, 'passed', JSON.stringify(linked.step_results));
+  assert.equal(recordVisits, 1, 'a link assertion should not navigate to the record');
+  const wrongLink = await run('no-link', link('/orders/456'));
+  assert.equal(wrongLink.status, 'failed');
+  assert.match(wrongLink.message, /one visible link/);
   const ok = await run('proof', count('0'),before,print,after, text('Ready'), checkStatus('/record','403'),
     fail('/record','network'), text('Offline'), fail('/record','503'), text('Unavailable'),
     save, text('Saved'),count('1'));

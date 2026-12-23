@@ -81,7 +81,7 @@ func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *test
 					if !strings.Contains(request.Input, "C1.S5") || !strings.Contains(schema, `"read_files"`) || !strings.Contains(schema, `"$defs"`) {
 						t.Fatal("missing setup options or schema")
 					}
-					if !strings.Contains(schema, `"assert_control_state"`) || !strings.Contains(schema, `"switch"`) {
+					if !strings.Contains(schema, `"assert_link_path"`) || !strings.Contains(schema, `"assert_control_state"`) || !strings.Contains(schema, `"switch"`) {
 						t.Fatal("missing control state action or switch locator")
 					}
 					if !strings.Contains(schema, `"properties":{"status":`) || !strings.Contains(schema, `"scenarios":{`) {

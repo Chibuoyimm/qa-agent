@@ -27,6 +27,7 @@ func TestPreparationSteps(t *testing.T) {
 	message, unavailable, denied, blank := "Try again", "503", "403", ""
 	checked := "checked"
 	valid := []Step{
+		{Action: "assert_link_path", Path: "/orders/{{order_id}}"},
 		{Action: "assert_control_state", TestID: "email", Value: &checked},
 		{Action: "assert_print", TestID: "print"},
 		{Action: "assert_page_text", Value: &message},
@@ -39,6 +40,9 @@ func TestPreparationSteps(t *testing.T) {
 		}
 	}
 	for _, step := range []Step{
+		{Action: "assert_link_path", Path: "//other.test"},
+		{Action: "assert_link_path", Path: "/orders", Value: &message},
+		{Action: "assert_link_path", Path: "/orders", TestID: "link"},
 		{Action: "assert_control_state", TestID: "email", Value: &message},
 		{Action: "assert_control_state", TestID: "email", Value: &checked, Path: "/wrong"},
 		{Action: "assert_control_state", Value: &checked},

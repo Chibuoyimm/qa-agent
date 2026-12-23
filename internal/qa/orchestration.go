@@ -90,9 +90,9 @@ func validateJourneyStep(s Step) error {
 		if s.Action == "assert_json_count" && (s.Value == nil || !arraySize.MatchString(*s.Value)) {
 			return errors.New("a list count requires a fixed whole number from 0 to 99999")
 		}
-	case "assert_path":
+	case "assert_path", "assert_link_path":
 		if !scalarTargetOnly(s) || !safeStepPath(s.Path) || s.Value != nil || s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {
-			return errors.New("assert_path requires only a same-origin path")
+			return errors.New("a page or link assertion requires only a same-origin path")
 		}
 	default:
 		return errors.New("unsupported journey action")

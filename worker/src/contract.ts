@@ -4,7 +4,7 @@ export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox',
 export type ElementLocator = { within_dialog?: string; role?: typeof locatorRoles[number]; name?: string; label?: string };
 
 export type Step = {
-  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged';
+  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged';
   save_as?: string;
   json_pointer?: string;
   value_ref?: string;
@@ -15,7 +15,7 @@ export type Step = {
   secret_env?: string;
 };
 export const browserAssertions = new Set<Step['action']>([
-  'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_path', 'assert_absent'
+  'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_path', 'assert_link_path', 'assert_absent'
 ]);
 export type Scenario = { id: string; steps: Step[]; priorityScreenSteps?: number[] };
 export type Run = { id: string; base_url: string; scenarios: Scenario[] };
@@ -98,11 +98,11 @@ export function parseScenario(candidate: unknown): Scenario {
     throw new Error('Invalid scenario snapshot');
   }
   const steps: Step[] = candidate.steps.map((step) => {
-    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(step.action))) {
+    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'assert_link_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(step.action))) {
       throw new Error('Invalid step snapshot');
     }
     const action = step.action as Step['action'];
-    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path'].includes(action)) return parseJourneyStep(step);
+    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path','assert_link_path'].includes(action)) return parseJourneyStep(step);
     if (action === 'navigate') {
       if (!onlyFields(step, ['action', 'path']) || typeof step.path !== 'string' || step.path.length > 2048 || !step.path.startsWith('/') || step.path.startsWith('//') || /[?#\\]/.test(step.path) || step.path.includes('..') || new URL(step.path, 'http://example.test').origin !== 'http://example.test') throw new Error('Invalid navigation path');
       return { action, path: step.path };
@@ -175,7 +175,7 @@ function parseJourneyStep(step: Record<string, unknown>): Step {
   if (!onlyFields(step,['action','value']) || typeof step.value!=='string' || !step.value.trim() || step.value.length>200 || (action!=='phase'&&!bindingName.test(step.value))) throw new Error('Invalid journey control');
   return {action,value:step.value};
  }
- if (action==='assert_path') {if (!onlyFields(step,['action','path']) || !safeStepPath(step.path)) throw new Error('Invalid asserted path');return {action,path:step.path};}
+ if (action==='assert_path'||action==='assert_link_path') {if (!onlyFields(step,['action','path']) || !safeStepPath(step.path)) throw new Error('Invalid asserted path');return {action,path:step.path};}
  if (action==='capture_id') {
   if (!onlyFields(step,['action','path','save_as']) || !safeStepPath(step.path) || !step.path.endsWith('/') || typeof step.save_as!=='string' || !bindingName.test(step.save_as)) throw new Error('Invalid record capture');
   return {action,path:step.path,save_as:step.save_as};

@@ -311,6 +311,20 @@ export async function executeJourney(
           case 'capture_id':
             await waitPath(page, step, true);
             break;
+          case 'assert_link_path': {
+            const expected = url(step.path!).href;
+            const links = page.getByRole('link').filter({ visible: true });
+            const deadline = Date.now() + TIMEOUT;
+            while (true) {
+              combined.throwIfAborted();
+              const count = await links.evaluateAll((elements, href) =>
+                elements.filter(element => element instanceof HTMLAnchorElement && element.href === href).length, expected);
+              if (count === 1) break;
+              if (Date.now() >= deadline) throw new Failed('Expected one visible link to the approved destination');
+              await page.waitForTimeout(100);
+            }
+            break;
+          }
           case 'assert_path': {
             const failure = actors.get(actor)!.simulatedFailure;
             if (scenario.steps[index - 1]?.action === 'click_with_failure' &&

@@ -46,7 +46,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["navigate", "assert_path"]
+                      "enum": ["navigate", "assert_path", "assert_link_path"]
                     },
                     "path": {
                       "type": "string"
