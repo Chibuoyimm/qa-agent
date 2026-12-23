@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { parseAllowedOrigins, parseClaim, safePart, validateBaseUrl, type Claim, type ScenarioResult } from './contract.js';
-import { loadFixtures } from './fixtures.js';
+import { loadFixtures, RunFixture } from './fixtures.js';
 import { AccessSetupError, discover, parseDiscoveryClaim, type DiscoveryClaim, type DiscoveryResult } from './discover.js';
 import { errorResult, executeScenario } from './execute.js';
 
@@ -164,7 +164,15 @@ async function processDiscovery(claimed: DiscoveryClaim): Promise<void> {
 
 async function main(): Promise<void> {
   console.log(`Worker ${workerId} started`);
+  const accountProfiles = fixtures.filter(p=>p.accounts && allowedOrigins.has(p.origins[0]));
+  let nextCleanup = 0;
   while (!shutdown.signal.aborted) {
+    if (accountProfiles.length && Date.now() >= nextCleanup) {
+      nextCleanup = Date.now() + 60_000;
+      try { await RunFixture.recover(accountProfiles); }
+      catch { console.error('An abandoned test account could not be removed. Check the private worker receipts.'); }
+      if (shutdown.signal.aborted) return;
+    }
     try {
       const claimed = await claim();
       if (claimed) await processRun(claimed);

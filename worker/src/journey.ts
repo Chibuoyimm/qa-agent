@@ -20,6 +20,7 @@ import { alertMessage, stepLocator } from './locator.js';
 import { reviewErrors } from './ux.js';
 import { ReviewScreens } from './screens.js';
 import { RunFixture, type FixtureProfile } from './fixtures.js';
+import { accountRef, validFixtureReferences } from './accounts.js';
 
 const TIMEOUT = 8000;
 class Failed extends Error {
@@ -72,6 +73,12 @@ async function matchesControlState(target: Locator, step: Step): Promise<boolean
   return target.filter({ visible: true }).evaluateAll((matches, { action, expected }) => {
     if (matches.length !== 1) return false;
     const control = matches[0];
+    if (action === 'assert_input_limit') {
+      const text = control instanceof HTMLTextAreaElement ||
+        (control instanceof HTMLInputElement && ['text','email','search','tel','url','password'].includes(control.type));
+      return text && !control.matches(':disabled') && !control.readOnly &&
+        !control.closest('[aria-disabled=true]') && control.maxLength === Number(expected);
+    }
     if (action === 'assert_option_unavailable') {
       if (!(control instanceof HTMLSelectElement) || control.multiple || control.matches(':disabled') ||
           !control.value || control.value === expected || control.getAttribute('aria-busy') === 'true') return false;
@@ -120,7 +127,9 @@ export async function executeJourney(
     fixture: RunFixture | undefined;
   const prepared =
     scenario.steps[0]?.action === 'prepare_fixture'
-      ? profiles.find((p) => p.id === scenario.steps[0].value && p.origins.includes(base.origin))
+      ? profiles.find((p) => p.id === scenario.steps[0].value && p.origins.includes(base.origin) &&
+          (!p.accounts || (run.project_id && p.project_id === run.project_id)) &&
+          validFixtureReferences(p,scenario.steps))
       : undefined;
   const missing = scenario.steps.some(
     (s) => s.secret_env && !secrets[s.secret_env] && !prepared?.secret_refs.includes(s.secret_env)
@@ -131,7 +140,7 @@ export async function executeJourney(
       status: 'blocked',
       message: missing
         ? 'A referenced QA_TEST_ secret is unavailable'
-        : 'The approved test-data profile is unavailable for this origin',
+        : 'The approved test-data profile is unavailable for this project, origin or account selection',
       duration_ms: 0,
       artifacts,
       step_results: []
@@ -164,9 +173,10 @@ export async function executeJourney(
     if (!entry) {
       const dir = join(root, safePart(run.id), safePart(scenario.id), safePart(actor));
       await mkdir(dir, { recursive: true });
-      entry = await openGuardedPage(browser, origins, {
+      entry = await openGuardedPage(browser, prepared?.accounts ? new Set([base.origin]) : origins, {
         viewport: { width: 1280, height: 720 },
-        recordVideo: { dir, size: { width: 1280, height: 720 } }
+        // Keep only masked review frames when staff accounts may be present.
+        recordVideo: prepared?.accounts ? undefined : { dir, size: { width: 1280, height: 720 } }
       });
       actors.set(actor, entry);
     }
@@ -297,11 +307,29 @@ export async function executeJourney(
       } else if (step.action === 'use_actor') {
         actor = step.value!;
       } else if (step.action === 'prepare_fixture') {
-        fixture = new RunFixture(prepared!, run.id, base.origin);
+        fixture = new RunFixture(prepared!, run.id, base.origin, run.project_id);
         Object.assign(secrets, await fixture.prepare(combined));
+        for (const [key, value] of fixture.ids) bindings.set(key, value);
+      } else if (step.action === 'advance_fixture') {
+        await fixture!.advance(step.value!, combined);
+      } else if (step.action==='assert_fixture_count') {
+        const actual=await fixture!.count(step.path!,combined);
+        if (String(actual)!==step.value)
+          throw new Failed(`Expected ${step.value} temporary records, found ${actual}`);
       } else {
-        const page = await pageFor(),
-          target = step.test_id || step.locator ? stepLocator(page, step) : undefined;
+        const page = await pageFor();
+        let row: Locator | undefined;
+        if (step.locator?.within_account) {
+          const email = secrets[accountRef(step.locator.within_account) + '_EMAIL'];
+          if (!prepared?.accounts || !email) throw new Error('Account is unavailable');
+          row = page.getByRole('row').filter({ has: page.getByText(email,{exact:true}).filter({visible:true}) });
+          try {
+            await row.waitFor({state:'visible',timeout:TIMEOUT});
+          } catch {
+            throw new Failed('Expected one visible row for the temporary account');
+          }
+        }
+        let target = step.test_id || step.locator ? stepLocator(page, step, row) : undefined;
         // Keep automatic retries inside the simulated outage through the
         // outcome assertions. Restore normal traffic on deliberate interaction.
         if (['navigate', 'click', 'fill', 'select_option', 'assert_print'].includes(step.action))
@@ -345,6 +373,8 @@ export async function executeJourney(
             break;
           }
           case 'fill':
+            if (prepared?.accounts && step.secret_env?.endsWith('_PASSWORD'))
+              target = target!.and(page.locator('input[type=password i]'));
             await target!.fill(step.secret_env ? secrets[step.secret_env]! : resolve(step.value!), {
               timeout: TIMEOUT
             });
@@ -398,17 +428,21 @@ export async function executeJourney(
           case 'assert_absent':
             try {
               await target!.waitFor({ state: 'hidden', timeout: TIMEOUT });
+              if (row && !(await row.isVisible())) throw new Error('Account row disappeared');
             } catch {
               throw new Failed('A forbidden control remained visible');
             }
             break;
+          case 'assert_input_limit':
           case 'assert_option_unavailable':
           case 'assert_control_state': {
             const deadline = Date.now() + TIMEOUT;
             while (!await matchesControlState(target!, step)) {
               combined.throwIfAborted();
               if (Date.now() >= deadline)
-                throw new Failed(step.action === 'assert_option_unavailable'
+                throw new Failed(step.action === 'assert_input_limit'
+                  ? `Expected an editable field limited to ${step.value} characters`
+                  : step.action === 'assert_option_unavailable'
                   ? 'Expected a loaded select with the specified option unavailable'
                   : `Expected one visible control to be ${step.value}`);
               await page.waitForTimeout(100);
@@ -422,6 +456,51 @@ export async function executeJourney(
               await target!.and(invalid).waitFor({ state: 'visible', timeout: TIMEOUT });
             } catch {
               throw new Failed('The field was not visibly marked invalid');
+            }
+            break;
+          }
+          case 'assert_text_count': {
+            if (page.url() === 'about:blank') throw new Failed('Open the page before counting text');
+            const matches = page.getByText(step.locator!.label!, { exact: true }).filter({ visible: true });
+            const deadline = Date.now() + TIMEOUT;
+            while (true) {
+              combined.throwIfAborted();
+              const count = await matches.count();
+              if (String(count) === step.value) break;
+              if (Date.now() >= deadline)
+                throw new Failed(`Expected ${step.value} visible matches, found ${count}`);
+              await page.waitForTimeout(100);
+            }
+            break;
+          }
+          case 'assert_page_text_absent': {
+            if (page.url() === 'about:blank') throw new Failed('Open the page before checking for absent text');
+            const messages = page.getByText(step.value!, { exact: true }).filter({ visible: true });
+            try {
+              await messages.first().waitFor({ state: 'hidden', timeout: TIMEOUT });
+            } catch {
+              throw new Failed('The excluded text remained visible');
+            }
+            break;
+          }
+          case 'assert_metric': {
+            // Same values often appear under several labels. Never accept a
+            // matching number from a different card or a navigation link.
+            const labels = page.getByText(step.locator!.label!, { exact: true }).filter({ visible: true });
+            const deadline = Date.now() + TIMEOUT;
+            while (true) {
+              combined.throwIfAborted();
+              const matched = await labels.evaluateAll((nodes, expected) => {
+                const pairs = nodes.filter(el => !el.closest('nav, a, button, [role=link], [role=button]') &&
+                  el.nextElementSibling instanceof HTMLElement);
+                if (pairs.length !== 1) return false;
+                const value = pairs[0].nextElementSibling as HTMLElement;
+                return value.getClientRects().length > 0 && getComputedStyle(value).visibility === 'visible' &&
+                  value.innerText.replace(/\s+/g, ' ').trim() === expected;
+              }, step.value!.replace(/\s+/g, ' ').trim());
+              if (matched) break;
+              if (Date.now() >= deadline) throw new Failed('The labeled summary did not show the expected value');
+              await page.waitForTimeout(100);
             }
             break;
           }
@@ -532,7 +611,7 @@ export async function executeJourney(
     const dir = join(root, safePart(run.id), safePart(scenario.id), safePart(name));
     const video = entry.page.video();
     try {
-      if (!entry.page.isClosed()) {
+      if (!entry.page.isClosed() && !prepared?.accounts) {
         const path = join(dir, 'final.png');
         await entry.page.screenshot({ path, timeout: 3000 });
         artifacts.push({

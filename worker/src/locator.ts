@@ -10,8 +10,12 @@ export function alertMessage(page: Page, text: string): Locator {
 }
 
 // Exact matching and Playwright strictness prevent choosing an arbitrary duplicate.
-export function stepLocator(page: Page, step: Pick<Step, 'test_id' | 'locator'>): Locator {
-  const root = step.locator?.within_dialog ? page.getByRole('dialog', {name:step.locator.within_dialog, exact:true}) : page;
+export function stepLocator(page: Page, step: Pick<Step, 'test_id' | 'locator'>, row?: Locator): Locator {
+  if (step.locator?.within_account && !row) throw new Error('Expected an isolated account row');
+  if (step.locator?.within_navigation)
+    return page.getByRole('navigation', {name:step.locator.within_navigation,exact:true})
+      .getByRole('link', {name:step.locator.name!,exact:true});
+  const root = row ?? (step.locator?.within_dialog ? page.getByRole('dialog', {name:step.locator.within_dialog, exact:true}) : page);
   if (step.locator?.label) return root.getByLabel(step.locator.label, { exact: true });
   if (step.locator?.role) return root.getByRole(step.locator.role, { name: step.locator.name!, exact: true });
   return page.getByTestId(step.test_id!);
