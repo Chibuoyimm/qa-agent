@@ -145,6 +145,16 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .plan-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .plan-context bdi { overflow-wrap: anywhere; }
 .plan-context .link-button { font-size: 13px; }
+.plan-account-filter, .plan-excluded {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 14px;
+  margin: 0 0 8px; font-size: 14px; color: var(--secondary);
+}
+.plan-account-filter .link-button, .plan-excluded .link-button {
+  font-size: 14px; text-align: left; white-space: normal; min-height: 30px;
+}
+.plan-excluded summary { width: fit-content; cursor: pointer; }
+.plan-excluded details { min-width: 0; }
+.plan-excluded ul { color: var(--secondary); margin: 5px 0; padding-left: 20px; font-weight: 450; }
 .plan-policy { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; }
 .plan-settings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 12px; padding: 12px; background: var(--canvas); border-radius: 8px; margin-bottom: 12px; }
 .plan-settings label { display: grid; gap: 5px; min-width: 0; color: var(--secondary); font-size: 14px; }

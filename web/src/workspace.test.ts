@@ -521,3 +521,42 @@ test('record revisions cannot supply inputs or cross participants and list count
   assert.throws(()=>validate([{...before,save_as:'rev'},click,after]))
   assert.throws(()=>validate([before,click,{...after,json_pointer:'/other'}]))
 })
+
+test('a temporary user and the expected account state survive plan review and editing', () => {
+  const start: Step = { action:'prepare_fixture',value:'test_accounts' }
+  const end: Step = { action:'cleanup_fixture',value:start.value }
+  const change: Step = { action:'advance_fixture',value:'finish_review' }
+  const count:Step = {action:'assert_fixture_count', path:'/pending_attempts',value:'2'}
+  const limit:Step = {action:'assert_input_limit', locator:{label:'Reason',within_dialog:'Reject'},value:'500'}
+  const row:Step = {action:'assert_visible',locator:{role:'button',name:'Suspend',within_account:'applicant'}}
+  const metric:Step={action:'assert_metric',locator:{label:'Users'},value:'51'}
+  const repeated:Step = {action:'assert_text_count',locator:{label:'Accepted'},value:'50'}
+  const nav:Step = {action:'assert_visible',locator:{role:'link',name:'Users',within_navigation:'Workspace'}}
+  const excluded:Step={action:'assert_page_text_absent',value:'Pending'}
+  const validate = (steps: Step[]) => validateScenario({name:'Identity check',description:'',expected_outcome:'A decision',approved:true,steps})
+  const steps: Step[]=[start,{action:'navigate',path:'/review/{{fixture_attempt}}'},limit,row,change,count,metric,excluded,repeated,nav,end]
+  assert.deepEqual(validate(steps).steps,steps)
+  assert.match(stepLabel(count),/pending attempts.*2/)
+  assert.match(stepLabel(limit),/Reason.*500/)
+  assert.match(stepLabel(row),/row for applicant/)
+  assert.match(stepLabel(change),/finish review/)
+  assert.match(stepLabel(metric),/Users.*51/)
+  assert.match(stepLabel(repeated),/Accepted.*50 times/)
+  assert.match(stepLabel(nav),/Users.*Workspace/)
+  assert.throws(()=>validate([{...repeated,value:'-1'}]))
+  assert.throws(()=>validate([{...nav,locator:{...nav.locator,role:'button'}}]))
+  assert.throws(()=>validate([{...nav,locator:{...nav.locator,within_dialog:'Dialog'}}]))
+  assert.match(stepLabel(excluded),/Pending.*absent/)
+  assert.notEqual(assertionKey([row]), assertionKey([{...row,locator:{...row.locator,within_account:'reviewer'}}]))
+  assert.throws(()=>validate([row]))
+  assert.throws(()=>validate([count]))
+  assert.throws(()=>validate([change,count]))
+  assert.throws(()=>validate([start,change,change,count,end]))
+  assert.throws(()=>validate([start,count,change,end]))
+  assert.throws(()=>validate([start,{...count,path:'/events/user_id'},end]))
+  assert.throws(()=>validate([start,{...count,value:'2.5'},end]))
+  assert.throws(()=>validate([start,{...row,locator:{...row.locator,within_dialog:'Dialog'}},end]))
+  assert.throws(()=>validate([start,{action:'capture_id',path:'/review/',save_as:'fixture_attempt'},count,end]))
+  assert.throws(()=>validate([{...metric,locator:limit.locator}]))
+  assert.throws(()=>validate([{...limit,value:'0'}]))
+})

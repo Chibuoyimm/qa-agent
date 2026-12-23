@@ -62,7 +62,7 @@ export function coverageSummary(groups: ReturnType<typeof coverageGroups>) {
 export const checkCount = (count: number) => `${count} ${count === 1 ? 'check' : 'checks'}`
 export function assertionKey(steps: Step[]) {
  let actor='';const keys:unknown[]=[]
- for(const step of steps){if(step.action==='use_actor')actor=step.value??'';if(step.action.startsWith('assert_'))keys.push([actor,step.action,step.test_id,step.locator?.role,step.locator?.name,step.locator?.label,step.path,step.json_pointer,step.value_ref,step.value??''])}
+ for(const step of steps){if(step.action==='use_actor')actor=step.value??'';if(step.action.startsWith('assert_'))keys.push([actor,step.action,step.test_id,step.locator?.role,step.locator?.name,step.locator?.label,step.locator?.within_dialog,step.locator?.within_account,step.locator?.within_navigation,step.path,step.json_pointer,step.value_ref,step.value??''])}
  return JSON.stringify(keys)
 }
 export function requiresPlanRevision(original: ScenarioInput, draft: ScenarioInput) {
@@ -70,6 +70,8 @@ export function requiresPlanRevision(original: ScenarioInput, draft: ScenarioInp
 }
 export function targetLabel(step: Step) {
   const target = step.locator?.label || (step.locator?.role ? `${step.locator.role} “${step.locator.name}”` : (step.test_id ?? 'control').replaceAll('-', ' ').replaceAll('_', ' '))
+  if (step.locator?.within_navigation) return `${target} in the “${step.locator.within_navigation}” menu`
+  if (step.locator?.within_account) return `${target} in the row for ${step.locator.within_account.replaceAll("_"," ")}`
   return step.locator?.within_dialog ? `${target} in “${step.locator.within_dialog}”` : target
 }
 export function stepLabel(step: Step): string {
@@ -77,16 +79,19 @@ export function stepLabel(step: Step): string {
   switch (step.action) {
     case 'phase': return `Stage: ${step.value}`
     case 'use_actor': return `Continue as ${step.value}`
-    case 'prepare_fixture': return `Prepare fresh test data with ${step.value}`
-    case 'cleanup_fixture': return `Remove this run’s test data with ${step.value}`
+    case 'prepare_fixture': return `Prepare fresh test data with ${step.value?.replace(/_[a-f0-9]{16}$/, "").replaceAll("_", " ")}`
+    case 'advance_fixture': return `Simulate the local event “${step.value?.replaceAll('_',' ')}” for these test accounts`
+    case 'cleanup_fixture': return `Remove this run’s test data with ${step.value?.replace(/_[a-f0-9]{16}$/, "").replaceAll("_", " ")}`
     case 'capture_id': return `Save the new record identifier as ${step.save_as}`
     case 'capture_json': return `Save ${step.json_pointer} as ${step.save_as}`
+    case 'assert_fixture_count': return `Check the temporary account’s ${step.path?.slice(1).replaceAll('_',' ')} total equals ${step.value}`
     case 'assert_json_count': return `Check that ${step.json_pointer} contains ${step.value} ${step.value === '1' ? 'item' : 'items'}`
     case 'remember_revision': return `Remember the record version at ${step.json_pointer}`
     case 'assert_revision_unchanged': return `Verify that the record version at ${step.json_pointer} stayed the same`
     case 'assert_json': case 'assert_json_number': return `Check saved ${step.json_pointer} equals ${step.value_ref ? `the saved ${step.value_ref}` : step.value}`
     case 'assert_link_path': return `Check for a visible link to ${step.path}`
     case 'assert_path': return `Check that the page is ${step.path}`
+    case 'assert_input_limit': return `Check that ${target} allows up to ${step.value} characters`
     case 'assert_option_unavailable': return `Check that “${step.value}” cannot be selected in ${target}`
     case 'assert_control_state': {
       const state = step.locator?.role === 'switch' && step.value === 'checked' ? 'on'
@@ -95,6 +100,9 @@ export function stepLabel(step: Step): string {
     }
     case 'assert_invalid': return `Check that the form flags ${target} as invalid`
     case 'assert_alert': return `Check for the alert “${step.value}”`
+    case 'assert_page_text_absent': return `Check that “${step.value}” is absent from the page`
+    case 'assert_text_count': return `Check that “${target}” appears ${step.value} ${step.value === '1' ? 'time' : 'times'}`
+    case 'assert_metric': return `Check that “${target}” shows ${step.value}`
     case 'assert_page_text': return `Check that the page shows “${step.value}”`
     case 'assert_print': return `Select ${target} and verify the print request without printing`
     case 'assert_http_status': return `Check that a GET request to ${step.path} returns HTTP ${step.value}`

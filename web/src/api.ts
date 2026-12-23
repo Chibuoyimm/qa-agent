@@ -1,6 +1,6 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_option_unavailable' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_input_limit' | 'assert_text_count' | 'assert_metric' | 'assert_option_unavailable' | 'assert_alert' | 'assert_page_text' | 'assert_page_text_absent' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'advance_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_fixture_count' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
 
-export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
+export type ElementLocator = { within_account?: string; within_navigation?: string; within_dialog?: string; role?: string; name?: string; label?: string }
 
 export type Step = {
   action: StepAction
@@ -22,7 +22,8 @@ export type ScenarioInput = {
   steps: Step[]
 }
 
-export type FixtureProfile = { id: string; name: string; description: string; origins: string[]; secret_refs: string[] }
+export type TemporaryAccount = { alias: string; role: string; verification: string; status: string; country?: string }
+export type FixtureProfile = { accounts?: TemporaryAccount[]; sample_accounts?: number; record_ids?: string[]; counts?: string[]; transition?: string; id: string; name: string; description: string; origins: string[]; secret_refs: string[] }
 
 export type Project = {
   id: string
@@ -231,13 +232,15 @@ export const defaultStep = (action: StepAction): Step => {
     case 'assert_http_status': return { action, path: '/', value: '200' }
     case 'click_with_failure': return { action, test_id: '', path: '/', value: 'network' }
     case 'assert_control_state': return { action, test_id: '', value: 'checked' }
-    case 'assert_option_unavailable': case 'assert_text': return { action, test_id: '', value: '' }
+    case 'assert_text_count': case 'assert_metric': return { action, locator: { label:'' }, value: '' }
+    case 'assert_input_limit': case 'assert_option_unavailable': case 'assert_text': return { action, test_id: '', value: '' }
     case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
-    case 'assert_alert': case 'assert_page_text': return { action, value: '' }
-    case 'phase': case 'use_actor': case 'prepare_fixture': case 'cleanup_fixture': return { action, value: '' }
+    case 'assert_alert': case 'assert_page_text': case 'assert_page_text_absent': return { action, value: '' }
+    case 'phase': case 'use_actor': case 'prepare_fixture': case 'advance_fixture': case 'cleanup_fixture': return { action, value: '' }
     case 'assert_path': case 'assert_link_path': return { action, path: '/' }
     case 'capture_id': return { action, path: '/', save_as: '' }
     case 'capture_json': return { action, path: '/', save_as: '', json_pointer: '/id' }
+    case 'assert_fixture_count': return { action, path: '/', value: '0' }
     case 'assert_json_count': return { action, path: '/', json_pointer: '/items', value: '0' }
     case 'remember_revision': case 'assert_revision_unchanged': return { action, path: '/', json_pointer: '/updated_at' }
     case 'assert_json': case 'assert_json_number': return { action, path: '/', json_pointer: '/status', value: '' }
@@ -455,9 +458,12 @@ const validControlText = (name: unknown): name is string => typeof name === 'str
 export function validateLocator(value: unknown): ElementLocator {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Choose a field label or role and exact name.')
   const locator = value as Record<string, unknown>
-  if (Object.keys(locator).some(key => !['role', 'name', 'label', 'within_dialog'].includes(key))) throw new Error('Unsupported accessible target field.')
+  if (Object.keys(locator).some(key => !['role', 'name', 'label', 'within_dialog', 'within_account', 'within_navigation'].includes(key))) throw new Error('Unsupported accessible target field.')
   if (locator.within_dialog != null && !validControlText(locator.within_dialog)) throw new Error('Use the exact dialog name.')
-  const scope = typeof locator.within_dialog === 'string' ? {within_dialog:locator.within_dialog} : {}
+  if (locator.within_account != null && (locator.within_dialog != null || typeof locator.within_account !== 'string' || !bindingName.test(locator.within_account))) throw new Error('Choose either a temporary account row or a dialog.')
+  if (locator.within_navigation != null && (locator.role !== 'link' || locator.within_dialog != null ||
+      locator.within_account != null || !validControlText(locator.within_navigation))) throw new Error('Only links can be scoped to a navigation menu.')
+  const scope = typeof locator.within_navigation === 'string' ? {within_navigation:locator.within_navigation} : typeof locator.within_account === 'string' ? {within_account:locator.within_account} : typeof locator.within_dialog === 'string' ? {within_dialog:locator.within_dialog} : {}
   if (locator.label !== undefined) {
     if (!validControlText(locator.label) || locator.role !== undefined || locator.name !== undefined) throw new Error('A field label must be used on its own.')
     return { ...scope, label: locator.label }
@@ -473,9 +479,15 @@ function validateJourneyStep(step: Record<string, unknown>): Step {
  const action=step.action as StepAction
  const fields=['action','path','value','save_as','json_pointer','value_ref']
  if(Object.keys(step).some(k=>!fields.includes(k))) throw new Error('Remove unsupported journey fields.')
- if(['phase','use_actor','prepare_fixture','cleanup_fixture'].includes(action)) {
+ if(['phase','use_actor','prepare_fixture','advance_fixture','cleanup_fixture'].includes(action)) {
   if(Object.keys(step).some(k=>!['action','value'].includes(k)) || typeof step.value!=='string' || !step.value.trim() || step.value.length>200 || (action!=='phase'&&!bindingName.test(step.value))) throw new Error('Journey controls require a name in value.')
   return {action,value:step.value}
+ }
+ if (action==='assert_fixture_count') {
+  if (Object.keys(step).some(key=>!['action','path','value'].includes(key)) || typeof step.path!=='string' || !step.path.startsWith('/') ||
+      !bindingName.test(step.path.slice(1)) || typeof step.value!=='string' || !/^(0|[1-9][0-9]{0,4})$/.test(step.value))
+   throw new Error('Use a named temporary account count and a number from 0 to 99999.')
+  return {action,path:step.path,value:step.value}
  }
  if(!safePath(step.path)) throw new Error('Use an approved same-origin path.')
  if(action==='assert_path'||action==='assert_link_path') {if(Object.keys(step).some(k=>!['action','path'].includes(k))) throw new Error('Path assertions only accept path.');return {action,path:step.path}}
@@ -500,12 +512,12 @@ function validateJourneyStep(step: Record<string, unknown>): Step {
  return {action,path:step.path,json_pointer:step.json_pointer,...(literal?{value:step.value as string}:{value_ref:step.value_ref as string})}
 }
 export function validateJourneyBindings(steps: Step[]) {
- const known=new Set(['run_id']),actors=new Set<string>();let fixture=''
+ const known=new Set(['run_id']),actors=new Set<string>();let fixture='', advanced=false
  const revisions = new Map<string,number>()
  let actor = 'default', lastInteraction = -1
  for(const [index,step] of steps.entries()) {
   if (step.action === 'use_actor') actor = step.value!
-  if (['click','click_with_failure','assert_print','select_option','fill'].includes(step.action)) lastInteraction = index
+  if (['click','click_with_failure','assert_print','select_option','fill','advance_fixture'].includes(step.action)) lastInteraction = index
   if (step.action === 'remember_revision' || step.action === 'assert_revision_unchanged') {
    const key = JSON.stringify([actor,step.path,step.json_pointer])
    const prior = revisions.get(key)
@@ -517,8 +529,17 @@ export function validateJourneyBindings(steps: Step[]) {
     revisions.delete(key)
    }
   }
-  for(const value of [step.path??'',step.action==='fill'?step.value??'':'']) {for(const match of value.matchAll(bindingToken)) if(!known.has(match[1])) throw new Error(`Step ${index+1} refers to an identifier before it is saved.`);if(/[{}]{2}/.test(value.replace(bindingToken,'')))throw new Error('Malformed journey reference.')}
-  if(step.value_ref&&!known.has(step.value_ref))throw new Error('Expected identifier has not been saved.')
+  if (step.action==='advance_fixture') {
+    if (!fixture || advanced) throw new Error('A temporary account can advance once after preparation.')
+    if (!steps.slice(index + 1).some(s=>s.action.startsWith('assert_'))) throw new Error('Verify a result after advancing the accounts.')
+    advanced=true
+  }
+  if (step.action==='assert_fixture_count' && !fixture) throw new Error('Record counts require a temporary account profile.')
+  if (step.locator?.within_account && !fixture) throw new Error('Prepare temporary accounts before choosing an account row.')
+  if (fixture && step.save_as?.startsWith('fixture_')) throw new Error('Temporary record identifiers cannot be overwritten.')
+  const defined = (key: string) => known.has(key) || (fixture && /^fixture_[a-z0-9_]+$/.test(key))
+  for(const value of [step.path??'',step.action==='fill'?step.value??'':'']) {for(const match of value.matchAll(bindingToken)) if(!defined(match[1])) throw new Error(`Step ${index+1} refers to an identifier before it is saved.`);if(/[{}]{2}/.test(value.replace(bindingToken,'')))throw new Error('Malformed journey reference.')}
+  if(step.value_ref&&!defined(step.value_ref))throw new Error('Expected identifier has not been saved.')
   if(step.save_as){if(known.has(step.save_as))throw new Error('Saved identifiers cannot be overwritten.');known.add(step.save_as)}
   if(step.action==='use_actor'){actors.add(step.value!);if(actors.size>5)throw new Error('Use up to five participants.')}
   if(step.action==='prepare_fixture'){if(index!==0)throw new Error('Prepare test data first.');fixture=step.value!}
@@ -549,8 +570,8 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_option_unavailable','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','assert_link_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
-    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path','assert_link_path'].includes(String(action))) return validateJourneyStep(step)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_input_limit','assert_text_count','assert_metric','assert_option_unavailable','assert_alert','assert_page_text','assert_page_text_absent','assert_print','assert_http_status','click_with_failure','assert_path','assert_link_path','select_option','phase','use_actor','prepare_fixture','advance_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_fixture_count','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (['phase','use_actor','prepare_fixture','advance_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_fixture_count','assert_json_count','remember_revision','assert_revision_unchanged','assert_path','assert_link_path'].includes(String(action))) return validateJourneyStep(step)
     if (action === 'assert_http_status') {
       if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
           typeof step.value !== 'string' || !supportedStatuses.includes(step.value)) {
@@ -558,13 +579,13 @@ export function validateScenario(input: unknown): ScenarioInput {
       }
       return { action, path: step.path, value: step.value }
     }
-    if (action === 'assert_alert' || action === 'assert_page_text') {
+    if (action === 'assert_alert' || action === 'assert_page_text' || action === 'assert_page_text_absent') {
       if (Object.keys(step).some(key => key !== 'action' && key !== 'value') || !validAlertMessage(step.value)) {
         throw new Error(`Step ${index + 1} needs only the exact ${action === 'assert_alert' ? 'alert message' : 'page text'} on one line (up to 4,000 bytes).`)
       }
       return { action, value: step.value }
     }
-    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'assert_control_state' || action === 'assert_option_unavailable' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
+    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'assert_text_count' || action === 'assert_control_state' || action === 'assert_metric' || action === 'assert_input_limit' || action === 'assert_option_unavailable' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
     const extraField = Object.keys(step).find(key => !fields.includes(key))
     if (extraField) throw new Error(`Step ${index + 1}: remove “${extraField}” for ${action}.`)
     if (action === 'navigate') {
@@ -591,6 +612,19 @@ export function validateScenario(input: unknown): ScenarioInput {
       if (hasValue === hasSecret) throw new Error(`Step ${index + 1}: fill needs exactly one of value or secret_env.`)
       if (hasSecret && !(step.secret_env as string).startsWith('QA_TEST_')) throw new Error(`Step ${index + 1}: secret_env must start with QA_TEST_.`)
       return hasSecret ? { action, ...target, secret_env: step.secret_env as string } : { action, ...target, value: step.value as string }
+    }
+    if (action === 'assert_metric' || action === 'assert_text_count') {
+      if (action === 'assert_text_count' && (typeof step.value !== 'string' || !/^(0|[1-9][0-9]{0,4})$/.test(step.value)))
+        throw new Error('Enter a count between 0 and 99999.')
+      if (step.test_id != null || !target.locator?.label || target.locator.within_account || target.locator.within_dialog ||
+          !validControlText(step.value))
+        throw new Error('Use one visible label and its exact summary value.')
+      return { action, ...target, value:step.value }
+    }
+    if (action === 'assert_input_limit') {
+      if (typeof step.value !== 'string' || !/^[1-9][0-9]{0,4}$/.test(step.value))
+        throw new Error('Use a character limit between 1 and 99999.')
+      return {action,...target,value:step.value}
     }
     if (action === 'assert_option_unavailable') {
       if (!validControlText(step.value))

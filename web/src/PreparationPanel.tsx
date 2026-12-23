@@ -42,7 +42,8 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
         {!!job.reviewed?.length && <details className="setup-receipts">
           <summary>See reviewed journeys</summary>
           <ul>{job.reviewed.map(entry => {
-            const goal = plan?.needs_setup?.[Number(entry.item.split(':')[1])]
+            const [scope, index] = entry.item.split(':')
+            const goal = scope === 'ready' ? scan?.proposal?.scenarios[Number(index)] : plan?.needs_setup?.[Number(index)]
             if (!goal) return null
             const label = <><span>{goal.name}</span><strong>{labels[entry.status]}</strong></>
             return <li key={entry.item}>{entry.summary ? <details>
@@ -81,7 +82,7 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
           })}
         </div>
         <p>{report.items.some(item => item.status === 'partial') && 'Partial checks cover only part of a journey and stay out of the full plan. '}Preparation didn’t run any checks.</p>
-        {report.items.some(item => item.retry_problem) && <p role="status">Some retries were inconclusive. Open the partial checks to see which earlier drafts were kept.</p>}
+        {report.items.some(item => item.retry_problem) && <p role="status">Some retries were inconclusive. Open the journeys to see which earlier drafts were kept.</p>}
         {count > 0 && <p>Retrying uses additional model requests.</p>}
       </> : <>
         <div className="setup-line"><ListChecks size={18} aria-hidden="true" /><h3>Let QA Agent work through the gaps</h3></div>

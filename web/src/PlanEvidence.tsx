@@ -63,7 +63,7 @@ export default function PlanEvidence({ proposal, onAccess, onRepos }: {
           <span>{warnings} This draft uses the other available evidence.</span>
         </p>
       )}
-      {evidence.proposed_data?.length ? (
+      {!proposal.whole_app?.scan_origin && evidence.proposed_data?.length ? (
         <p className="evidence-notice">
           <Database size={16} aria-hidden="true" />
           <span>Checks using <strong>{evidence.proposed_data.join(', ')}</strong> include temporary data setup and cleanup.</span>

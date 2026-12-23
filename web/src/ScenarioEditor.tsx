@@ -5,12 +5,15 @@ import { requiresPlanRevision } from './workspace'
 type EditorMode = 'guided' | 'json'
 const actionText: Record<StepAction, string> = {
   navigate: 'Navigate', fill: 'Fill field', click: 'Click',
+  assert_page_text_absent: 'Check that text is absent', assert_metric:'Check a summary value', assert_text_count:'Count visible text matches',
   assert_page_text: 'Check page text', assert_print: 'Check print request',
   assert_http_status: 'Check response status', click_with_failure: 'Simulate a failed request',
   assert_control_state: 'Check control state', assert_option_unavailable: 'Check unavailable option',
+  assert_input_limit: 'Check a character limit',
   assert_invalid: 'Check invalid field', assert_alert: 'Check alert message',
-  assert_text: 'Assert exact text', assert_visible: 'Assert visible', assert_absent: 'Assert absent', assert_path: 'Assert page path', assert_link_path: 'Check link destination', select_option: 'Select native option', phase: 'Journey stage', use_actor: 'Switch participant', prepare_fixture: 'Prepare test data', cleanup_fixture: 'Clean up test data', capture_id: 'Save created record ID', capture_json: 'Save identifier from JSON', assert_json: 'Assert saved value', assert_json_number: 'Assert saved decimal',
+  assert_text: 'Assert exact text', assert_visible: 'Assert visible', assert_absent: 'Assert absent', assert_path: 'Assert page path', assert_link_path: 'Check link destination', select_option: 'Select native option', phase: 'Journey stage', use_actor: 'Switch participant', prepare_fixture: 'Prepare test data', advance_fixture: 'Simulate a test event', cleanup_fixture: 'Clean up test data', capture_id: 'Save created record ID', capture_json: 'Save identifier from JSON', assert_json: 'Assert saved value', assert_json_number: 'Assert saved decimal',
   assert_json_count: 'Check list size', remember_revision: 'Remember record version', assert_revision_unchanged: 'Check for unchanged version',
+  assert_fixture_count: 'Check a temporary record count',
 }
 const actionHint: Record<StepAction, string> = {
   navigate: 'Open a same-origin path, for example /dashboard.',
@@ -18,8 +21,12 @@ const actionHint: Record<StepAction, string> = {
   click: 'Select a uniquely named control.',
   assert_text: 'Compare the element’s full text exactly.',
   assert_option_unavailable: 'Verify that a loaded list with another valid choice excludes or disables this value.',
+  assert_input_limit: 'Check the maximum number of characters the field accepts in the browser.',
   assert_control_state: 'Verify whether a switch is on or off, or whether a control is available.',
   assert_invalid: 'Check that the selected field is visible and marked as invalid.',
+  assert_page_text_absent: 'Check for no visible matches after the expected results have loaded.',
+  assert_text_count: 'Enter the exact phrase and how many times it should appear on the page.',
+  assert_metric: 'Enter the visible label and the value displayed immediately after it.',
   assert_page_text: 'Look for one visible match of the exact phrase on the page.',
   assert_print: 'Select the print control and check that it requests printing. No document is sent to a printer.',
   assert_http_status: 'Check the status of an app request without reading the response body.',
@@ -27,8 +34,9 @@ const actionHint: Record<StepAction, string> = {
   assert_alert: 'Enter the exact message shown in an alert. Leave out separate titles and reference numbers.',
   assert_visible: 'Require the selected control to be visible.',
   assert_absent: 'Require the selected control to be absent or hidden.', assert_path: 'Match the exact page path, ignoring query parameters and fragments.',
-  assert_link_path: 'Find a single visible link to this exact path in the app without following it.', select_option: 'Choose a native select option by its exact value.', phase: 'Name the next dependent stage.', use_actor: 'Switch to this participant’s isolated browser session.', prepare_fixture: 'Use an engineer-configured profile as the first step.', cleanup_fixture: 'Always clean up the same profile as the last step.', capture_id: 'Save the record identifier after this known URL prefix.', capture_json: 'Read an identifier using a same-origin GET and JSON pointer.', assert_json: 'Compare saved JSON with a fixed value or captured identifier.', assert_json_number: 'Compare an exact decimal amount without rounding.',
+  assert_link_path: 'Find a single visible link to this exact path in the app without following it.', select_option: 'Choose a native select option by its exact value.', phase: 'Name the next dependent stage.', use_actor: 'Switch to this participant’s isolated browser session.', prepare_fixture: 'Use an engineer-configured profile as the first step.', advance_fixture: 'Use the local event configured for this test account, then check the result.', cleanup_fixture: 'Always clean up the same profile as the last step.', capture_id: 'Save the record identifier after this known URL prefix.', capture_json: 'Read an identifier using a same-origin GET and JSON pointer.', assert_json: 'Compare saved JSON with a fixed value or captured identifier.', assert_json_number: 'Compare an exact decimal amount without rounding.',
   assert_json_count: 'Check the exact number of items in one list of results.',
+  assert_fixture_count: 'Check a named total from this temporary account profile.',
   remember_revision: 'Remember a version or update timestamp before making a change.',
   assert_revision_unchanged: 'Check the same record and field after an interaction, as the same participant.',
 }
@@ -148,16 +156,25 @@ export default function ScenarioEditor({ token, projectId, initial, source, onCl
           <div className="step-list">{draft.steps.map((step, index) => <div className="step-card" key={index}>
             <div className="step-top"><span className="step-number">{String(index + 1).padStart(2, '0')}</span><select aria-label={`Action for step ${index + 1}`} value={step.action} onChange={event => changeAction(index, event.target.value as StepAction)}>{Object.entries(actionText).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button className="icon-button small" aria-label={`Remove step ${index + 1}`} disabled={draft.steps.length === 1} onClick={() => updateDraft({ steps: draft.steps.filter((_, i) => i !== index) })}><Trash2 size={16} /></button></div>
             <p className="step-hint">{actionHint[step.action]}</p>
-            {step.action === 'assert_http_status' ? <div className="step-fields">
+            {step.action === 'assert_fixture_count' ? <div className="step-fields">
+              <input aria-label={`Temporary count name for step ${index+1}`} value={step.path ?? '/'} onChange={e=>updateStep(index,{path:e.target.value})}/>
+              <input aria-label={`Expected count for step ${index+1}`} inputMode="numeric" value={step.value ?? ''} onChange={e=>updateStep(index,{value:e.target.value})}/>
+            </div> : step.action === 'assert_http_status' ? <div className="step-fields">
               <input aria-label={`Request path for step ${index + 1}`} value={step.path} onChange={event => updateStep(index, { path: event.target.value })} />
               <select aria-label={`Expected status for step ${index + 1}`} value={step.value} onChange={event => updateStep(index, { value: event.target.value })}>
                 {supportedStatuses.map(status => <option key={status} value={status}>HTTP {status}</option>)}
               </select>
-            </div> : step.action === 'assert_page_text' ? (
+            </div> : step.action === 'assert_text_count' ? <div className="step-fields">
+              <input aria-label={`Exact phrase for step ${index+1}`} placeholder="Exact text" value={step.locator?.label ?? ''} onChange={e=>updateStep(index,{locator:{label:e.target.value}})}/>
+              <input aria-label={`Expected visible matches for step ${index+1}`} inputMode="numeric" placeholder="Number of matches" value={step.value ?? ''} onChange={e=>updateStep(index,{value:e.target.value})}/>
+            </div> : step.action === 'assert_metric' ? <div className="step-fields">
+              <input aria-label={`Summary label for step ${index+1}`} placeholder="Label" value={step.locator?.label ?? ''} onChange={e=>updateStep(index,{locator:{label:e.target.value}})}/>
+              <input aria-label={`Summary value for step ${index+1}`} placeholder="Expected value" value={step.value ?? ''} onChange={e=>updateStep(index,{value:e.target.value})}/>
+            </div> : (step.action === 'assert_page_text' || step.action === 'assert_page_text_absent') ? (
               <input aria-label={`Page text for step ${index + 1}`} placeholder="Exact page text" value={step.value ?? ''} onChange={event => updateStep(index, { value: event.target.value })} />
             ) : step.action === 'assert_alert' ? (
               <input aria-label={`Alert message for step ${index + 1}`} placeholder="Exact alert message" value={step.value ?? ''} onChange={event => updateStep(index, { value: event.target.value })} />
-            ) : ['phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture'].includes(step.action) ? (
+            ) : ['phase', 'use_actor', 'prepare_fixture', 'advance_fixture', 'cleanup_fixture'].includes(step.action) ? (
               <input aria-label={`Name for step ${index + 1}`} value={step.value ?? ''} onChange={event => updateStep(index, {value: event.target.value})} />
             ) : ['capture_id', 'capture_json', 'assert_json', 'assert_json_number', 'assert_json_count', 'remember_revision', 'assert_revision_unchanged'].includes(step.action) ? (
               <div className="step-fields">
@@ -181,7 +198,15 @@ export default function ScenarioEditor({ token, projectId, initial, source, onCl
             ) : (step.action === 'navigate' || step.action === 'assert_path' || step.action === 'assert_link_path') ? (
               <input aria-label={`Path for step ${index + 1}`} placeholder="/dashboard" value={step.path ?? ''} onChange={event => updateStep(index, {path: event.target.value})} />
             ) : <div className="step-fields"><select aria-label={`Find control by for step ${index + 1}`} value={step.locator?.label !== undefined ? 'label' : step.locator ? 'role' : 'test_id'} onChange={event => updateStep(index, event.target.value === 'test_id' ? { test_id: '', locator: undefined } : { test_id: undefined, locator: event.target.value === 'label' ? { label: '' } : { role: 'button', name: '' } })}><option value="label">Field label</option><option value="role">Role and name</option><option value="test_id">Test ID</option></select>
-              {step.locator?.label !== undefined ? <input aria-label={`Field label for step ${index + 1}`} placeholder="Exact field label, e.g. Email" value={step.locator.label} onChange={event => updateStep(index, { locator: { ...step.locator, label: event.target.value } })} /> : step.locator ? <><select aria-label={`Role for step ${index + 1}`} value={step.locator.role} onChange={event => updateStep(index, { locator: { ...step.locator, role: event.target.value } })}>{locatorRoles.map(role => <option key={role} value={role}>{role}</option>)}</select><input aria-label={`Accessible name for step ${index + 1}`} placeholder="Exact accessible name, e.g. Sign in" value={step.locator.name ?? ''} onChange={event => updateStep(index, { locator: { ...step.locator, name: event.target.value } })} /></> : <input aria-label={`Test ID for step ${index + 1}`} placeholder="data-testid, e.g. dashboard-revenue" value={step.test_id ?? ''} onChange={event => updateStep(index, { test_id: event.target.value })} />}
+              {step.locator?.label !== undefined ? <input aria-label={`Field label for step ${index + 1}`} placeholder="Exact field label, e.g. Email" value={step.locator.label} onChange={event => updateStep(index, { locator: { ...step.locator, label: event.target.value } })} /> : step.locator ? <><select aria-label={`Role for step ${index + 1}`} value={step.locator.role} onChange={event => updateStep(index, { locator: { ...step.locator, role: event.target.value, within_navigation:event.target.value === 'link' ? step.locator?.within_navigation : undefined } })}>{locatorRoles.map(role => <option key={role} value={role}>{role}</option>)}</select><input aria-label={`Accessible name for step ${index + 1}`} placeholder="Exact accessible name, e.g. Sign in" value={step.locator.name ?? ''} onChange={event => updateStep(index, { locator: { ...step.locator, name: event.target.value } })} /></> : <input aria-label={`Test ID for step ${index + 1}`} placeholder="data-testid, e.g. dashboard-revenue" value={step.test_id ?? ''} onChange={event => updateStep(index, { test_id: event.target.value })} />}
+              {step.locator?.role === 'link' && !step.locator.within_dialog && !step.locator.within_account && <input
+                aria-label={`Navigation menu for step ${index + 1}`} placeholder="Navigation menu (optional)"
+                value={step.locator.within_navigation ?? ''} onChange={e => updateStep(index,{locator:{...step.locator,within_navigation:e.target.value || undefined}})} />}
+              {step.locator && !step.locator.within_dialog && !step.locator.within_navigation && draft.steps[0]?.action === 'prepare_fixture' && <input
+                aria-label={`Temporary account row for step ${index + 1}`} placeholder="Account row (optional)"
+                value={step.locator.within_account ?? ''} onChange={e => updateStep(index,{locator:{...step.locator,within_account:e.target.value || undefined}})} />}
+              {step.action === 'assert_input_limit' && <input inputMode="numeric" aria-label={`Maximum characters for step ${index+1}`}
+                value={step.value ?? ''} placeholder="Character limit" onChange={e=>updateStep(index,{value:e.target.value})}/>}
               {step.action === 'assert_option_unavailable' && <input aria-label={`Unavailable option for step ${index + 1}`}
                 value={step.value ?? ''} placeholder="Unavailable option value" onChange={event => updateStep(index, { value: event.target.value })} />}
               {step.action === 'assert_control_state' && <select aria-label={`Expected state for step ${index + 1}`}

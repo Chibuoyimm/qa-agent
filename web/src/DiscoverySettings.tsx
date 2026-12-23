@@ -5,7 +5,7 @@ import { discoveryURL, preparationTitle } from './journeyDiscovery'
 import { ReviewModelFields, useReviewModel } from './ReviewModel'
 import { errorText } from './workspace'
 
-type PreparationAction = 'start' | 'retry_failed' | 'retry_one' | 'pause' | 'resume'
+type PreparationAction = 'start' | 'retry_failed' | 'retry_one' | 'refresh_draft' | 'retry_selected' | 'pause' | 'resume'
 
 function active(scan?: JourneyDiscovery) {
   return scan?.status === 'queued' || scan?.status === 'scanning' ||
@@ -69,7 +69,7 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
   }, [token, path, query, summary, revision, reload])
   useEffect(() => () => changing.current?.abort(), [])
 
-  async function update(change: DiscoveryModel | 'off' | 'rescan' | PreparationAction, item?: string) {
+  async function update(change: DiscoveryModel | 'off' | 'rescan' | PreparationAction, item?: string | string[]) {
     if (changing.current) return false
     const abort = new AbortController()
     changing.current = abort
@@ -79,8 +79,8 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
     setChangeError('')
     try {
       const rescan = change === 'rescan'
-      const prepare = change === 'start' || change === 'retry_failed' || change === 'retry_one' || change === 'pause' || change === 'resume'
-      const payload = prepare ? { version: scan?.version, action: change, item } : rescan ? { version: scan?.version } :
+      const prepare = change === 'start' || change === 'retry_failed' || change === 'retry_one' || change === 'refresh_draft' || change === 'retry_selected' || change === 'pause' || change === 'resume'
+      const payload = prepare ? { version: scan?.version, action: change, ...(Array.isArray(item) ? {items:item} : {item}) } : rescan ? { version: scan?.version } :
         change === 'off' ? { enabled: false } : { ...change, enabled: true, consent: true }
       const next = await api<JourneyDiscovery>(token, path + (prepare ? '/prepare' : rescan ? '/rescan' : '') + query, {
         method: rescan || prepare ? 'POST' : 'PUT', body: JSON.stringify(payload), signal: abort.signal,

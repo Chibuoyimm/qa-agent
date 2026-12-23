@@ -4,7 +4,8 @@ import {
   AlertCircle, ArrowRight, Check, CircleHelp, ScanLine, MousePointer2, Play, MessageCircleQuestion, Paperclip, Box, ListChecks, ExternalLink, Info, KeyRound, LoaderCircle,
   LockKeyhole, RefreshCw, ShieldCheck, SlidersHorizontal, ChevronDown, Sparkles, Square, X,
 } from 'lucide-react'
-import { api, ApiError, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput, type FixtureProfile } from './api'
+import { useTestProfiles, TemporaryAccounts } from './TemporaryAccounts'
+import { api, ApiError, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput } from './api'
 import { noProjectRepositories, requestsWholeApp } from './workspace'
 import { OpenCodeConnection } from './OpenCodeConnection'
 import { SnapshotBrowser } from './SnapshotBrowser'
@@ -100,9 +101,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
     (conversation.wholeMode || (clarify ? interpretation==='new' : scopeOverride ?? requestsWholeApp(prompt))))
   const [journey,setJourney]=useState(false)
   const [fixtureId,setFixtureId]=useState('')
-  const [fixtures,setFixtures]=useState<FixtureProfile[]>([])
-  const [fixtureError,setFixtureError]=useState('')
-  useEffect(()=>{const abort=new AbortController();void api<FixtureProfile[]>(token,'/api/fixture-profiles',{signal:abort.signal}).then(value=>{setFixtures(value);setFixtureError('')}).catch(()=>{if(!abort.signal.aborted)setFixtureError('Test-data profiles could not be loaded.')});return()=>abort.abort()},[token,configRevision])
+  const { profiles: fixtures = [], error: fixtureError } = useTestProfiles(token,projectId,true,configRevision) ?? {}
   const [snapshotIds, setSnapshotIds] = useState<string[]>([])
   const [discoveryId, setDiscoveryId] = useState('')
   const modelOptions = useRef<HTMLDetailsElement>(null)
@@ -1446,10 +1445,11 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                             skips app exploration. Attach source context or existing observations.
                           </p>
                         ) : wholeApp ? (
-                          <p>QA Agent can build new journeys from approved steps and keep earlier checks for the same app version. You’ll review the plan before anything runs.</p>
+                          <p>QA Agent can reuse approved steps and earlier checks for this app version.{availableFixtures.some(f => f.accounts?.length) && ' It can propose temporary accounts when a check needs them.'} You’ll review the plan before anything runs.</p>
                         ) : (
                           <p>Browser sessions start fresh. App records are reused unless you choose a fresh data routine.</p>
                         ))}
+                      <TemporaryAccounts profile={fixture} />
                       {fixtureError && <p role="alert">{fixtureError}</p>}
                     </>
                   )}

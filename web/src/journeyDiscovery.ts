@@ -44,7 +44,7 @@ function sameSteps(left: Step[] = [], right: Step[] = []) {
     return a.action === b.action && a.path === b.path && a.value === b.value && a.secret_env === b.secret_env &&
       a.test_id === b.test_id && a.save_as === b.save_as && a.json_pointer === b.json_pointer && a.value_ref === b.value_ref &&
       a.locator?.role === b.locator?.role && a.locator?.name === b.locator?.name && a.locator?.label === b.locator?.label &&
-      a.locator?.within_dialog === b.locator?.within_dialog
+      a.locator?.within_dialog === b.locator?.within_dialog && a.locator?.within_account === b.locator?.within_account
   })
 }
 
