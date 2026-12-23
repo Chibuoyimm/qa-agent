@@ -1,4 +1,4 @@
-import { scopeLabel } from './workspace'
+import { savedPlanItem, scopeLabel } from './workspace'
 import RunScope from './PlanScope'
 import { useEffect, useRef, useState } from 'react'
 import { GlassKnot } from './Scenery'
@@ -271,7 +271,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
     setPrefill({text:text ?? `Prepare the ${name} journey. Here are the setup details: `, id:Date.now()})
   }
   async function selectPlanItem(turn:string, item:string, name:string, prepare=false, run=false) {
-    const existing = journeys.find(j=>j.saved_plan?.turn_id===turn && j.saved_plan.item===item)
+    const origin = turns.find(t => t.id === turn)?.proposal?.whole_app?.scan_origin
+    const existing = savedPlanItem(journeys, turn, item, origin)
     if (existing && (!prepare || existing.saved_state!=='setup')) {
       location.hash = `/coverage?project=${project.id}&journey=${existing.id}`
       return
@@ -334,9 +335,11 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const latestPlan = [...turns].reverse().find(t=>t.proposal?.scenarios.length || t.proposal?.whole_app?.needs_setup?.length)
   const latestDraft = [...turns].reverse().find(turn => turn.status === 'completed' && turn.proposal)
   const activePlan = [...turns].reverse().find(t=>t.proposal?.whole_app)
-  const pendingSetup = activePlan?.proposal?.whole_app?.needs_setup?.filter((_,i)=>
-    !journeys.some(j=>j.saved_plan?.turn_id===activePlan.id && j.saved_plan.item==='setup:'+i && j.saved_state!=='setup')) ?? []
-  const readyForReview = journeys.filter(j=>j.saved_plan?.turn_id===activePlan?.id && j.saved_plan?.item.startsWith('setup:') && j.saved_state==='review')
+  const setupItems = activePlan?.proposal?.whole_app?.needs_setup?.map((item, i) => ({
+    item, saved: savedPlanItem(journeys, activePlan.id, 'setup:' + i, activePlan.proposal?.whole_app?.scan_origin),
+  })) ?? []
+  const pendingSetup = setupItems.filter(({saved}) => !saved || saved.saved_state === 'setup').map(({item}) => item)
+  const readyForReview = setupItems.flatMap(({saved}) => saved?.saved_state === 'review' ? [saved] : [])
   const currentDecision = latest?.proposal?.questions.length || latest?.proposal?.setup_actions?.length || latest?.status==='error' || latest?.status==='pending' ? latest :
     [...turns].reverse().find(t=>t.run_id || t.proposal?.scenarios.length || t.proposal?.whole_app || t.journey_setup)
   const selection = currentDecision?.proposal?.scenarios.length ?? 0
@@ -856,6 +859,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                           <ExecutedSteps steps={turn.proposal.scenarios[0]?.steps ?? []} />
                         ) : (
                           <ReviewPlan
+                            journeys={journeys}
                             onSave={
                               turn.proposal.saved_flow_id
                                 ? undefined

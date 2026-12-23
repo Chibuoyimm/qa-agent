@@ -15,13 +15,14 @@ import (
 
 // JourneyPlan retains the selected draft and its provenance without approving any steps.
 type JourneyPlan struct {
-	TaskID          string   `json:"task_id"`
-	TurnID          string   `json:"turn_id"`
-	Item            string   `json:"item"`
-	ExpectedOutcome string   `json:"expected_outcome"`
-	MissingSetup    []string `json:"missing_setup,omitempty"`
-	Steps           []Step   `json:"steps,omitempty"`
-	SourceRefs      []string `json:"source_refs,omitempty"`
+	ScanOrigin      *JourneyScanOrigin `json:"scan_origin,omitempty"`
+	TaskID          string             `json:"task_id"`
+	TurnID          string             `json:"turn_id"`
+	Item            string             `json:"item"`
+	ExpectedOutcome string             `json:"expected_outcome"`
+	MissingSetup    []string           `json:"missing_setup,omitempty"`
+	Steps           []Step             `json:"steps,omitempty"`
+	SourceRefs      []string           `json:"source_refs,omitempty"`
 }
 
 func (plan JourneyPlan) sameJourney(other JourneyPlan) bool {
@@ -90,6 +91,9 @@ func planCandidates(t ChatTurn) []journeyCandidate {
 		}
 	}
 	for i := range items {
+		if p.WholeApp != nil {
+			items[i].plan.ScanOrigin = p.WholeApp.ScanOrigin
+		}
 		for _, ref := range items[i].plan.SourceRefs {
 			items[i].aliases = append(items[i].aliases, aliases[ref])
 		}

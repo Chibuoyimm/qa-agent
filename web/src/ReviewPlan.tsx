@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Pencil, Play, SlidersHorizontal } from 'lucide-react'
 import ScenarioEditor from './ScenarioEditor'
-import { api, newRequestID, validAlertMessage, validateScenario, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
-import { assertionKey, assertionSummary, checkCount, errorText, journeyStages, journeySummary, requiresPlanRevision, scenarioInput, stepLabel, targetLabel } from './workspace'
+import { api, newRequestID, validAlertMessage, validateScenario, type Journey, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
+import { assertionKey, assertionSummary, checkCount, errorText, journeyStages, journeySummary, requiresPlanRevision, savedPlanItem, scenarioInput, stepLabel, targetLabel } from './workspace'
 
 export type PlanRunSettings = { target: string; mode: Run['mode'] }
 
@@ -12,6 +12,7 @@ type Props = {
   task: TestingTask
   turn: ChatTurn
   scenarios: Scenario[]
+  journeys: Journey[]
   busy: boolean
   onSave?: (index:number,name:string)=>void
   defaultMode: Run['mode']
@@ -20,7 +21,7 @@ type Props = {
   onRevise: (prompt: string) => void
 }
 
-export default function ReviewPlan({ token, project, task, turn, scenarios, onApproved, onRun, onRevise, busy, defaultMode, onSave }: Props) {
+export default function ReviewPlan({ token, project, task, turn, scenarios, journeys, onApproved, onRun, onRevise, busy, defaultMode, onSave }: Props) {
   const reviewKey = `qa-review:${project.id}:${turn.id}`
   const [drafts, setDrafts] = useState(() => {
     try { const saved = JSON.parse(sessionStorage.getItem(reviewKey) || 'null'); const items = Array.isArray(saved) ? saved : saved?.drafts; if (Array.isArray(items) && items.length === turn.proposal?.scenarios.length) return items.map(validateScenario) } catch { /* Restore the original proposal if a draft is unavailable. */ }
@@ -197,7 +198,9 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, onAp
             {details && <small className="plan-stage-count">{details}</small>}
             {adapted && <small className="plan-stage-count">Starts with {adapted.setup_steps} steps from “{adapted.from_check}”.</small>}
           </div>
-          {onSave && !open && !edited && <button type="button" className="link-button plan-save" disabled={locked} onClick={()=>onSave(index,draft.name)}>Save as journey</button>}
+          {onSave && !open && !edited && <button type="button" className="link-button plan-save" disabled={locked} onClick={()=>onSave(index,draft.name)}>
+            {savedPlanItem(journeys, turn.id, 'ready:' + index, whole?.scan_origin) ? 'View saved journey' : 'Save as journey'}
+          </button>}
           {changedRequirement && !open && <p className="plan-revision" role="status">Edit this check to review its changed requirement.</p>}
           {open && <div className="plan-editor" id={editorId}>
             <label className="field-label" htmlFor={`outcome-${turn.id}-${index}`}>Expected outcome</label>

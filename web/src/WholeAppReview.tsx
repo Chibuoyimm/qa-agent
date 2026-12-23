@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { Bookmark, Copy, Ellipsis, Play } from 'lucide-react'
-import { matchesJourney, setupAreas } from './workspace'
+import { matchesJourney, savedPlanItem, setupAreas } from './workspace'
 import type { Journey, SetupJourney, AiProposalResponse, SourceSurvey } from './api'
 
 const sourceStatus: Record<SourceSurvey['status'], string> = {
@@ -216,7 +216,7 @@ export function SetupJourneys({ proposal, turnId, saved, busy, linkedItem, onSel
   if (!plan || !setup?.length) return null
   const entries = setup.map((journey, index) => {
     const item = 'setup:' + index
-    const flow = saved.find((j) => j.saved_plan?.turn_id === turnId && j.saved_plan.item === item)
+    const flow = savedPlanItem(saved, turnId, item, plan.scan_origin)
     const aliases = plan.sources.flatMap((src, s) =>
       src.journeys
         .filter((_, j) => journey.source_refs.includes(`R${s + 1}.J${j + 1}`))

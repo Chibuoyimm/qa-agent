@@ -1,4 +1,4 @@
-import type { CoverageData, Scenario, ScenarioInput, Run, Step, TestingTask, Journey } from './api'
+import type { CoverageData, Scenario, ScenarioInput, Run, Step, TestingTask, Journey, JourneyScanOrigin } from './api'
 
 export function planAnswerPrompt(answers: string[]) {
   const lines = answers.flatMap((answer, i) => answer.trim() ? [`${i + 1}. ${answer.trim()}`] : [])
@@ -203,16 +203,35 @@ export function scopeLabel(run: Run) {
   return label ? `${label} · ${gaps[0] ?? omitted[0] ?? ''}`.replace(/ · $/, '') : ''
 }
 
-// A saved journey owns its own status in Coverage. Preserve its original gap
-// on the historical report, but never count it a second time as unsaved.
+// The individual review and its parent plan share one suggestion. New scans
+// and unrelated chat drafts, even ones with identical titles, remain distinct.
+function planItemKey(turn: string, item: string, origin?: JourneyScanOrigin) {
+  return origin ? 'scan/' + origin.version + '/' + (origin.item || item) : turn + '/' + item
+}
+
+export function savedPlanItem(journeys: Journey[], turn: string, item: string, origin?: JourneyScanOrigin) {
+  const key = planItemKey(turn, item, origin)
+  return journeys.find(({saved_plan: plan}) => plan && planItemKey(plan.turn_id, plan.item, plan.scan_origin) === key)
+}
+
+// Show a pending item once, on its latest review. Never change the historical
+// record of what an individual run omitted or couldn't execute.
 export function untrackedGaps(data: CoverageData) {
-  const tracked = new Set(data.journeys.flatMap(journey => journey.saved_plan
-    ? [journey.saved_plan.turn_id + '/' + journey.saved_plan.item] : []))
-  return (data.plans ?? []).map(scope => ({
-    ...scope,
-    awaiting_review:scope.awaiting_review?.filter((_,i)=>!tracked.has(scope.turn_id+'/ready:'+i)),
-    needs_setup: scope.needs_setup.filter((_,i) => !tracked.has(scope.turn_id + '/setup:' + i)),
-  })).filter(scope => scope.needs_setup.length || scope.awaiting_review?.length || scope.omitted?.length || scope.unknown_selection)
+  const seen = new Set(data.journeys.flatMap(({saved_plan: plan}) => plan
+    ? [planItemKey(plan.turn_id, plan.item, plan.scan_origin)] : []))
+  return (data.plans ?? []).map(scope => {
+    function pending(item: string) {
+      const key = planItemKey(scope.turn_id, item, scope.scan_origin)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    }
+    return {
+      ...scope,
+      awaiting_review: scope.awaiting_review?.filter((_,i) => pending('ready:' + i)),
+      needs_setup: scope.needs_setup.filter((_,i) => pending('setup:' + i)),
+    }
+  }).filter(scope => scope.needs_setup.length || scope.awaiting_review?.length || scope.omitted?.length || scope.unknown_selection)
 }
 
 export function matchesJourney(query: string, terms: string[]) {

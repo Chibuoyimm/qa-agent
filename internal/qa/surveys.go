@@ -165,8 +165,9 @@ type SetupJourney struct {
 }
 
 type WholeAppPlan struct {
-	Individual      bool     `json:"individual,omitempty"`
-	SharedQuestions []string `json:"shared_questions,omitempty"`
+	ScanOrigin      *JourneyScanOrigin `json:"scan_origin,omitempty"`
+	Individual      bool               `json:"individual,omitempty"`
+	SharedQuestions []string           `json:"shared_questions,omitempty"`
 	// Reused checks precede newly generated checks in both scenarios and coverage.
 	ReusedChecks int `json:"reused_checks,omitempty"`
 	// Kept drafts follow the newly generated checks. They have never been approved.

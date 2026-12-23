@@ -13,14 +13,15 @@ import (
 // Each approval creates new scenario IDs. These IDs survive a recheck, even
 // after another version of the same plan has been approved.
 type PlanScope struct {
-	TaskID           string       `json:"task_id"`
-	TurnID           string       `json:"turn_id"`
-	Title            string       `json:"title"`
-	AwaitingReview   []string     `json:"awaiting_review,omitempty"`
-	NeedsSetup       []string     `json:"needs_setup"`
-	Omitted          []string     `json:"omitted"`
-	UnknownSelection bool         `json:"unknown_selection,omitempty"`
-	Sources          []PlanSource `json:"sources,omitempty"`
+	ScanOrigin       *JourneyScanOrigin `json:"scan_origin,omitempty"`
+	TaskID           string             `json:"task_id"`
+	TurnID           string             `json:"turn_id"`
+	Title            string             `json:"title"`
+	AwaitingReview   []string           `json:"awaiting_review,omitempty"`
+	NeedsSetup       []string           `json:"needs_setup"`
+	Omitted          []string           `json:"omitted"`
+	UnknownSelection bool               `json:"unknown_selection,omitempty"`
+	Sources          []PlanSource       `json:"sources,omitempty"`
 }
 
 type PlanSource struct {
@@ -77,7 +78,7 @@ func (s *Store) planRecords(ctx context.Context, project string, ids []string, t
  AND j.saved_plan->>'item' LIKE 'ready:%' AND j.saved_plan->>'turn_id'=r.proposal->>'flow_version'
  WHERE r.project_id=$1 AND a.scenario_ids ?| $2::text[]
  ) `
-	const fields = `SELECT t.id,c.id,t.title,
+	const fields = `SELECT t.id,c.id,t.title,c.proposal #> '{whole_app,scan_origin}',
  jsonb_path_query_array(c.proposal,'$.whole_app.needs_setup[*].name'),
  jsonb_path_query_array(c.proposal,'$.scenarios[*].name'),
  a.scenario_ids,a.draft_indices,
@@ -115,7 +116,7 @@ func (s *Store) planRecords(ctx context.Context, project string, ids []string, t
 	defer rows.Close()
 	for rows.Next() {
 		var p planRecord
-		if err := rows.Scan(&p.TaskID, &p.TurnID, &p.Title, &p.NeedsSetup, &p.names, &p.ids, &p.indices, &p.Sources); err != nil {
+		if err := rows.Scan(&p.TaskID, &p.TurnID, &p.Title, &p.ScanOrigin, &p.NeedsSetup, &p.names, &p.ids, &p.indices, &p.Sources); err != nil {
 			return nil, err
 		}
 		// Multiple approvals can reference the same version in one batch.

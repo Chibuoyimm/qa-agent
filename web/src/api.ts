@@ -118,7 +118,9 @@ export type ScenarioResult = {
   artifacts: Artifact[]
 }
 
+export type JourneyScanOrigin = { version: string; item?: string }
 export type PlanScope = {
+  scan_origin?: JourneyScanOrigin
   title: string
   task_id: string
   turn_id: string
@@ -335,6 +337,7 @@ export type AiProposalResponse = {
   resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
   whole_app?: {
+    scan_origin?: JourneyScanOrigin
     individual?: boolean
     shared_questions?: string[]
     sources: SourceSurvey[]
@@ -573,7 +576,7 @@ export function chatRunCommand(prompt: string): ChatRunAction | null {
   return null
 }
 
-export type JourneyPlan = {task_id: string; turn_id: string; item: string; expected_outcome: string; missing_setup?: string[]; steps?: Step[]; source_refs?: string[]}
+export type JourneyPlan = {task_id: string; turn_id: string; item: string; expected_outcome: string; missing_setup?: string[]; steps?: Step[]; source_refs?: string[]; scan_origin?: JourneyScanOrigin}
 export type JourneyChoice = {item: string; name: string}
 export type SaveJourneyResult = {turn: ChatTurn} | {plan_turn_id?: string; choices: JourneyChoice[]}
 

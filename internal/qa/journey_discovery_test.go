@@ -347,6 +347,22 @@ func TestReviewDiscoveredJourney(t *testing.T) {
 	if err != nil || fromFull.Turn == nil || fromFull.Turn.SavedJourneyID != saved.JourneyID {
 		t.Fatal("the same journey saved from a full plan should keep its original ID", err)
 	}
+	coverage, err := store.Coverage(ctx, project)
+	if err != nil || len(coverage.Plans) != 3 {
+		t.Fatal("expected the full plan and two individual reviews", err)
+	}
+	for _, scope := range coverage.Plans {
+		if scope.ScanOrigin == nil || scope.ScanOrigin.Version != job.Version ||
+			(scope.TurnID == full.TurnID) != (scope.ScanOrigin.Item == "") {
+			t.Fatal("missing or wrong original scope", scope.ScanOrigin)
+		}
+	}
+	for _, j := range coverage.Journeys {
+		origin := j.SavedPlan.ScanOrigin
+		if origin == nil || origin.Version != job.Version || (j.ID == saved.JourneyID && origin.Item != "ready:1") {
+			t.Fatal("the selected item's original position was lost", origin)
+		}
+	}
 	if err := store.RescanJourneys(ctx, project, job.Version); err != nil {
 		t.Fatal(err)
 	}

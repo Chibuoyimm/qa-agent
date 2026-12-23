@@ -673,7 +673,13 @@ async function verifyDiscoveredJourneys() {
   await page.goto(base+'/#/coverage?project='+project+'&view=discovered');
   await library.getByRole('button',{name:'Review full plan'}).click();
   await page.getByRole('button',{name:'Approve & run 2 checks',exact:true}).waitFor();
+  await page.locator('.plan-check').filter({hasText:'Place an order and see its confirmation'})
+    .getByRole('button',{name:'View saved journey',exact:true}).waitFor();
   assert.equal((await read('runs')).length,2);
+  await page.goto(base+'/#/coverage?project='+project);
+  await page.getByRole('button',{name:'Finish setup',exact:true}).waitFor();
+  const flags = page.getByRole('region',{name:'From this plan'});
+  assert.equal(await flags.getByText(/journeys? needed setup/).count(),0);
   await page.goto(base+'/#/settings?project='+project+'&tab=Repositories');
   const front = page.getByRole('listitem').filter({hasText:'shop/frontend'});
   await front.getByRole('button',{name:'Check for changes'}).click();

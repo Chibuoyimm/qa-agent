@@ -16,6 +16,14 @@ type JourneyDiscoveryReview struct {
 	JourneyID string `json:"journey_id,omitempty"`
 }
 
+// A single-item review renumbers its one check to ready:0 or setup:0.
+// Remember the original index for display across reviews of the same scan.
+// Approvals continue to refer only to the exact reviewed turn.
+type JourneyScanOrigin struct {
+	Version string `json:"version"`
+	Item    string `json:"item,omitempty"`
+}
+
 // Materialize only explicitly requested drafts. Serialize opening and saving
 // against changes to the source set. The server selects the steps, never the
 // caller, and opening an item cannot inherit a sibling's approval.
@@ -55,6 +63,7 @@ func (s *Store) OpenJourneyDiscovery(ctx context.Context, project, version, item
 			reply = "This journey needs setup. Review what’s missing before preparing it."
 		}
 	}
+	plan.WholeApp.ScanOrigin = &JourneyScanOrigin{Version: version, Item: item}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("journey-discovery:"+version+":"+item)))
 	fingerprint := "journey-discovery:" + hash
 	err = tx.QueryRow(ctx, `SELECT task_id,id FROM chat_turns WHERE project_id=$1 AND fingerprint=$2`, project, fingerprint).Scan(&result.TaskID, &result.TurnID)

@@ -410,3 +410,27 @@ test('tracking one setup item preserves other gaps, exclusions and earlier repor
   assert.deepEqual(remaining.omitted, ['Delivery'])
   assert.equal(scopeLabel({plan_scopes:[plan]} as Run), '2 journeys needed setup · 1 check left out · Cancel order')
 })
+
+test('individual reviews and the full scan share items without hiding other scans or hand-written plans', async () => {
+  const { savedPlanItem, untrackedGaps } = await import('./workspace.ts')
+  const full = {task_id:'all', turn_id:'all', title:'Shop', scan_origin:{version:'v1'},
+    awaiting_review:['Buy','Track'], needs_setup:['Cancel','Return'], omitted:[]}
+  const data: CoverageData = {checks:[], scenarios:[], plans:[
+    {...full, turn_id:'one', scan_origin:{version:'v1',item:'ready:1'}, awaiting_review:['Track'], needs_setup:[]},
+    full,
+    {...full, turn_id:'next', scan_origin:{version:'v2'}},
+    {...full, turn_id:'manual', scan_origin:undefined},
+  ], journeys:[{
+    id:'returned', name:'Return', project_id:'shop', created_at:'',
+    saved_plan:{task_id:'single',turn_id:'single',item:'setup:0',expected_outcome:'Returned',
+      scan_origin:{version:'v1',item:'setup:1'}},
+  }]}
+  const gaps = untrackedGaps(data)
+  assert.deepEqual(gaps.map(p => [p.turn_id, p.awaiting_review, p.needs_setup]), [
+    ['one',['Track'],[]], ['all',['Buy'],['Cancel']],
+    ['next',['Buy','Track'],['Cancel','Return']], ['manual',['Buy','Track'],['Cancel','Return']],
+  ])
+  assert.equal(savedPlanItem(data.journeys, 'all', 'setup:1', full.scan_origin)?.id, 'returned')
+  assert.equal(savedPlanItem(data.journeys, 'all', 'ready:1', full.scan_origin), undefined)
+  assert.deepEqual(full.needs_setup, ['Cancel','Return'])
+})
