@@ -124,7 +124,14 @@
 .setup-receipts { font-size: 13px; margin: 8px 0; }
 .setup-receipts summary { cursor: pointer; color: var(--accent-strong); font-weight: 600; }
 .setup-receipts ul { padding: 0; list-style: none; max-height: 220px; overflow-y: auto; margin: 5px 0; }
-.setup-receipts li { display: flex; gap: 8px; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.setup-receipts li { border-bottom: 1px solid var(--line); }
+.setup-receipts li summary, .setup-receipts li > div { display: flex; align-items: center; gap: 7px; padding: 9px 0; color: var(--ink); }
+.setup-receipts li summary::-webkit-details-marker { display: none; }
+.setup-receipts li summary:hover, .setup-receipts li summary svg { color: var(--accent-strong); }
+.setup-receipts li summary svg { flex-shrink: 0; }
+.setup-receipts li details[open] svg { transform: rotate(90deg); }
+.setup-receipts li p { margin: 0 0 10px 22px; }
+.setup-receipts li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .setup-receipts li strong { color: var(--secondary); font-weight: 600; flex-shrink: 0; }
 .setup-line { flex-wrap: wrap; gap: 3px 8px; }
 .setup-line h3 { font-size: 15px; margin: 0; letter-spacing: -.015em; }

@@ -288,7 +288,7 @@ export type PreparationProgress = {
   finished: number
   ready: number
   partial: number
-  reviewed?: Pick<PreparationItem, 'item' | 'status'>[]
+  reviewed?: (Pick<PreparationItem, 'item' | 'status'> & { summary?: string })[]
   current?: string
   activity?: string
   activity_seconds?: number

@@ -1,4 +1,4 @@
-import { CircleCheck, Clock3, ListChecks, LoaderCircle, Pause, Play, RotateCw } from 'lucide-react'
+import { ChevronRight, CircleCheck, Clock3, ListChecks, LoaderCircle, Pause, Play, RotateCw } from 'lucide-react'
 import { formatDate, type PreparationItem } from './api'
 import type { useJourneyDiscovery } from './DiscoverySettings'
 import { preparationActivity, preparationTitle } from './journeyDiscovery'
@@ -25,6 +25,8 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
   if (job) {
     const stopped = job.status === 'paused' || job.status === 'failed'
     const activity = preparationActivity(job)
+    const unresolved = job.finished - job.ready - job.partial
+    const failed = job.reviewed?.filter(entry => entry.status === 'failed').length ?? 0
     return <section className="setup-panel" aria-label="Journey preparation">
       <div className="setup-main">
         <div className="setup-line" role="status">
@@ -35,12 +37,18 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
         <progress aria-label="Journeys reviewed" value={job.finished} max={job.total} />
         {job.status === 'working' && job.current && <p className="setup-current">{job.current}</p>}
         {activity && <p>{activity}</p>}
-        <p>{job.ready} ready · {job.partial} partial · {job.finished - job.ready - job.partial} unresolved</p>
+        <p>{job.ready} ready to add · {job.partial} partial · {job.reviewed?.length === job.finished
+          ? <>{unresolved - failed} blocked · {failed} unverified</> : <>{unresolved} unresolved</>}</p>
         {!!job.reviewed?.length && <details className="setup-receipts">
           <summary>See reviewed journeys</summary>
           <ul>{job.reviewed.map(entry => {
             const goal = plan?.needs_setup?.[Number(entry.item.split(':')[1])]
-            return goal && <li key={entry.item}><span>{goal.name}</span><strong>{labels[entry.status]}</strong></li>
+            if (!goal) return null
+            const label = <><span>{goal.name}</span><strong>{labels[entry.status]}</strong></>
+            return <li key={entry.item}>{entry.summary ? <details>
+              <summary><ChevronRight size={15} aria-hidden="true" />{label}</summary>
+              <p>{entry.summary}</p>
+            </details> : <div>{label}</div>}</li>
           })}</ul>
         </details>}
         {job.resume_at ? <p>The repository provider reached its request limit. QA Agent will retry automatically at <time dateTime={job.resume_at}>{formatDate(job.resume_at, true)}</time>. You can close this page.</p> :

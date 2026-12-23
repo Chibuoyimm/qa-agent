@@ -70,7 +70,7 @@ func (s *Store) JourneyDiscovery(ctx context.Context, project string, summary bo
         'ready',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "ready")')),
         'partial',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "partial")')),
         'reviewed',(SELECT jsonb_agg(jsonb_build_object('item',COALESCE(j.selected_items[ord::int],'setup:'||(ord-1)),
-             'status',result->'status') ORDER BY ord DESC)
+             'status',result->'status','summary',result->'summary') ORDER BY ord DESC)
            FROM jsonb_array_elements(j.results) WITH ORDINALITY AS done(result,ord))
     ) END
  FROM projects p LEFT JOIN project_journey_discovery d ON d.project_id=p.id

@@ -160,12 +160,12 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
       <div className="discovery-origin">
         <div>
           <h2>{items.length === 1 ? '1 journey found' : items.length + ' journeys found'}</h2>
-          <p>{ready.length} ready for review{approvedCount > 0 && ' (' + approvedCount + ' previously approved)'}
+          <p>{scan.setup && 'Current plan · '}{ready.length} ready for review{approvedCount > 0 && ' (' + approvedCount + ' previously approved)'}
             {' · '}{needsSetup.length} {needsSetup.length === 1 ? 'needs' : 'need'} setup</p>
         </div>
         {items.length > 0 && <button className="button button-primary" disabled={!!busy || saving} onClick={() => void open('review')}>
           {busy === 'review' ? <LoaderCircle size={17} className="spin" /> : <ListChecks size={17} />}
-          {scan.task_id ? 'Open full plan' : 'Review full plan'}
+          {scan.task_id ? 'Open' : 'Review'} {scan.setup ? 'current' : 'full'} plan
         </button>}
       </div>
       <div className="discovery-metadata">
@@ -254,7 +254,8 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
             {savedID ? <a className="link-button" href={'#/coverage?project=' + project + '&journey=' + savedID}>
               <BookmarkCheck size={16} /> {item.savedDiffers ? 'View saved' : 'Saved'}
             </a> : <button className="link-button" disabled={!!busy || saving} onClick={() => void open('save',item)}>
-              {busy === 'save'+item.item ? <LoaderCircle className="spin" size={16} /> : <Bookmark size={16} />} Save
+              {busy === 'save'+item.item ? <LoaderCircle className="spin" size={16} /> : <Bookmark size={16} />}
+              {partial ? 'Save full journey' : 'Save'}
             </button>}
             {partial ? <button className="button button-outline" disabled={!!busy || saving} onClick={() => void open('review', {
               name: partial.name, item: item.item.replace('setup:', 'partial:'),

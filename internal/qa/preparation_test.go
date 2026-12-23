@@ -104,7 +104,11 @@ func TestDiscoveryPreparation(t *testing.T) {
 	if err != nil || current.Setup == nil || current.Setup.ActivitySeconds < 120 || current.Setup.Activity != again.Activity || current.Setup.Current != "Send" {
 		t.Fatal("lost progress after leaving the page", err)
 	}
-	part := qa.PreparationResult{Status: "partial", Check: check("Send locally"), Missing: []string{"No delivery account"}, Sources: []qa.SetupSource{{Paths: []string{"shop.ts", "send.ts"}}}}
+	part := qa.PreparationResult{
+		Status: "partial", Summary: "Can send locally. Delivery needs an account.",
+		Check: check("Send locally"), Missing: []string{"No delivery account"},
+		Sources: []qa.SetupSource{{Paths: []string{"shop.ts", "send.ts"}}},
+	}
 	part.Check.Steps[1].TestID = "local-draft"
 	if err = store.CheckpointPreparation(ctx, &job, part); !errors.Is(err, qa.ErrConflict) {
 		t.Fatal("late reply", err)
@@ -149,7 +153,8 @@ func TestDiscoveryPreparation(t *testing.T) {
 	if err != nil || summary.Setup == nil || summary.Setup.Status != "failed" || summary.Setup.Ready != 1 || summary.Setup.Partial != 1 || summary.Setup.Finished != 2 || summary.Proposal != nil {
 		t.Fatal("unexpected progress", summary.Setup, err)
 	}
-	if len(summary.Setup.Reviewed) != 2 || summary.Setup.Reviewed[0].Item != "setup:1" || summary.Setup.Reviewed[0].Status != "partial" {
+	if len(summary.Setup.Reviewed) != 2 || summary.Setup.Reviewed[0].Item != "setup:1" ||
+		summary.Setup.Reviewed[0].Status != "partial" || summary.Setup.Reviewed[0].Summary != part.Summary {
 		t.Fatal("missing progress receipts")
 	}
 	control(scan.Version, "resume")

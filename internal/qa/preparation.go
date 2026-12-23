@@ -29,8 +29,9 @@ type PreparationProgress struct {
 // A lightweight receipt for a checkpoint. The full draft stays private
 // to the job until all the results can be published together.
 type PreparationPreview struct {
-	Item   string `json:"item"`
-	Status string `json:"status"`
+	Item    string `json:"item"`
+	Status  string `json:"status"`
+	Summary string `json:"summary,omitempty"`
 }
 
 type PreparationReport struct {
