@@ -339,7 +339,7 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
       <h3>{plan.individual ? 'Journey evidence' : 'Whole-app coverage'}</h3>
       <p>
         {plan.sources.length} project {plan.sources.length === 1 ? 'repository' : 'repositories'} · {proposal.scenarios.length}{' '}
-        ready for review
+        {plan.scan_origin?.item?.startsWith('partial:') ? 'partial check ready for review' : 'ready for review'}
         {setup.length > 0 && (
           <>
             {' '}

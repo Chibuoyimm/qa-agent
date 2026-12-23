@@ -63,7 +63,7 @@ func (s *Store) OpenJourneyDiscovery(ctx context.Context, project, version, item
 		if len(plan.Scenarios) == 0 {
 			reply = "This journey needs setup. Review what’s missing before preparing it."
 		} else if strings.HasPrefix(item, "partial:") {
-			reply = "This check covers part of the journey. The remaining steps still need setup. " + strings.Join(plan.Assumptions, " ")
+			reply = "This is a partial check. The full journey still needs setup."
 		}
 	} else {
 		for i := range plan.WholeApp.Sources {
@@ -201,9 +201,14 @@ func selectDiscoveryItem(plan *Proposal, item string) (string, error) {
 		return "", fmt.Errorf("%w: missing journey evidence", ErrInvalid)
 	}
 	if partial != nil {
+		// Keep the broader goal in the plan's untested scope, including
+		// historical reports after the narrower check has been approved.
+		gap := original.NeedsSetup[index-len(plan.Scenarios)]
+		gap.SourceRefs = refs
+		single.NeedsSetup = []SetupJourney{gap}
 		selected.Name = partial.Check.Name
 		plan.Scenarios = []ScenarioInput{*partial.Check}
-		plan.Assumptions = partial.Missing
+		plan.Assumptions = []string{}
 		single.Coverage = [][]string{refs}
 		if partial.Adapted != nil {
 			single.Adapted = []AdaptedCheck{*partial.Adapted}

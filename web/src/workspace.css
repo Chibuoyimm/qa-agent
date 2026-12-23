@@ -133,6 +133,11 @@ summary { cursor: pointer; overflow-wrap: anywhere; }
 .review-plan { border-top: 1px solid var(--line); margin-top: 18px; scroll-margin-top: 12px; }
 .review-plan:focus { outline: none; }
 .review-plan:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.partial-notice { background: #fff8e9; border: 1px solid #efdfbd; border-radius: 12px; color: #704a12; margin-top: 16px; padding: 13px 16px; font-size: 14px; overflow-wrap: anywhere; }
+.partial-notice details { margin-top: 6px; }
+.review-plan .partial-notice summary { color: #79511e; font-weight: 550; }
+.partial-notice ul { margin: 6px 0 0; padding-left: 18px; }
+.partial-notice li + li { margin-top: 7px; }
 .plan-decision { position: sticky; top: var(--nav-space, 0px); z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; background: white; padding: 12px 0 9px; }
 .plan-decision .eyebrow { margin: 0 0 3px; }
 .plan-decision h3 { margin: 0; font-size: 18px; }

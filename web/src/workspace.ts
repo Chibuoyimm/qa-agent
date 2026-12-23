@@ -213,6 +213,9 @@ export function scopeLabel(run: Run) {
 // The individual review and its parent plan share one suggestion. New scans
 // and unrelated chat drafts, even ones with identical titles, remain distinct.
 function planItemKey(turn: string, item: string, origin?: JourneyScanOrigin) {
+  if (origin?.item?.startsWith('partial:') && item === 'setup:0') {
+    return 'scan/' + origin.version + '/setup:' + origin.item.slice('partial:'.length)
+  }
   return origin ? 'scan/' + origin.version + '/' + (origin.item || item) : turn + '/' + item
 }
 

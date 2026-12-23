@@ -178,6 +178,10 @@ func TestDiscoveryPreparation(t *testing.T) {
 			t.Fatal("incorrect review", err)
 		}
 		if task == scoped.TaskID {
+			gaps := page.Turns[0].Proposal.WholeApp.NeedsSetup
+			if len(gaps) != 1 || gaps[0].Name != "Send" || gaps[0].MissingSetup[0] != "No delivery account" {
+				t.Fatal("partial review removed the untested goal")
+			}
 			paths := page.Turns[0].Proposal.WholeApp.Sources[0].Paths
 			if len(paths) != 2 || paths[1] != "send.ts" {
 				t.Fatal("additional setup evidence missing or duplicated")

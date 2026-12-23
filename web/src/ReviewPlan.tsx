@@ -116,13 +116,22 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
   }
   if (!drafts.length) return null
   const count = approval ? approval.scenario_ids.length : selected.length
-  const runLabel = completeJourney ? 'journey' : checkCount(count)
+  const partial = turn.proposal?.whole_app?.scan_origin?.item?.startsWith('partial:')
+  const original = partial ? turn.proposal?.whole_app?.needs_setup?.[0] : undefined
+  const runLabel = partial ? 'partial check' : completeJourney ? 'journey' : checkCount(count)
   const actionLabel = approval ? `Run ${runLabel} again` : `Approve & run ${runLabel}`
   const locked = busy || saving
   const blocked = !approval && (!count || count > 50 || needsRevision || invalidAlert !== undefined || (edited && !reviewed))
   const policyLabel = settings.mode === 'blocking' ? 'Block release on failure' : 'Report findings'
 
   return <section className="review-plan" id={`review-${turn.id}`} tabIndex={-1} aria-label={approval ? 'Approved plan' : 'Review the plan'}>
+    {partial && <div className="partial-notice" role="note">
+      <strong>This check covers part of the journey{original ? ' “' + original.name + '”' : ''}.</strong>
+      {original ? <details>
+        <summary>What’s still untested ({original.missing_setup.length})</summary>
+        <ul>{original.missing_setup.map((gap,i) => <li key={i}>{gap}</li>)}</ul>
+      </details> : <p>The full journey still needs setup.</p>}
+    </div>}
     <header className="plan-decision">
       <div><div className="eyebrow">{approval ? 'APPROVED PLAN' : 'REVIEW THE PLAN'}</div>
         <h3 aria-live="polite">{checkCount(count)} {approval ? 'approved' : 'selected'}</h3>

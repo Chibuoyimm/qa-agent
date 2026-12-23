@@ -468,6 +468,20 @@ test('individual reviews and the full scan share items without hiding other scan
   assert.deepEqual(full.needs_setup, ['Cancel','Return'])
 })
 
+test('a saved partial check leaves its original journey untested', async () => {
+  const { savedPlanItem, untrackedGaps } = await import('./workspace.ts')
+  const origin = {version:'v1',item:'partial:2'}
+  const scope = {task_id:'t',turn_id:'one',title:'Order',scan_origin:origin,awaiting_review:['Cancel locally'],needs_setup:['Cancel and refund'],omitted:[]}
+  const data: CoverageData = {checks:[], scenarios:[], plans:[scope], journeys:[{
+    id:'local', name:'Cancel locally', project_id:'shop',created_at:'',
+    saved_plan:{task_id:'t',turn_id:'one',item:'ready:0',expected_outcome:'Cancelled',scan_origin:origin},
+  }]}
+  assert.equal(savedPlanItem(data.journeys,'one','setup:0',origin),undefined)
+  const [gap]=untrackedGaps(data)
+  assert.deepEqual(gap.needs_setup,['Cancel and refund'])
+  assert.deepEqual(gap.awaiting_review,[])
+})
+
 test('record revisions cannot supply inputs or cross participants and list counts are fixed', () => {
   const before: Step = {action:'remember_revision',path:'/mine',json_pointer:'/updated_at'}
   const after: Step = {...before,action:'assert_revision_unchanged'}
