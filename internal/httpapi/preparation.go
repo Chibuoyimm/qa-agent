@@ -151,7 +151,6 @@ func (a *API) publishPrepared(ctx context.Context, job qa.PreparationJob) error 
 
 func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.Input, goal qa.SetupJourney, repos []preparationRepo) (qa.PreparationResult, error) {
 	in.Prompt = "Prepare the full journey “" + goal.Name + "” for review. Identify anything still missing. Do not approve or run tests."
-	in.AuthorizeSubmission = func(call context.Context) error { return a.store.AuthorizePreparation(call, job, goal.Name) }
 	details, files := preparationContext(job.Plan.WholeApp, goal, repos)
 	in.Context += details
 	if len(job.Plan.Questions) > 0 {
@@ -169,7 +168,7 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 	for turn := 0; turn < 6; turn++ {
 		if len(files) > 0 {
 			job.Activity = "Reading repository files"
-			if err := in.AuthorizeSubmission(ctx); err != nil {
+			if err := a.store.AuthorizePreparation(ctx, job, goal.Name); err != nil {
 				return result, err
 			}
 			extra, err := a.readPreparationFiles(ctx, job.ProjectID, repos, files, seen, sources, 260_000-len(in.Context))
@@ -198,6 +197,15 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 		}
 		var err error
 		started := time.Now()
+		// A turn first drafts the steps. Only a valid draft goes on to
+		// the separate review request. Both requests must renew the lease.
+		in.AuthorizeSubmission = func(call context.Context) error {
+			if err := a.store.AuthorizePreparation(call, job, goal.Name); err != nil {
+				return err
+			}
+			job.Activity = "Reviewing the proposed steps"
+			return nil
+		}
 		result, files, err = a.planner.PrepareJourney(ctx, in, goal)
 		a.logger.Info("journey preparation", "journey", len(job.Results)+1, "round", turn+1,
 			"files", len(seen), "bytes", len(in.Context), "decision", result.Status, "requested", len(files), "elapsed", time.Since(started).Round(time.Second))

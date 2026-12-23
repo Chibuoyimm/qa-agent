@@ -12,15 +12,16 @@ import (
 )
 
 type PreparationProgress struct {
-	Status   string               `json:"status"`
-	Total    int                  `json:"total"`
-	Finished int                  `json:"finished"`
-	Ready    int                  `json:"ready"`
-	Partial  int                  `json:"partial"`
-	Current  string               `json:"current,omitempty"`
-	Activity string               `json:"activity,omitempty"`
-	Problem  string               `json:"problem,omitempty"`
-	Reviewed []PreparationPreview `json:"reviewed,omitempty"`
+	Status          string               `json:"status"`
+	Total           int                  `json:"total"`
+	Finished        int                  `json:"finished"`
+	Ready           int                  `json:"ready"`
+	Partial         int                  `json:"partial"`
+	Current         string               `json:"current,omitempty"`
+	Activity        string               `json:"activity,omitempty"`
+	ActivitySeconds int                  `json:"activity_seconds,omitempty"`
+	Problem         string               `json:"problem,omitempty"`
+	Reviewed        []PreparationPreview `json:"reviewed,omitempty"`
 }
 
 // A lightweight receipt for a checkpoint. The full draft stays private
@@ -206,7 +207,8 @@ func (job PreparationJob) ConflictsWithDraft(result PreparationResult) bool {
 // The lease is checked again immediately before each provider call. Pause,
 // rescan, changing a repository and disabling discovery all revoke it.
 func (s *Store) AuthorizePreparation(ctx context.Context, job PreparationJob, name string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE journey_preparations j SET current_name=$4,activity=$5,available_at=now()+interval '15 minutes'
+	tag, err := s.db.Exec(ctx, `UPDATE journey_preparations j SET current_name=$4,activity=$5,
+ activity_started_at=now(),available_at=now()+interval '15 minutes'
  WHERE project_id=$1 AND version=$2 AND lease=$3 AND status='working' AND available_at>now()
  AND EXISTS(SELECT FROM projects p WHERE p.id=j.project_id AND p.base_url=j.target)`,
 		job.ProjectID, job.Version, job.Lease, name, job.Activity)

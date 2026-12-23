@@ -291,6 +291,7 @@ export type PreparationProgress = {
   reviewed?: Pick<PreparationItem, 'item' | 'status'>[]
   current?: string
   activity?: string
+  activity_seconds?: number
   problem?: string
 }
 export type SetupSource = { repository: string; role?: string; ref?: string; provider?: string; commit?: string; paths: string[]; note?: string; limited?: boolean }

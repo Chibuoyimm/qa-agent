@@ -64,6 +64,8 @@ func (s *Store) JourneyDiscovery(ctx context.Context, project string, summary bo
     CASE WHEN j.project_id IS NOT NULL THEN jsonb_build_object(
         'status',j.status,'total',j.total,'finished',jsonb_array_length(j.results),
         'current',j.current_name,'problem',j.problem,'activity',j.activity,
+        'activity_seconds',CASE WHEN j.status='working' AND j.activity<>'' THEN
+            GREATEST(0,floor(extract(epoch FROM now()-j.activity_started_at))::int) END,
         'ready',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "ready")')),
         'partial',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "partial")')),
         'reviewed',(SELECT jsonb_agg(jsonb_build_object('item',COALESCE(j.selected_items[ord::int],'setup:'||(ord-1)),

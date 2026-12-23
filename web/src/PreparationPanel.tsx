@@ -1,6 +1,7 @@
 import { CircleCheck, ListChecks, LoaderCircle, Pause, Play, RotateCw } from 'lucide-react'
 import { formatDate, type PreparationItem } from './api'
 import type { useJourneyDiscovery } from './DiscoverySettings'
+import { preparationActivity, preparationTitle } from './journeyDiscovery'
 
 const labels = {
   ready: 'newly ready', partial: 'partial', blocked: 'blocked', failed: 'unverified',
@@ -23,18 +24,17 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
   const disabled = saving || locked
   if (job) {
     const stopped = job.status === 'paused' || job.status === 'failed'
-    const heading = job.status === 'failed' ? 'Setup interrupted' : stopped ? 'Setup paused'
-      : job.status === 'queued' ? 'Setup queued' : 'Preparing journeys'
+    const activity = preparationActivity(job)
     return <section className="setup-panel" aria-label="Journey preparation">
       <div className="setup-main">
         <div className="setup-line" role="status">
           {!stopped && <LoaderCircle size={16} className="spin" aria-hidden="true" />}
-          <h3>{heading}</h3>
+          <h3>{preparationTitle[job.status]}</h3>
           <span>{job.finished} of {job.total} reviewed</span>
         </div>
         <progress aria-label="Journeys reviewed" value={job.finished} max={job.total} />
         {job.status === 'working' && job.current && <p className="setup-current">{job.current}</p>}
-        {job.status === 'working' && job.activity && <p>{job.activity}</p>}
+        {activity && <p>{activity}</p>}
         <p>{job.ready} ready · {job.partial} partial · {job.finished - job.ready - job.partial} unresolved</p>
         {!!job.reviewed?.length && <details className="setup-receipts">
           <summary>See reviewed journeys</summary>

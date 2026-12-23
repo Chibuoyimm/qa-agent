@@ -3,7 +3,7 @@ import { PlanGaps } from './PlanScope'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, GitBranch, LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import { useJourneyDiscovery } from './DiscoverySettings'
-import { discoveryURL } from './journeyDiscovery'
+import { discoveryURL, preparationTitle } from './journeyDiscovery'
 import DiscoveredJourneys from './DiscoveredJourneys'
 import { api, formatDate, type CoverageData, type Project } from './api'
 import { coverageGroups, coverageSummary, checkOutcome, checkOutcomes, untrackedGaps, errorText, stepLabel } from './workspace'
@@ -80,9 +80,9 @@ export default function Coverage({ token, project, revision, discovered, selecte
           {discovery.scan?.status === 'ready' && <span className="discovered-total">{(discovery.scan.ready_count ?? 0) + (discovery.scan.setup_count ?? 0)}</span>}
         </a>
       </nav>
-      {!discovered && discovery.pending && <p role="status" className="discovery-progress">
-        {discovery.scan?.setup ? `Preparing journeys · ${discovery.scan.setup.finished} of ${discovery.scan.setup.total} reviewed` :
-          discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>View progress</a>
+      {!discovered && (discovery.pending || discovery.scan?.setup) && <p role="status" className="discovery-progress">
+        {discovery.scan?.setup ? `${preparationTitle[discovery.scan.setup.status]} · ${discovery.scan.setup.finished} of ${discovery.scan.setup.total} reviewed` :
+          discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>{discovery.pending ? 'View progress' : 'View setup'}</a>
       </p>}
       {error && (
         <div className="error-banner" role="alert">

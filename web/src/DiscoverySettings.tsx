@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowRight, GitBranch, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, formatDate, providerName, type DiscoveryModel, type JourneyDiscovery } from './api'
-import { discoveryURL } from './journeyDiscovery'
+import { discoveryURL, preparationTitle } from './journeyDiscovery'
 import { ReviewModelFields, useReviewModel } from './ReviewModel'
 import { errorText } from './workspace'
 
@@ -188,7 +188,7 @@ export function DiscoverySettings({ token, project, state, compact = false }: {
           {scan?.completed_at && ' · Last scan ' + formatDate(scan.completed_at)}</p>}
         {scan?.settings?.prepare_setup && <p className="discovery-model">Automatic setup is on</p>}
         {scan?.setup ? <p role="status" className="discovery-progress">
-          {scan.setup.status === 'paused' ? 'Setup paused' : scan.setup.status === 'failed' ? 'Setup interrupted' : 'Preparing journeys'} · {scan.setup.finished} of {scan.setup.total} reviewed
+          {preparationTitle[scan.setup.status]} · {scan.setup.finished} of {scan.setup.total} reviewed
         </p> : pending && <p role="status" className="discovery-progress">{scan?.progress || 'Queued for discovery…'}</p>}
         {scan?.status === 'waiting' && <p role="status">Ready for your first repository.</p>}
       </div>

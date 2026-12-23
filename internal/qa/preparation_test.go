@@ -91,6 +91,17 @@ func TestDiscoveryPreparation(t *testing.T) {
 	if again.Lease == job.Lease || len(again.Results) != 1 {
 		t.Fatal("lost checkpoint or reused lease")
 	}
+	again.Activity = "Reviewing the proposed steps"
+	if err = store.AuthorizePreparation(ctx, again, "Send"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, "UPDATE journey_preparations SET activity_started_at=now()-interval '2 minutes' WHERE project_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.JourneyDiscovery(ctx, id, true)
+	if err != nil || current.Setup == nil || current.Setup.ActivitySeconds < 120 || current.Setup.Activity != again.Activity || current.Setup.Current != "Send" {
+		t.Fatal("lost progress after leaving the page", err)
+	}
 	part := qa.PreparationResult{Status: "partial", Check: check("Send locally"), Missing: []string{"No delivery account"}, Sources: []qa.SetupSource{{Paths: []string{"shop.ts", "send.ts"}}}}
 	part.Check.Steps[1].TestID = "local-draft"
 	if err = store.CheckpointPreparation(ctx, &job, part); !errors.Is(err, qa.ErrConflict) {

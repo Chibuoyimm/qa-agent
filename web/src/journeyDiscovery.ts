@@ -1,4 +1,14 @@
-import type { CoverageData, Journey, JourneyDiscovery, PreparationItem, SourceSurvey, Step } from './api'
+import type { CoverageData, Journey, JourneyDiscovery, PreparationItem, PreparationProgress, SourceSurvey, Step } from './api'
+
+export const preparationTitle: Record<PreparationProgress['status'], string> = {
+  queued: 'Setup queued', working: 'Preparing journeys', paused: 'Setup paused', failed: 'Setup interrupted',
+}
+
+export function preparationActivity(job: PreparationProgress) {
+  if (job.status !== 'working' || !job.activity) return ''
+  const minutes = Math.floor((job.activity_seconds ?? 0) / 60)
+  return minutes > 0 ? job.activity + ' · ' + minutes + ' min elapsed' : job.activity
+}
 
 export type DiscoveredJourney = {
   item: string
