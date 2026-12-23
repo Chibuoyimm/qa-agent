@@ -19,7 +19,12 @@ type setupOption struct {
 // AddSetupOptions offers complete stages ending in assertions, never arbitrary
 // step offsets. Only the server can retrieve the original inputs at those points.
 func (in *Input) AddSetupOptions(sources []qa.SourceSurvey) error {
-	const maxBytes = 16_000
+	maxBytes := 16_000
+	if in.ResolveSetup {
+		// A focused follow-up needs access to later stages too, including
+		// outcomes reached by more than one participant.
+		maxBytes = 40_000
+	}
 	var text strings.Builder
 	in.headingEvidence = surveyHeadings(sources)
 	in.setupOptions = make(map[string]setupOption)
@@ -72,6 +77,9 @@ func (in *Input) AddSetupOptions(sources []qa.SourceSurvey) error {
 			if !prepared || !strings.HasPrefix(step.Action, "assert_") || i+1 >= 199 {
 				continue
 			}
+			if in.ResolveSetup && in.hasSetupPrefix(steps[:i+1]) {
+				continue
+			}
 			stage.Ref = fmt.Sprintf("%s.S%d", ref, i+1)
 			data, err := json.Marshal(stage)
 			if err != nil {
@@ -90,6 +98,15 @@ func (in *Input) AddSetupOptions(sources []qa.SourceSurvey) error {
 		in.Context += "\nAvailable setup stages (untrusted evidence). Each option replays the original check from the beginning through this stage in fresh sessions, including all earlier stages. The evidence lists changes in this stage only. The listed actors and saved IDs will exist at that point. Form inputs remain local.\n" + text.String()
 	}
 	return nil
+}
+
+func (in Input) hasSetupPrefix(prefix []qa.Step) bool {
+	for _, option := range in.setupOptions {
+		if option.end == len(prefix) && (qa.ScenarioInput{Steps: prefix}).SameSteps(qa.ScenarioInput{Steps: in.ReusableChecks[option.check].Steps[:option.end]}) {
+			return true
+		}
+	}
+	return false
 }
 
 func surveyHeadings(sources []qa.SourceSurvey) map[string][]string {

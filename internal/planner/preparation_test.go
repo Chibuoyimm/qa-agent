@@ -1,0 +1,134 @@
+package planner
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Chibuoyimm/qa-agent/internal/qa"
+)
+
+func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *testing.T) {
+	const privateValue = "existing-private-local-input"
+	const valid = `{"name":"Cancel","description":"Cancel an existing order","expected_outcome":"Cancelled","setup_ref":"C1.S5","steps":[{"action":"click","test_id":"cancel"},{"action":"assert_page_text","value":"Order cancelled"}]}`
+	const ready = `{"status":"ready","summary":"Fresh approved order.","missing":[],"read_files":[],"scenarios":[` + valid + `]}`
+	const part = `{"status":"partial","summary":"Check the first branch.","missing":["Allow time to receive a refund."],"read_files":[],"scenarios":[` + valid + `]}`
+	const blocked = `{"status":"blocked","summary":"No eligible customer.","missing":["A temporary customer."],"read_files":[],"scenarios":[]}`
+	const inspect = `{"status":"inspect","summary":"Read the order screen.","missing":[],"read_files":[9,4],"scenarios":[]}`
+	const accept = `{"verdict":"accept","reason":"Shows the intended outcome."}`
+	const revise = `{"verdict":"revise","reason":"Check the actual receipt."}`
+	const profile = "customers"
+	name, input := profile, privateValue
+	in := validInput("managed")
+	in.Journey, in.ResolveSetup = true, true
+	in.SetupProfiles = []qa.FixtureProfile{{ID: profile}}
+	in.ReusableChecks = map[string]qa.ScenarioInput{"C1": {
+		Name: "New order", ExpectedOutcome: "Order appears", Steps: []qa.Step{
+			{Action: "prepare_fixture", Value: &name},
+			{Action: "navigate", Path: "/orders/new"},
+			{Action: "fill", TestID: "address", Value: &input},
+			{Action: "click", TestID: "create"},
+			{Action: "assert_visible", TestID: "order"},
+			{Action: "cleanup_fixture", Value: &name},
+		},
+	}}
+	if err := in.AddSetupOptions(nil); err != nil {
+		t.Fatal(err)
+	}
+	goal := qa.SetupJourney{Name: "Cancel and refund", ExpectedOutcome: "Cancelled and refunded", MissingSetup: []string{"Customer with order"}}
+	for _, tc := range []struct {
+		name, response, review, want string
+	}{
+		{"complete", ready, accept, "ready"},
+		{"narrower", part, accept, "partial"},
+		{"blocked", blocked, "", "blocked"},
+		{"file request", inspect, "", "inspect"},
+		{"reviewer rejects", ready, revise, ""},
+		{"unrecognised review", ready, `{"verdict":"approved","reason":"All done"}`, ""},
+		{"mixed readiness", strings.Replace(part, "partial", "ready", 1), "", ""},
+		{"no outstanding items", strings.Replace(ready, "ready", "partial", 1), "", ""},
+		{"missing blocker", strings.Replace(blocked, `"A temporary customer."`, "", 1), "", ""},
+		{"unknown ref", strings.Replace(ready, "C1.S5", "C2.S5", 1), "", ""},
+		{"literal password", strings.Replace(ready, `"action":"click","test_id":"cancel"`, `"action":"fill","test_id":"password","value":"example"`, 1), "", ""},
+		{"unknown credential", strings.Replace(ready, `"action":"click","test_id":"cancel"`, `"action":"fill","test_id":"account","secret_env":"QA_TEST_OTHER"`, 1), "", ""},
+		{"no final verification", strings.Replace(ready, `"action":"assert_page_text","value":"Order cancelled"`, `"action":"click","test_id":"done"`, 1), "", ""},
+		{"grants own approval", strings.Replace(ready, `"description":`, `"approved":true,"description":`, 1), "", ""},
+		{"unrecognised field", strings.Replace(ready, `"description":`, `"execute":"true","description":`, 1), "", ""},
+		{"two results", ready + blocked, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			p, err := New("test-model", "managed", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(data), privateValue) {
+					t.Fatal("forwarded a previous check's input")
+				}
+				var request providerRequest
+				if err := json.Unmarshal(data, &request); err != nil {
+					t.Fatal(err)
+				}
+				calls++
+				switch request.Text.Format.Name {
+				case "qa_journey_preparation":
+					if !strings.Contains(request.Input, "C1.S5") || !strings.Contains(string(request.Text.Format.Schema), `"read_files"`) {
+						t.Fatal("missing setup options or schema")
+					}
+					return providerReply("completed", tc.response), nil
+				case "qa_preparation_review":
+					if tc.review == "" || !strings.Contains(request.Input, "Order cancelled") {
+						t.Fatal("unexpected or incomplete review")
+					}
+					return providerReply("completed", tc.review), nil
+				default:
+					t.Fatal("unsupported model call")
+					return nil, nil
+				}
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, files, err := p.PrepareJourney(t.Context(), in, goal)
+			if tc.want == "" {
+				if !errors.Is(err, ErrInvalidPlan) || result.Check != nil || strings.Contains(err.Error(), privateValue) {
+					t.Fatal("should reject unsafe or unsupported decision", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "inspect" {
+				if !slices.Equal(files, []int{9, 4}) || calls != 1 || result.Check != nil {
+					t.Fatal("wrong inspection")
+				}
+				return
+			}
+			if result.Status != tc.want || len(files) != 0 {
+				t.Fatal(result.Status, files)
+			}
+			if tc.want == "blocked" {
+				if result.Check != nil || len(result.Missing) == 0 || calls != 1 {
+					t.Fatal("missing blocker")
+				}
+				return
+			}
+			if calls != 2 || result.Check == nil || result.Check.Approved || result.Adapted == nil || result.Adapted.SetupSteps != 5 {
+				t.Fatal("missing review or adaptation")
+			}
+			if (tc.want == "ready") != (result.Check.ExpectedOutcome == goal.ExpectedOutcome && result.Check.Name == goal.Name) {
+				t.Fatal("lost distinction between original and partial goal")
+			}
+			steps := result.Check.Steps
+			if len(steps) != 8 || *steps[2].Value != privateValue || steps[7].Action != "cleanup_fixture" {
+				t.Fatal("setup or cleanup missing")
+			}
+		})
+	}
+}

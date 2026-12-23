@@ -253,13 +253,15 @@ func (p *Planner) Config() Config {
 	return cfg
 }
 
+const maxSetupContextBytes = 360_000
+
 func (p *Planner) Validate(in Input, byokKey string) error {
 	contextLimit := qa.MaxPlanContextBytes
 	if in.WholeApp && in.SurveyRefs != nil || in.Evidence != nil {
 		contextLimit = qa.MaxSurveyContextBytes
 	}
 	if in.ResolveSetup || in.SignIn {
-		contextLimit = 360_000
+		contextLimit = maxSetupContextBytes
 	}
 	if len(strings.TrimSpace(in.Prompt)) == 0 || len(in.Prompt) > 4000 ||
 		(len(strings.TrimSpace(in.Context)) == 0 && len(in.RepositorySnapshotIDs) == 0 && in.DiscoveryID == "") || len(in.Context) > contextLimit || !in.Consent {
@@ -609,6 +611,12 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 	// cases. Give synthesis the longer budget within the request deadline.
 	if in.Journey || in.WholeApp || in.SignIn || (in.Evidence != nil && spec.name == p.proposalSpec().name) {
 		deadline *= 4
+	}
+	// Setup runs independently of an HTTP request. A detailed multi-actor
+	// draft may need more time than an interactive proposal. Keep this
+	// below the preparation lease, refreshed before each provider call.
+	if spec.name == "qa_journey_preparation" || spec.name == "qa_preparation_review" {
+		deadline *= 2
 	}
 	providerCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()

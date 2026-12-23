@@ -91,24 +91,28 @@ func (p *Planner) InferJourneys(ctx context.Context, in Input, key string, repo 
 	return result.Journeys, result.Gaps, nil
 }
 
+type objectSchema struct {
+	Type                 string                     `json:"type"`
+	AdditionalProperties bool                       `json:"additionalProperties"`
+	Required             []string                   `json:"required"`
+	Properties           map[string]json.RawMessage `json:"properties"`
+	Defs                 map[string]json.RawMessage `json:"$defs,omitempty"`
+}
+
+type checkArraySchema struct {
+	Type        string       `json:"type"`
+	Description string       `json:"description"`
+	Items       objectSchema `json:"items"`
+	MaxItems    int          `json:"maxItems,omitempty"`
+}
+
 func wholeAppSchema() (json.RawMessage, error) {
 	// Use the compact journey form, including controls inside named dialogs.
-	type objectSchema struct {
-		Type                 string                     `json:"type"`
-		AdditionalProperties bool                       `json:"additionalProperties"`
-		Required             []string                   `json:"required"`
-		Properties           map[string]json.RawMessage `json:"properties"`
-		Defs                 map[string]json.RawMessage `json:"$defs,omitempty"`
-	}
 	var schema objectSchema
 	if err := json.Unmarshal(setupSchema, &schema); err != nil {
 		return nil, err
 	}
-	var scenarios struct {
-		Type        string       `json:"type"`
-		Description string       `json:"description"`
-		Items       objectSchema `json:"items"`
-	}
+	var scenarios checkArraySchema
 	if err := json.Unmarshal(schema.Properties["scenarios"], &scenarios); err != nil {
 		return nil, err
 	}

@@ -80,7 +80,17 @@ func (p *Planner) streamSubscription(ctx context.Context, in Input, key string, 
 	if contentType := strings.Split(response.Header.Get("Content-Type"), ";")[0]; contentType != "" && contentType != "text/event-stream" {
 		return providerResponse{}, ErrInvalidResponse
 	}
-	return readSubscriptionStream(response.Body)
+	// A single preparation response is much smaller than a whole plan.
+	// Stop oversized generations while streaming, before a lengthy answer
+	// consumes the entire provider timeout and stalls other journeys.
+	var maxText int
+	switch spec.name {
+	case "qa_journey_preparation":
+		maxText = maxPreparationBytes
+	case "qa_preparation_review":
+		maxText = 4096
+	}
+	return readSubscriptionStream(response.Body, maxText)
 }
 
 func subscriptionFailure(code string, status int) error {
@@ -110,13 +120,14 @@ func subscriptionFailure(code string, status int) error {
 	}
 }
 
-func readSubscriptionStream(body io.Reader) (providerResponse, error) {
+func readSubscriptionStream(body io.Reader, maxText int) (providerResponse, error) {
 	limited := &io.LimitedReader{R: body, N: (8 << 20) + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 2<<20)
 	var data strings.Builder
 	eventName := ""
 	responseID := ""
+	textBytes := 0
 	var items []providerOutputItem
 	consume := func() (providerResponse, bool, error) {
 		if data.Len() == 0 {
@@ -125,6 +136,7 @@ func readSubscriptionStream(body io.Reader) (providerResponse, error) {
 		}
 		var event struct {
 			Type        string             `json:"type"`
+			Delta       json.RawMessage    `json:"delta"`
 			Code        string             `json:"code"`
 			OutputIndex *int               `json:"output_index"`
 			Item        providerOutputItem `json:"item"`
@@ -144,6 +156,17 @@ func readSubscriptionStream(body io.Reader) (providerResponse, error) {
 		data.Reset()
 		eventName = ""
 		switch event.Type {
+		case "response.output_text.delta":
+			if maxText > 0 {
+				var delta string
+				if json.Unmarshal(event.Delta, &delta) != nil {
+					return providerResponse{}, false, ErrInvalidResponse
+				}
+				textBytes += len(delta)
+				if textBytes > maxText {
+					return providerResponse{}, false, ErrResponseLimit
+				}
+			}
 		case "response.created":
 			if responseID != "" || len(items) != 0 {
 				return providerResponse{}, false, ErrInvalidResponse

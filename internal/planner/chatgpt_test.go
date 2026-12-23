@@ -25,6 +25,17 @@ func completedEvent(t *testing.T) string {
 	return "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + string(body) + "}\n\n"
 }
 
+func TestPreparationStreamLimit(t *testing.T) {
+	// Escaped data counts towards the limit by its decoded byte length.
+	const delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\\nb\"}\n\n"
+	if _, err := readSubscriptionStream(strings.NewReader(delta+delta), 5); !errors.Is(err, ErrResponseLimit) {
+		t.Fatal("did not interrupt an oversized draft", err)
+	}
+	if _, err := readSubscriptionStream(strings.NewReader(delta+delta), 6); !errors.Is(err, ErrIncompleteResponse) {
+		t.Fatal("an incomplete response cannot become a draft", err)
+	}
+}
+
 func TestSubscriptionStreamBoundaries(t *testing.T) {
 	completed := completedEvent(t)
 	delta := "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
@@ -47,7 +58,7 @@ func TestSubscriptionStreamBoundaries(t *testing.T) {
 		{"oversized stream", strings.Repeat(": heartbeat\n\n", 700000) + completed, ErrResponseLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := readSubscriptionStream(strings.NewReader(tc.body))
+			result, err := readSubscriptionStream(strings.NewReader(tc.body), 0)
 			if tc.want == nil {
 				if err != nil || result.Status != "completed" || len(result.Output) != 1 {
 					t.Fatalf("result: %+v, error %v", result, err)
@@ -104,7 +115,7 @@ func TestSubscriptionStreamCollectsFinishedItemsBeforeCompletion(t *testing.T) {
 		{"quota after finished item", created + done + `data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}` + "\n\n", chatgpt.ErrUsageLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := readSubscriptionStream(strings.NewReader(tc.body))
+			result, err := readSubscriptionStream(strings.NewReader(tc.body), 0)
 			if tc.want == nil {
 				if err != nil || result.Status != "completed" || len(result.Output) != 1 || result.Output[0].Content[0].Text != validOutput {
 					t.Fatalf("result %+v error %v", result, err)
