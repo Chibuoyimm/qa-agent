@@ -97,6 +97,7 @@ try {
     env: {...process.env, TEST_DATABASE_URL:env.DATABASE_URL, QA_VERIFY_WHOLE_APP_BROWSER:'1', QA_WHOLE_APP_WEB_DIR:builtWeb},
   });
   observations.push({name:'Empty project to connected frontend and backend, source discovery, one reviewed plan and two passing browser journeys',status:'passed'});
+  observations.push({name:'Automatic journey discovery, scoped approval and execution, saved setup and checks, branch update and opt-out',status:'passed'});
   observations.push({name:'Repeat whole-app request reuses both approved checks and builds a third journey from the approved checkout. All three pass after fresh approval.',status:'passed'});
   observations.push({name:'Selected masked screen reviewed with a model fixture, linked to the correct browser step and included in the saved explanation without changing the gate',status:'passed'});
   observations.push({name:'Automatic UX review opted in for a project, saved for an unattended browser run and recheck, then disabled without altering previous reports',status:'passed'});

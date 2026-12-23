@@ -11,7 +11,7 @@ const sourceStatus: Record<SourceSurvey['status'], string> = {
   unavailable: 'Could not read',
 }
 
-function EvidenceFiles({ source, paths }: { source: SourceSurvey; paths: string[] }) {
+export function EvidenceFiles({ source, paths }: { source: SourceSurvey; paths: string[] }) {
   function fileURL(path: string) {
     if (!/^[0-9a-f]{40}$/i.test(source.commit_sha)) return undefined
     if (source.provider === 'github') {
@@ -335,8 +335,8 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
     .map(({ source, journey }) => `${journey.name} · ${source.repository}`)
   const gaps = plan.sources.flatMap((source) => source.gaps.map((gap) => `${source.repository} · ${gap}`))
   return (
-    <section className="whole-app-review" aria-label="Whole-app coverage">
-      <h3>Whole-app coverage</h3>
+    <section className="whole-app-review" aria-label={plan.individual ? 'Journey evidence' : 'Whole-app coverage'}>
+      <h3>{plan.individual ? 'Journey evidence' : 'Whole-app coverage'}</h3>
       <p>
         {plan.sources.length} project {plan.sources.length === 1 ? 'repository' : 'repositories'} · {proposal.scenarios.length}{' '}
         ready for review
@@ -384,11 +384,13 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
               </>
             )}
             <p>
-              {source.eligible_files
+              {plan.individual
+                ? `${source.paths.length} ${source.paths.length === 1 ? 'file' : 'files'} cited for this journey`
+                : source.eligible_files
                 ? `Read ${source.paths.length} of ${source.eligible_files} eligible ${source.eligible_files === 1 ? 'file' : 'files'}`
                 : `${source.paths.length} ${source.paths.length === 1 ? 'file' : 'files'} inspected`}
-              {(source.batches_read ?? 0) > 1 && <> in {source.batches_read} batches</>}
-              {source.inventory_excluded ? <> · {source.inventory_excluded} inventory entries excluded</> : null}
+              {!plan.individual && (source.batches_read ?? 0) > 1 && <> in {source.batches_read} batches</>}
+              {!plan.individual && source.inventory_excluded ? <> · {source.inventory_excluded} inventory entries excluded</> : null}
               {source.paths.length > 0 && (
                 <>
                   {' '}
@@ -413,6 +415,10 @@ export default function WholeAppReview({ proposal, turnId }: PlanProps) {
           </div>
         ))}
       </details>
+      {!!plan.shared_questions?.length && <details>
+        <summary>Questions from the full plan ({plan.shared_questions.length})</summary>
+        <ul>{plan.shared_questions.map((text, i) => <li key={i}>{text}</li>)}</ul>
+      </details>}
       {(outside.length > 0 || gaps.length > 0) && (
         <details>
           <summary>Additional source findings ({outside.length + gaps.length})</summary>

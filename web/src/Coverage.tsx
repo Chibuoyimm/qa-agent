@@ -1,14 +1,18 @@
 import { SectionArt } from './Scenery'
 import { PlanGaps } from './PlanScope'
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, Plus, RefreshCw } from 'lucide-react'
+import { ArrowRight, GitBranch, LoaderCircle, Plus, RefreshCw } from 'lucide-react'
+import { useJourneyDiscovery } from './DiscoverySettings'
+import { discoveryURL } from './journeyDiscovery'
+import DiscoveredJourneys from './DiscoveredJourneys'
 import { api, formatDate, type CoverageData, type Project } from './api'
 import { coverageGroups, coverageSummary, checkOutcome, checkOutcomes, untrackedGaps, errorText, stepLabel } from './workspace'
 
-export default function Coverage({ token, project, revision, selectedJourney, onChanged, onOpenRun, onTest }: { token: string; project: Project; revision: number; selectedJourney?: string; onChanged: () => void; onOpenRun: (id: string) => void; onTest: (journey: string) => void }) {
+export default function Coverage({ token, project, revision, discovered, selectedJourney, onChanged, onOpenRun, onTest }: { token: string; project: Project; revision: number; discovered: boolean; selectedJourney?: string; onChanged: () => void; onOpenRun: (id: string) => void; onTest: (journey: string) => void }) {
   const [data, setData] = useState<CoverageData | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const discovery = useJourneyDiscovery(token, project.id, refresh + revision, !discovered)
   const [target, setTarget] = useState('')
   const [filter, setFilter] = useState('All journeys')
   const [name, setName] = useState('')
@@ -52,8 +56,9 @@ export default function Coverage({ token, project, revision, selectedJourney, on
     <div className="flow-page coverage-page">
       <div className="page-heading">
         <div>
-          <h1>What’s been checked?</h1>
-          {hasCoverage && (
+          <h1>{discovered ? 'Discovered journeys' : 'What’s been checked?'}</h1>
+          {discovered && <p>Review what the repositories suggest. Save a journey for later or choose checks to run.</p>}
+          {!discovered && hasCoverage && (
             <p>A journey counts as attempted when at least one check has run. Each check shows its latest result.</p>
           )}
         </div>
@@ -67,13 +72,26 @@ export default function Coverage({ token, project, revision, selectedJourney, on
           <span>Refresh</span>
         </button>
       </div>
+      <nav className="coverage-views" aria-label="Coverage views">
+        <a href={'#/coverage?project=' + project.id} aria-current={!discovered ? 'page' : undefined}>Tracked journeys</a>
+        <a href={discoveryURL(project.id)} aria-current={discovered ? 'page' : undefined}>
+          {discovery.pending && !discovered ? <LoaderCircle className="spin" size={16} aria-label="Scanning" /> : <GitBranch size={16} aria-hidden="true" />}
+          Discovered
+          {discovery.scan?.status === 'ready' && <span className="discovered-total">{(discovery.scan.ready_count ?? 0) + (discovery.scan.setup_count ?? 0)}</span>}
+        </a>
+      </nav>
+      {!discovered && discovery.pending && <p role="status" className="discovery-progress">
+        {discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>View progress</a>
+      </p>}
       {error && (
         <div className="error-banner" role="alert">
           {error}
         </div>
       )}
       {!data && !error && <p>Loading coverage…</p>}
-      {(checkCount > 0 || target || Boolean(data?.targets?.length)) && (
+      {discovered && data && <DiscoveredJourneys key={discovery.scan?.version} token={token}
+        project={project.id} data={data} state={discovery} onChanged={onChanged} />}
+      {!discovered && (checkCount > 0 || target || Boolean(data?.targets?.length)) && (
         <label className="target-filter">
           Deployment target
           <select
@@ -91,7 +109,7 @@ export default function Coverage({ token, project, revision, selectedJourney, on
           </select>
         </label>
       )}
-      {data && (
+      {!discovered && data && (
         <>
           {hasCoverage && (
             <div className="coverage-overview flow-card">

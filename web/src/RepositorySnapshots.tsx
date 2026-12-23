@@ -4,6 +4,7 @@ import { api, formatDate, type ProjectSource, type RepositoryProvider, type Repo
 
 import { SnapshotBrowser } from './SnapshotBrowser'
 import AiProposals from './AiProposals'
+import { DiscoverySettings, useJourneyDiscovery } from './DiscoverySettings'
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The request failed.'
@@ -56,7 +57,7 @@ function ConnectedRepository({
       const previous = source.checked_commit
       setNotice(
         next !== source.ref
-          ? 'Updated for the next scan.'
+          ? 'Revision updated.'
           : previous === result.commit
             ? 'No changes since the last check.'
             : 'Revision verified · ' + result.commit.slice(0, 12),
@@ -121,7 +122,7 @@ function ConnectedRepository({
         Date.parse(source.checked_at) > Date.parse(source.surveyed_at) &&
         last &&
         last !== source.checked_commit && (
-          <p className="scope-caption">The revision differs from the last scan. Draft a new plan to read this version.</p>
+          <p className="scope-caption">This revision is different from the one last scanned.</p>
         )}
       {editing ? (
         <form
@@ -249,6 +250,8 @@ export default function RepositorySnapshots({
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const discovery = useJourneyDiscovery(token, projectId, refreshKey, true)
+  const completedScan = discovery.scan?.completed_at
   const controller = useRef<AbortController | null>(null)
   const generation = useRef(0)
 
@@ -274,7 +277,7 @@ export default function RepositorySnapshots({
         if (!abort.signal.aborted) setListError(message(err))
       })
     return () => abort.abort()
-  }, [token, projectId, refreshKey])
+  }, [token, projectId, refreshKey, completedScan])
 
   function openForm(source?: ProjectSource) {
     setProvider(source?.provider ?? 'github')
@@ -333,7 +336,7 @@ export default function RepositorySnapshots({
     )
     if (options.signal?.aborted) return
     setSuccess(
-      `${result.reason} Searched ${result.candidates} eligible files; excluded ${result.excluded} entries. ${result.snapshot ? 'Review the imported files below before sharing their contents.' : 'No files imported.'}`,
+      `${result.reason} Searched ${result.candidates} eligible files and excluded ${result.excluded} entries. ${result.snapshot ? 'Review the imported files below.' : 'No files imported.'}`,
     )
     if (result.snapshot) {
       setFoundId(result.snapshot.id)
@@ -455,7 +458,7 @@ export default function RepositorySnapshots({
           </h2>
           <p>
             {sources?.length
-              ? 'Whole-app plans read these repositories on demand. Pinned commits stay fixed.'
+              ? 'Check for new revisions or change branches here. Pinned commits stay fixed.'
               : 'Connect the frontend and backend repositories that make up this application.'}
           </p>
         </div>
@@ -478,6 +481,7 @@ export default function RepositorySnapshots({
         </div>
       )}
       {!sources && !listError && <p role="status">Loading repositories…</p>}
+      <DiscoverySettings token={token} project={projectId} state={discovery} compact />
       {success && mode === 'connect' && (
         <div className="repository-success" role="status">
           <Check size={16} />
@@ -523,6 +527,9 @@ export default function RepositorySnapshots({
             <option value="agent">Let the agent find files</option>
             <option value="manual">Choose exact files manually</option>
           </select>
+          {discovery.scan?.settings && mode !== 'connect' && <p className="field-help">
+            Automatic discovery is on. A new import can also trigger a scan of related files beyond this selection.
+          </p>}
           <form
             onSubmit={(event) => {
               if (mode !== 'agent') void sync(event)
@@ -642,6 +649,9 @@ export default function RepositorySnapshots({
                 Save read access for future scans of this repository
               </label>
             )}
+            {mode === 'connect' && discovery.scan?.settings && repositoryToken.trim() && !remember && (
+              <p className="field-help">For a private repository, save read access so discovery can check the code after you leave.</p>
+            )}
             {error && (
               <div className="error-banner" role="alert">
                 <AlertCircle size={16} />
@@ -714,8 +724,9 @@ export default function RepositorySnapshots({
             ))}
           </ul>
           <p>
-            Checking for changes reads the current revision only. Draft a new plan to scan it. Existing plans and saved checks
-            stay unchanged.
+            {discovery.scan?.settings
+              ? 'A new revision starts discovery automatically. Existing plans and saved checks stay unchanged.'
+              : 'Checking for changes verifies the revision. Turn on discovery or draft a whole-app plan to read the code.'}
           </p>
         </section>
       )}

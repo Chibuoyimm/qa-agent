@@ -6,6 +6,7 @@ import './workspace.css'
 import './navigation.css'
 import './requests.css'
 import './screenReview.css'
+import './journeyDiscovery.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

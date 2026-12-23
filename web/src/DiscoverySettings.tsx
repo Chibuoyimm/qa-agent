@@ -1,0 +1,195 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowRight, GitBranch, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
+import { api, formatDate, providerName, type DiscoveryModel, type JourneyDiscovery } from './api'
+import { discoveryURL } from './journeyDiscovery'
+import { ReviewModelFields, useReviewModel } from './ReviewModel'
+import { errorText } from './workspace'
+
+export function useJourneyDiscovery(token: string, project: string, revision: number, summary: boolean) {
+  const [scan, setScan] = useState<JourneyDiscovery>()
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [reload, setReload] = useState(0)
+  const changing = useRef<AbortController | null>(null)
+  const reading = useRef<AbortController | null>(null)
+  const path = '/api/projects/' + project + '/journey-discovery'
+  const query = summary ? '?summary=1' : ''
+  const pending = scan?.status === 'queued' || scan?.status === 'scanning'
+
+  useEffect(() => {
+    const abort = new AbortController()
+    reading.current = abort
+    let timer: ReturnType<typeof setTimeout>
+    function refresh() {
+      if (!changing.current) setReload(value => value + 1)
+    }
+    async function load() {
+      try {
+        const next = await api<JourneyDiscovery>(token, path + query, { signal: abort.signal })
+        if (abort.signal.aborted) return
+        setScan(next)
+        setError('')
+        if (next.status === 'scanning' || next.status === 'queued') timer = setTimeout(refresh, 3000)
+      } catch (err) {
+        if (!abort.signal.aborted) setError(errorText(err))
+      }
+    }
+    void load()
+    window.addEventListener('focus', refresh)
+    return () => {
+      abort.abort()
+      clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [token, path, query, revision, reload])
+  useEffect(() => () => changing.current?.abort(), [])
+
+  async function update(change: DiscoveryModel | 'off' | 'rescan') {
+    if (changing.current) return false
+    const abort = new AbortController()
+    changing.current = abort
+    reading.current?.abort()
+    setSaving(true)
+    setError('')
+    try {
+      const rescan = change === 'rescan'
+      const payload = rescan ? { version: scan?.version } :
+        change === 'off' ? { enabled: false } : { ...change, enabled: true, consent: true }
+      const next = await api<JourneyDiscovery>(token, path + (rescan ? '/rescan' : '') + query, {
+        method: rescan ? 'POST' : 'PUT', body: JSON.stringify(payload), signal: abort.signal,
+      })
+      if (abort.signal.aborted) return false
+      setScan(next)
+      setReload(value => value + 1)
+      return true
+    } catch (err) {
+      if (!abort.signal.aborted) setError(errorText(err))
+      return false
+    } finally {
+      changing.current = null
+      if (!abort.signal.aborted) setSaving(false)
+    }
+  }
+
+  return { scan, error, saving, pending, update, refresh: () => setReload(value => value + 1) }
+}
+
+type DiscoveryState = ReturnType<typeof useJourneyDiscovery>
+
+function ModelSetup({ token, project, state, close }: {
+  token: string; project: string; state: DiscoveryState; close: () => void
+}) {
+  const { scan, saving, update } = state
+  const settings = scan?.settings
+  const choice = useReviewModel(token, project, settings ? { enabled: true, ...settings } : { enabled: false }, undefined, true)
+  const { connection, model, loading, configError } = choice
+  const ready = connection && connection.mode !== 'byok' && model && !loading && !configError
+  async function save() {
+    if (!ready || !connection || connection.mode === 'byok') return
+    if (await update({
+      model, provider: connection.provider, credential_mode: connection.mode, chatgpt_profile_id: connection.profileID,
+    })) close()
+  }
+  return <div className="discovery-config">
+    <div className="screen-model">
+      <ReviewModelFields choice={choice} disabled={saving} />
+    </div>
+    {connection && <div className="discovery-privacy">
+      <ShieldCheck size={18} aria-hidden="true" />
+      <p>For this project, share file names, selected code, the app address, setup details, saved browser observations and prior check summaries with{' '}
+        <strong>{providerName(connection.provider)}{connection.mode === 'chatgpt' && ' through ChatGPT'}</strong>.
+        This includes repositories you add later. Each scan uses your {connection.mode === 'managed' ? 'workspace allowance' : 'plan'}.
+        You decide what to save and run.</p>
+    </div>}
+    {configError && <a className="link-button" href={'#/settings?project=' + project + '&tab=AI+connections'}>Open AI connections</a>}
+    <div className="journey-actions">
+      <button type="button" className="button button-primary" disabled={!ready || saving} onClick={() => void save()}>
+        {saving && <LoaderCircle className="spin" size={16} />}
+        {settings ? 'Save discovery settings' : 'Turn on discovery'}
+      </button>
+      <button type="button" className="link-button" onClick={close} disabled={saving}>Cancel</button>
+    </div>
+  </div>
+}
+
+function RepositoryProgress({ sources }: { sources: NonNullable<JourneyDiscovery['sources']> }) {
+  return <ul className="discovery-stages" aria-label="Repository progress">
+    {sources.map(source => {
+      const { status, batches, batches_read, files } = source
+      const caption = status === 'unavailable' ? 'Couldn’t read this repository' :
+        status === 'no_files' ? 'No files selected' : status === 'saved' ? 'Used saved files' :
+        status === 'live' ? 'Source review complete' : batches_read + ' of ' + batches + ' batches read'
+      return <li key={source.repository}>
+        <strong>{source.repository}</strong>
+        <span>{source.role} · {files} {files === 1 ? 'file' : 'files'} inspected</span>
+        <span>{caption}</span>
+        {batches > 0 && <progress aria-label={source.repository + ' batches read'} max={batches} value={batches_read} />}
+      </li>
+    })}
+  </ul>
+}
+
+export function DiscoverySettings({ token, project, state, compact = false }: {
+  token: string; project: string; state: DiscoveryState; compact?: boolean
+}) {
+  const [editing, setEditing] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const editor = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const { scan, pending, saving, update, error, refresh } = state
+  const enabled = !!scan?.settings
+  function close() {
+    setEditing(false)
+    setConfirm(false)
+    requestAnimationFrame(() => toggle.current?.focus())
+  }
+  if (!scan && !error) return <p role="status">Checking journey discovery…</p>
+  return <section className="discovery-settings flow-card" aria-label="Automatic journey discovery"
+    onKeyDown={event => { if (event.key === 'Escape' && !saving) close() }}>
+    <div className="discovery-setting-row">
+      <span className="discovery-mark" aria-hidden="true">{pending ? <LoaderCircle className="spin" /> : <GitBranch />}</span>
+      <div>
+        <h3>Automatic journey discovery {enabled && <span className="discovery-on">On</span>}</h3>
+        <p>{enabled ? 'QA Agent looks for journeys when you connect a repository or update its revision.' :
+          'Get suggested journeys when you connect or update repositories. Review them in Coverage before running any checks.'}</p>
+        {enabled && <p className="discovery-model">{scan?.settings?.model}
+          {scan?.completed_at && ' · Last scan ' + formatDate(scan.completed_at)}</p>}
+        {pending && <p role="status" className="discovery-progress">{scan?.progress || 'Queued for discovery…'}</p>}
+        {scan?.status === 'waiting' && <p role="status">Ready for your first repository.</p>}
+      </div>
+      {scan && !confirm && <div className="discovery-setting-actions">
+        {compact && enabled && scan.status !== 'waiting' && <a className="button button-outline" href={discoveryURL(project)}>
+          {pending ? 'View progress' : scan.status === 'failed' ? 'View details' : 'View journeys'} <ArrowRight size={15} />
+        </a>}
+        <button type="button" ref={toggle} className={enabled ? 'link-button' : 'button button-primary'}
+          aria-expanded={editing} aria-controls={editor} disabled={saving}
+          onClick={() => setEditing(!editing)}>{editing ? 'Close' : enabled ? 'Manage' : 'Set up discovery'}</button>
+      </div>}
+    </div>
+    {!compact && !!scan?.sources?.length && <RepositoryProgress sources={scan.sources} />}
+    <div id={editor}>
+      {editing && !confirm && <>
+        <ModelSetup token={token} project={project} state={state} close={close} />
+        {enabled && <button type="button" className="link-button discovery-turn-off" disabled={saving} onClick={() => setConfirm(true)}>
+          Turn off discovery
+        </button>}
+      </>}
+      {confirm && <div className="discovery-config">
+        <p>Stop future scans and remove unsaved suggestions? Your saved journeys, plans and results will stay. A model request already sent may finish.</p>
+        <div className="journey-actions">
+          <button type="button" className="button button-outline" disabled={saving} onClick={async () => {
+            if (await update('off')) close()
+          }}>Turn off discovery</button>
+          <button type="button" className="link-button" disabled={saving} onClick={close}>Keep discovery on</button>
+        </div>
+      </div>}
+    </div>
+    {scan?.status === 'failed' && <div className="discovery-problem">
+      <p role="alert">{scan.progress || 'The scan couldn’t finish.'}</p>
+      <button type="button" className="button button-outline" disabled={saving} onClick={() => void update('rescan')}>
+        <RefreshCw size={15} /> Retry scan
+      </button>
+    </div>}
+    {error && <p className="discovery-error" role="alert">{error} <button className="link-button" onClick={refresh}>Refresh</button></p>}
+  </section>
+}

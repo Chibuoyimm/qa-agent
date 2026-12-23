@@ -18,9 +18,9 @@ page.setDefaultTimeout(15000);
 async function checkLayout(name) {
   await page.evaluate(() => document.fonts.ready);
   const original = page.viewportSize();
-  for (const size of [original,{width:390,height:844},...(name.startsWith('automatic-') || ['menu','history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name) ? [{width:320,height:640}] : [])]) {
+  for (const size of [original,{width:390,height:844},...(name.startsWith('automatic-') || name.startsWith('discovered-') || ['menu','history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name) ? [{width:320,height:640}] : [])]) {
     await page.setViewportSize(size);
-    if (['history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name)) {
+    if (name.startsWith('discovered-') || ['history','repositories','settings','sign-in','access','repo-form','sign-in-source','sign-in-review','sign-in-question','sign-in-verified'].includes(name)) {
       await page.evaluate(()=>window.scrollTo(0,0));
     } else if (name === 'automatic-open' || name === 'automatic-fixed') {
       await page.locator('.tracked-findings').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
@@ -576,6 +576,7 @@ try {
   await page.getByRole('button',{name:'View original run'}).click();
   await notes.getByRole('heading',{name:'1 UX note'}).waitFor();
   await setUp.waitFor();
+  await verifyDiscoveredJourneys();
   assert.deepEqual(errors,[]);
 } catch(err) {
   console.error((await page.locator('body').innerText()).slice(-4500));
@@ -584,4 +585,119 @@ try {
   await browser.close();
   worker.kill('SIGTERM');
   await exited;
+}
+
+// Start from a fresh project. Only the Git host and model are fixtures.
+// Discovery, approvals, browser execution and persisted results are real.
+async function verifyDiscoveredJourneys() {
+  const headers = {authorization:'Bearer operator','content-type':'application/json'};
+  const created = await fetch(base+'/api/projects',{method:'POST',headers,
+    body:JSON.stringify({name:'Discover shopping journeys',base_url:target})});
+  assert.ok(created.ok);
+  const project = (await created.json()).id;
+  const root = base+'/api/projects/'+project;
+  const read = async endpoint=>{
+    const response = await fetch(root+'/'+endpoint,{headers});
+    assert.ok(response.ok);
+    return response.json();
+  };
+  await page.goto(base+'/#/settings?project='+project+'&tab=Repositories');
+  await page.reload();
+  await page.getByLabel('Workspace access token',{exact:true}).fill('operator');
+  await page.getByRole('button',{name:'Open workspace',exact:true}).click();
+  const area = page.getByRole('region',{name:'Automatic journey discovery'});
+  await area.getByRole('button',{name:'Set up discovery'}).click();
+  await area.getByRole('button',{name:'Turn on discovery'}).click();
+  await area.getByText('On',{exact:true}).waitFor();
+  for (const role of ['backend','frontend']) {
+    if(role==='frontend') await page.getByRole('button',{name:'Add repository',exact:true}).click();
+    await page.getByLabel('GitHub repository').fill('shop/'+role);
+    await page.getByLabel('Role',{exact:false}).selectOption(role);
+    if(role==='frontend') {
+      await page.getByLabel('GitHub token').fill('test-private-read-credential');
+      await page.getByLabel('Save read access for future scans').check();
+    }
+    await page.getByRole('button',{name:'Connect repository',exact:true}).click();
+    await page.getByText('Connected shop/'+role+'.',{exact:false}).waitFor();
+  }
+  await area.getByRole('link',{name:'View journeys'}).click({timeout:30000});
+  const library = page.getByRole('region',{name:'Journeys from repositories'});
+  await library.getByRole('heading',{name:'3 journeys found'}).waitFor();
+  const scan = await read('journey-discovery');
+  assert.equal(scan.proposal.whole_app.sources.length,2);
+  assert.equal((await read('tasks')).length,0);
+  assert.equal((await read('coverage')).journeys.length,0);
+  assert.equal((await read('runs')).length,0);
+  const shipment = library.getByRole('article',{name:'Track delivery'});
+  const gap = library.getByRole('article',{name:'Cancel a guest order'});
+  await library.getByRole('button',{name:'Needs setup',exact:true}).click();
+  assert.equal(await library.getByRole('article').count(),1);
+  await gap.getByText('Cancel a guest order',{exact:true}).click();
+  await gap.getByText('Provide a pending guest order and its cancellation reference.').waitFor();
+  assert.equal(await gap.getByRole('button',{name:'Review & run'}).count(),0);
+  await gap.getByRole('button',{name:'Save',exact:true}).click();
+  await gap.getByRole('link',{name:'Finish setup'}).waitFor();
+  await library.getByRole('button',{name:'All',exact:true}).click();
+  const search = library.getByRole('searchbox');
+  await search.fill('delivery');
+  assert.equal(await library.getByRole('article').count(),1);
+  await search.clear();
+  await shipment.getByText('Track delivery',{exact:true}).click();
+  await shipment.getByText('Source evidence',{exact:true}).click();
+  await shipment.getByRole('link',{name:'checkout.tsx'}).waitFor();
+  await shipment.getByRole('link',{name:'orders.ts'}).waitFor();
+  await checkLayout('discovered-journeys');
+  await shipment.getByRole('button',{name:'Review & run'}).click();
+  await page.getByRole('region',{name:'Journey evidence'}).waitFor();
+  const approval = page.getByRole('button',{name:'Approve & run 1 check',exact:true});
+  await approval.waitFor();
+  assert.equal(await page.locator('.plan-check').count(),1);
+  assert.equal((await read('runs')).length,0);
+  await approval.click();
+  await page.getByText('1 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
+  const runs = await read('runs');
+  assert.equal(runs.length,1);
+  assert.deepEqual(runs[0].scenarios.map(s=>s.name),['Track delivery']);
+  await page.goto(base+'/#/coverage?project='+project+'&view=discovered');
+  const checkout = library.getByRole('article',{name:'Place an order and see its confirmation'});
+  await checkout.getByRole('button',{name:'Save',exact:true}).click();
+  await checkout.getByRole('link',{name:'Review checks'}).waitFor();
+  await page.getByRole('link',{name:'Tracked journeys',exact:true}).click();
+  await page.getByRole('button',{name:'Finish setup',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Review checks',exact:true}).click();
+  await page.getByRole('button',{name:'Review checks',exact:true}).click();
+  await approval.click();
+  await page.getByText('1 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
+  const saved = await read('journeys');
+  assert.ok(saved.some(j=>j.name==='Place an order and see its confirmation' && j.saved_state==='approved'));
+  await page.goto(base+'/#/coverage?project='+project+'&view=discovered');
+  await library.getByRole('button',{name:'Review full plan'}).click();
+  await page.getByRole('button',{name:'Approve & run 2 checks',exact:true}).waitFor();
+  assert.equal((await read('runs')).length,2);
+  await page.goto(base+'/#/settings?project='+project+'&tab=Repositories');
+  const front = page.getByRole('listitem').filter({hasText:'shop/frontend'});
+  await front.getByRole('button',{name:'Check for changes'}).click();
+  await front.getByText('No changes since the last check.').waitFor();
+  assert.equal((await read('journey-discovery')).version,scan.version);
+  await front.getByRole('button',{name:'Change revision'}).click();
+  await front.getByLabel('Branch, tag or full commit').fill('release');
+  await front.getByRole('button',{name:'Verify & save'}).click();
+  await area.getByRole('link',{name:'View progress'}).waitFor();
+  await area.getByRole('link',{name:'View journeys'}).click({timeout:30000});
+  await library.getByRole('heading',{name:'4 journeys found'}).waitFor();
+  const updated = await read('journey-discovery');
+  assert.equal(updated.proposal.whole_app.reused_checks,2);
+  assert.equal(updated.proposal.whole_app.sources[1].ref,'release');
+  assert.ok(updated.changes['ready:2']==='new');
+  await library.getByRole('article',{name:'Follow a shipment from a confirmed receipt'}).getByText('New',{exact:true}).waitFor();
+  await checkout.getByRole('link',{name:'Run saved journey'}).waitFor();
+  await checkLayout('discovered-updated');
+  await library.getByRole('link',{name:'Settings',exact:true}).click();
+  await area.getByRole('button',{name:'Manage',exact:true}).click();
+  await area.getByRole('button',{name:'Turn off discovery'}).click();
+  await area.getByRole('button',{name:'Turn off discovery'}).click();
+  await area.getByRole('button',{name:'Set up discovery'}).waitFor();
+  assert.equal((await read('journey-discovery')).status,'off');
+  assert.deepEqual(await read('journeys'),saved);
+  assert.equal((await read('runs')).length,2);
 }

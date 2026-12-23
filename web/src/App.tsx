@@ -25,7 +25,7 @@ const settingsIcons = {
   'App & access': KeyRound, 'AI connections': Cpu, Repositories: GitBranch,
   'App exploration': Globe2, Releases: Rocket, 'Earlier conversations': History,
 }
-type Route = { page: Page; start: RequestMode; project: string; task: string; run: string; journey: string; context: string; draftRun: string; setting: Setting; snapshot: string }
+type Route = { page: Page; start: RequestMode; project: string; task: string; run: string; journey: string; context: string; draftRun: string; setting: Setting; snapshot: string; discovered: boolean }
 
 function readRoute(): Route {
   const [path, query] = location.hash.slice(1).split('?')
@@ -42,6 +42,7 @@ function readRoute(): Route {
     page: ['connect', 'test', 'coverage', 'results', 'settings'].includes(page) ? page as Page : 'test',
     start: !task && !journey && !draftRun && (start === 'whole' || start === 'approved') ? start : 'new',
     project: params.get('project') || '', task, journey, context, draftRun, setting,
+    discovered: page === 'coverage' && params.get('view') === 'discovered',
     run: params.get('run') || '',
     snapshot: page === 'settings' && setting === 'Repositories' ? params.get('snapshot') || '' : '',
   }
@@ -56,6 +57,7 @@ function routeHash(route: Route) {
   if (route.draftRun && route.draftRun !== route.context) params.set('draftRun', route.draftRun)
   if (route.setting !== 'App & access') params.set('tab', route.setting)
   if (route.snapshot) params.set('snapshot', route.snapshot)
+  if (route.page === 'coverage' && route.discovered) params.set('view', 'discovered')
   return `#/${route.page}?${params}`
 }
 const nav = [{ page: 'test', label: 'Test', Icon: ListChecks }, { page: 'coverage', label: 'Coverage', Icon: ChartNoAxesColumn }, { page: 'results', label: 'Results', Icon: ClipboardList }, { page: 'settings', label: 'Settings', Icon: Settings2 }] as const
@@ -79,7 +81,7 @@ export default function App() {
   const navigation = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [route.project, route.page, route.setting, route.run, route.task, loaded])
+  }, [route.project, route.page, route.setting, route.run, route.task, route.discovered, loaded])
   useEffect(() => {
     const bar = navigation.current
     if (!bar) return
@@ -433,8 +435,9 @@ export default function App() {
             </section>
             {route.page === 'coverage' && (
               <Coverage
+                discovered={route.discovered}
                 selectedJourney={route.journey}
-                key={project.id}
+                key={project.id + ':' + route.discovered}
                 token={token}
                 project={project}
                 revision={revision}

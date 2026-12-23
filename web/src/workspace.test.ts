@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
 import { runJourneyReference, saveJourneyReference } from './api.ts'
-import type { CoverageData, Run, Scenario, ScreenIssue, Step } from './api.ts'
+import type { CoverageData, JourneyDiscovery, Run, Scenario, ScreenIssue, SourceSurvey, Step } from './api.ts'
+import { discoveryItems, isTracked } from './journeyDiscovery.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
 import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, recheckCoverage, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
 
@@ -190,6 +191,47 @@ test('request titles keep the outcome, including text past the seventh word', ()
   assert.equal(new TextDecoder().decode(new TextEncoder().encode(long)), long)
 })
 const scenario = (id: string, journey_id = ''): Scenario => ({ id, journey_id, project_id: 'app', name: id, description: '', expected_outcome: 'Independent expected outcome', approved: true, steps: [], created_at: '' })
+
+test('discovery separates suggestions from saved and approved journeys and cites only relevant files', () => {
+  const source: SourceSurvey = {
+    source_id:'ui', repository:'shop/ui', role:'frontend', provider:'github', ref:'main', commit_sha:'a', status:'live',
+    paths:['cart.ts','list.ts'], gaps:[], journeys:[
+      {name:'Checkout',evidence:'Cart',paths:['cart.ts']},
+      {name:'Payment',evidence:'Receipt',paths:['cart.ts']},
+      {name:'Search',evidence:'Results',paths:['list.ts']},
+    ],
+  }
+  const check = {...scenario('checkout'),steps:[{action:'navigate',path:'/cart'}] as Step[]}
+  const scan: JourneyDiscovery = {
+    status:'ready', changes:{'setup:0':'new'}, proposal:{
+      provider:'openai',model:'fixture',context_sha256:'',questions:[],assumptions:[],
+      scenarios:[{...check,approved:false},{...check,name:'Results',approved:false,steps:[{action:'navigate',path:'/list'}]}],
+      whole_app:{sources:[source,{...source,source_id:'api',role:'backend',repository:'shop/api',
+        journeys:[{name:'Payment',evidence:'Payment response',paths:['pay.go']}]}],
+        coverage:[['R1.J1','R1.J2','R2.J1'],['R1.J3']],
+        needs_setup:[{name:'Refund',missing_setup:['Test order'],expected_outcome:'Refunded',source_refs:['R2.J1']}]},
+    },
+  }
+  const data: CoverageData = {
+    scenarios:[{...check,name:'Earlier checkout',steps:[{path:'/cart',action:'navigate'}]}],checks:[],
+    journeys:[{id:'list',project_id:'app',name:'RESULTS',created_at:'',saved_plan:{
+      task_id:'task',turn_id:'turn',item:'ready:0',expected_outcome:check.expected_outcome,steps:[{action:'navigate',path:'/old-list'}],
+    }}],
+  }
+  const [refund, checkout, results] = discoveryItems(scan,data)
+  assert.deepEqual([refund,checkout,results].map(isTracked),[false,true,true])
+  assert.deepEqual(refund.missing,['Test order'])
+  assert.equal(refund.change,'new')
+  assert.equal(refund.steps.length,0)
+  assert.equal(checkout.reused,true)
+  assert.deepEqual(checkout.evidence.map(e=>e.paths),[['cart.ts'],['pay.go']])
+  assert.deepEqual(checkout.evidence[0].aliases,['Checkout','Payment'])
+  assert.equal(results.savedDiffers,true)
+  assert.equal(results.tracked?.id,'list')
+  assert.equal(results.reused,false)
+  assert.deepEqual(results.evidence.map(e=>e.paths),[['list.ts']])
+  assert.deepEqual(discoveryItems({status:'queued'},data),[])
+})
 test('coverage includes untested journeys, drafts without runs, and older ungrouped checks', () => {
  const check = scenario('existing','checkout')
  const data: CoverageData = { journeys: [{id:'checkout',name:'Checkout',project_id:'app',created_at:''},{id:'login',name:'Sign in',project_id:'app',created_at:''}], scenarios: [check,scenario('draft','login'),scenario('legacy')], checks:[{scenario:check,result:{scenario_id:'existing',status:'passed',message:'',duration_ms:1,artifacts:[]},run_id:'latest',base_url:'https://preview.example',finished_at:''}] }

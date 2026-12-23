@@ -267,6 +267,28 @@ export type OpenCodeStatus = {
   models: { id: string; name: string }[]
 }
 
+export type DiscoveryModel = {
+  provider: AiProvider
+  model: string
+  credential_mode: 'managed' | 'chatgpt' | 'opencode'
+  chatgpt_profile_id?: string
+}
+
+export type JourneyDiscovery = {
+  settings?: DiscoveryModel
+  status: 'off' | 'waiting' | 'queued' | 'scanning' | 'ready' | 'failed'
+  version?: string
+  progress?: string
+  completed_at?: string
+  task_id?: string
+  turn_id?: string
+  proposal?: AiProposalResponse
+  changes?: Record<string, 'new' | 'changed'>
+  ready_count?: number
+  setup_count?: number
+  sources?: { repository: string; role: string; status: SourceSurvey['status']; files: number; batches: number; batches_read: number }[]
+}
+
 export type ChatGptProfile = {
   id: string
   email: string
@@ -289,7 +311,7 @@ export type ChatGptLogin = { id: string; auth_url: string; expires_at: string }
 export type ProjectSource = {checked_at?:string; checked_commit?:string; surveyed_at?:string; survey_status?:string; survey_commit?:string; id: string; repository: string; provider: RepositoryProvider; role: RepositoryRole; ref: string; has_saved_access: boolean}
 export type SourceSurvey = {
   source_id: string; repository: string; provider: string; role: string; ref: string; commit_sha: string
-  batches?: number; batches_read?: number; inventory_excluded?: number; eligible_files?: number; status: 'scanning' | 'live' | 'saved' | 'no_files' | 'unavailable'; note?: string; paths: string[]
+  batches?: number; batches_read?: number; inventory_excluded?: number; excluded_content?: number; eligible_files?: number; status: 'scanning' | 'live' | 'saved' | 'no_files' | 'unavailable'; note?: string; paths: string[]
   journeys: {name: string; evidence: string; paths: string[]; from_earlier_draft?: boolean}[]; gaps: string[]
 }
 export type SetupJourney = {
@@ -313,6 +335,8 @@ export type AiProposalResponse = {
   resolution?: {review_only?:boolean; target: string; sources: {repository: string; commit?: string; paths: string[]; note?: string}[]}
   saved_flow_id?: string
   whole_app?: {
+    individual?: boolean
+    shared_questions?: string[]
     sources: SourceSurvey[]
     coverage: string[][]
     reused_checks?: number

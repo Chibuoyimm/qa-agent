@@ -16,7 +16,7 @@ function ReviewSetup({ token, project, recent, settings, busy, save, close, clea
   const { connection, model, loading, configError } = choice
   const ready = connection && connection.mode !== 'byok' && model && !loading && !configError
   function submit() {
-    if (!ready || connection.mode === 'byok') return
+    if (!ready || connection.mode === 'byok' || connection.mode === 'opencode') return
     save({
       enabled: true, all_screens: true, compare_findings: true, provider: connection.provider, credential_mode: connection.mode,
       chatgpt_profile_id: connection.profileID, model,
