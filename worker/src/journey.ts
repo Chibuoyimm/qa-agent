@@ -289,9 +289,19 @@ export async function executeJourney(
           case 'capture_id':
             await waitPath(page, step, true);
             break;
-          case 'assert_path':
+          case 'assert_path': {
+            const failure = actors.get(actor)!.simulatedFailure;
+            if (scenario.steps[index - 1]?.action === 'click_with_failure' &&
+                failure && failure.startPath === resolve(step.path!, true)) {
+              // A point-in-time match can race the app's error handler or
+              // miss a redirect back to the starting page. Observe from
+              // before the click through the post-failure window.
+              await page.waitForTimeout(2000);
+              if (failure.leftPage) throw new Failed('The app left the expected page during the simulated failure');
+            }
             await waitPath(page, step, false);
             break;
+          }
           case 'fill':
             await target!.fill(step.secret_env ? secrets[step.secret_env]! : resolve(step.value!), {
               timeout: TIMEOUT

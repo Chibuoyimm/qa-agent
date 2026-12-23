@@ -49,9 +49,17 @@ test('browser verifies printing, status, and simulated outages without sending u
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`<button onclick="setTimeout(()=>window.print(),50)">Print</button>
     <button data-testid="save" onclick="save()">Save</button>
+    <button data-testid="exit" onclick="leave()">Exit</button>
     <p hidden>Hidden response</p><p id="response">Ready</p>
     <script>
       window.print=()=>{document.querySelector('#response').textContent='Unexpected print'};
+      async function leave() {
+        const result = await fetch('/record', {method:'POST'});
+        if (!result.ok) setTimeout(() => {
+          history.pushState(null, '', '/login');
+          history.replaceState(null, '', '/');
+        }, 250);
+      }
       async function save(){
         const out=document.querySelector('#response');
         try{const r=await fetch('/record',{method:'POST'});out.textContent=r.ok?'Saved':'Unavailable'}
@@ -75,6 +83,13 @@ test('browser verifies printing, status, and simulated outages without sending u
     save, text('Saved'),count('1'));
   assert.equal(ok.status, 'passed', JSON.stringify(ok.step_results));
   assert.equal(writes, 1, 'only deliberate retry should reach the app');
+  const stay = {action: 'assert_path', path: '/'};
+  const outage = await run('stay', fail('/record', 'network'), stay, text('Offline'));
+  assert.equal(outage.status, 'passed', JSON.stringify(outage.step_results));
+  const bounce = await run('bounce', {...fail('/record', '503'), test_id:'exit'}, stay);
+  assert.equal(bounce.status, 'failed', 'a brief detour returned to the expected page and hid the failure');
+  assert.match(bounce.message, /left the expected page/);
+  assert.equal(writes, 1);
   const mismatch = await run('unrelated', fail('/other','503'), text('Saved'));
   assert.equal(mismatch.status, 'error');
   assert.equal(writes, 1, 'a mismatched simulation leaked a write');

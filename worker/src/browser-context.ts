@@ -14,7 +14,7 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
   let page: Page;
   let forbidden = false, socketAttempt = false, popupAttempt = false, frameAttempt = false, writeAttempt = false;
   let readsOnly = false;
-  let simulated: { target: URL; kind: 'network' | '503'; intercepted: boolean } | undefined;
+  let simulated: { target: URL; kind: 'network' | '503'; intercepted: boolean; startPath: string; leftPage: boolean } | undefined;
   let unexpectedWrite = false;
   const permits = (url: string, method: string) => {
     if (!allowedRequest(url, origins)) { forbidden = true; return false; }
@@ -69,9 +69,12 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
     });
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
     page.on('framenavigated', frame => {
-      if (frame !== page.mainFrame() || frame.url() === 'about:blank') return;
+      if (frame !== page.mainFrame()) return;
       try {
         const url = new URL(frame.url());
+        if (simulated && (url.origin !== simulated.target.origin || url.pathname !== simulated.startPath))
+          simulated.leftPage = true;
+        if (frame.url() === 'about:blank') return;
         if (['http:', 'https:'].includes(url.protocol) && origins.has(url.origin) && !url.username && !url.password) return;
       } catch { /* An unparsable document URL cannot be inside the boundary. */ }
       forbidden = true; void page.close().catch(() => {});
@@ -80,10 +83,12 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
       context, page,
       restrictToReads() { readsOnly = true; },
       simulateFailure(target: URL, kind: 'network' | '503') {
-        if (new URL(page.url()).origin !== target.origin || !origins.has(target.origin)) throw new Error('Unexpected simulation origin');
-        simulated = { target, kind, intercepted: false };
+        const start = new URL(page.url());
+        if (start.origin !== target.origin || !origins.has(target.origin)) throw new Error('Unexpected simulation origin');
+        simulated = { target, kind, intercepted: false, startPath: start.pathname, leftPage: false };
         return simulated;
       },
+      get simulatedFailure() { return simulated; },
       restoreNetwork() { simulated = undefined; },
       violation(): string {
         if (forbidden) return 'Target requested an origin outside the worker allowlist';
