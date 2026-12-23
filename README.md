@@ -115,6 +115,8 @@ bin/qa discover --project PROJECT_ID --start-path /dashboard \
 
 ## Testing chat
 
+To discover journeys without a prompt, open **Settings → Repositories → Set up discovery** and choose a model for this project. QA Agent scans existing repositories and updates the suggestions when you connect a repository or bring in a new revision. In **Coverage → Discovered**, expand a journey to see its evidence, save it for later, or review one check or the full plan before running. See [how discovery works](docs/repository-context.md#automatic-journey-discovery).
+
 Open **Test** to describe a feature. Select the current model to change it or open **Options** for journey and browser settings. To discover sign-in, connect the frontend and backend under **Settings → Repositories**. Choose **Sign-in required** in **Settings → App & access**, then follow [the sign-in review](docs/testing-workspace.md#find-sign-in-from-your-repositories).
 
 Choose **Whole app** or type **“test the whole app end to end”** to plan across the connected repositories. Review the proposed checks together, prepare blocked journeys separately and see the exact scope in **Results**. **Coverage** remembers open items even before you save a journey.

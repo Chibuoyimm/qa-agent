@@ -42,6 +42,23 @@ Frontend snapshot selection shows repository, role, commit, included paths and f
 
 `internal/qa` owns persistence summaries and project scoping; HTTP owns import orchestration. HTTP import request timeout is 50 seconds. Snapshot contents are stored in PostgreSQL for this local pilot. Repository search has a 185-second request deadline (bounded inventory, model selection, import); the server write timeout is 190 seconds. Other endpoint deadlines remain unchanged.
 
+## Automatic journey discovery
+
+In **Settings → Repositories**, choose **Set up discovery**. Select a connected ChatGPT account, OpenCode Go or a workspace model and choose **Turn on discovery**. This permission applies to this project, including repositories added later. Each scan can use plan allowance. One-time keys cannot be used for background requests. Automatic screenshot reviews have their own setting.
+
+Discovery uses the same source limits as [whole-app discovery](#whole-app-discovery). The model can receive file names, selected code, the target URL, verified access information, available test setup and summaries of earlier checks. Repository tokens stay with the Git provider connection. A private repository needs saved read access for a live background scan. If the live repository is unavailable, a matching saved import may be used. Check the source details for limits and the exact commits reviewed.
+
+Turning discovery on scans existing repositories, or waits for the first connection. QA Agent queues another scan when you connect, disconnect, change a role, ref or saved access, detect a different commit with **Check for changes**, or import a changed snapshot for the project. A connection pinned to a different branch or explicitly disconnected takes precedence over a snapshot. QA Agent does not poll the Git host for every push. **Scan again** resolves the current revisions and combines the evidence with current setup and checks. Unchanged live commits can reuse their earlier source analysis. **Retry scan** resumes after the last completed batch.
+
+Open **Coverage → Discovered** to review the suggestions. The scan itself creates no requests, saved journeys, approvals or runs. Opening a review or saving a suggestion creates a request with its source evidence. A single-journey review includes only that journey. **Review full plan** lets you choose several checks. Choosing **Save** keeps the steps or missing setup in **Tracked journeys**. You must approve new checks before execution. A later scan can mark a journey as new or updated. It cannot overwrite your saved version. Turning discovery off removes unsaved suggestions and stops future submissions. A request already sent to the model may finish. Existing plans, saved journeys and results remain available.
+
+The operator API lives at `/api/projects/{id}/journey-discovery`.
+
+- `GET` returns the settings, status and current suggestion version. Use `?summary=1` for counts and progress without the full plan.
+- `PUT` with `enabled: true`, `consent: true`, `provider`, `model`, `credential_mode` and, for ChatGPT, `chatgpt_profile_id` enables discovery. Send `enabled: false` to turn it off.
+- `POST /rescan` takes the current `version`. Only completed, waiting or failed scans can be restarted.
+- `POST /review` takes the current `version` and optionally `item` such as `ready:0` or `setup:0`. Set `save: true` with an item to save it. Omitting the item opens the full plan. A superseded version returns a conflict. Reopening the same review returns its existing request.
+
 ## Whole-app discovery
 
 In **Settings → Repositories**, connect a ref and role without selecting files. A whole-app request uses these connections plus the latest import from each additional project repository. Connecting an existing repository updates its ref and role. For recurring private reads, **Save read access** encrypts the token for this project and provider repository. **Forget saved access** removes the stored token. **Disconnect** excludes a repository from future whole-app requests and keeps its earlier imports and plans available for review. The server's 32-byte local encryption key lives under the user configuration directory in `qa-agent/repository-access`; set `QA_REPOSITORY_STORAGE_DIR` to use a persistent private directory.

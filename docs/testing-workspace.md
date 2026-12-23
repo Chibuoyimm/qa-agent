@@ -10,6 +10,15 @@ The main navigation is **Test, Coverage, Results, Settings**. Conversations, app
 
 The current model is visible next to **Draft plan** on desktop and above the request controls on smaller screens. Select the model name to change models or connections. Changing models preserves your draft. **Draft plan** sends the message and its context to the selected provider. Whole-app discovery and automatic setup still ask you to confirm access to source code.
 
+## Discover journeys without a prompt
+
+In **Settings → Repositories**, choose **Set up discovery**, review what the model will receive, then turn it on for the project. When a scan starts, choose **View progress** or come back later. Use **Check for changes** after a branch moves. See [what triggers a scan](repository-context.md#automatic-journey-discovery).
+
+Open **Coverage → Discovered**. Expand a journey to inspect the expected outcome, steps and source evidence. **Ready for review** means a draft has executable steps. It says nothing about whether those steps pass. **Needs setup** lists missing prerequisites. **Already tracked** includes matching saved journeys and approved checks, so it can overlap the first two groups.
+
+- Choose **Review & run** for one journey or **Review full plan** to select several. Check the target and expected outcomes before approval.
+- Choose **Save** to keep a journey under **Tracked journeys**. For a journey that needs setup, **Save & prepare** opens the saved journey so you can ask QA Agent to prepare it.
+
 ## Test a journey
 
 1. In **Test**, describe the behavior in your own words and choose **Draft plan**. In one-time key mode, enter the key for this request. **Find relevant source** is optional.
