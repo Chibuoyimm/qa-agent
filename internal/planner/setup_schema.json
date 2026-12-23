@@ -216,7 +216,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["assert_text", "select_option"]
+                      "enum": ["assert_text", "select_option", "assert_control_state"]
                     },
                     "test_id": {
                       "type": ["string", "null"]

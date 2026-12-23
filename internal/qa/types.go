@@ -299,6 +299,11 @@ func validateStep(s Step) error {
 		if !s.validTarget() || !safeStepPath(s.Path) || s.SecretEnv != nil || s.Value == nil || (*s.Value != "network" && *s.Value != "503") {
 			return errors.New("click_with_failure requires one control, a same-origin request path and network or 503")
 		}
+	case "assert_control_state":
+		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil ||
+			!slices.Contains([]string{"checked", "unchecked", "disabled", "enabled"}, *s.Value) {
+			return errors.New("assert_control_state requires one control and checked, unchecked, disabled or enabled")
+		}
 	case "assert_text", "select_option":
 		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || len(*s.Value) > 4000 {
 			return errors.New("assert_text requires one valid target and exact value")

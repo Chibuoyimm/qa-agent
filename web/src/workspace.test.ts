@@ -263,6 +263,8 @@ test('prepared steps round-trip, describe simulated behavior and reject unsafe f
     {action:'assert_page_text', value:'Try again'},
     {action:'assert_http_status', path:'/receipt', value:'404'},
     {action:'assert_print', test_id:'print'},
+    {action:'assert_control_state', locator:{role:'switch', name:'Product email'}, value:'unchecked'},
+    {action:'assert_control_state', test_id:'alerts', value:'disabled'},
   ]
   const draft = { name:'Ready', description:'', expected_outcome:'Status shown', approved:true, steps:good }
   assert.deepEqual(validateScenario(draft).steps, good)
@@ -270,8 +272,11 @@ test('prepared steps round-trip, describe simulated behavior and reject unsafe f
   assert.match(stepLabel(good[1]), /Try again/)
   assert.match(stepLabel(good[2]), /404/)
   assert.match(stepLabel(good[3]), /without printing/)
+  assert.match(stepLabel(good[4]), /is off/)
+  assert.match(stepLabel(good[5]), /is disabled/)
   for (const bad of [{...good[0], value:'200'}, {...good[0], path:'//other.test'}, {...good[1], test_id:'invalid'},
-    {...good[2], path:'https://other.test'}, {...good[2], value:'500'}, {...good[3], value:'bad'}]) {
+    {...good[2], path:'https://other.test'}, {...good[2], value:'500'}, {...good[3], value:'bad'},
+    {...good[4], value:'mixed'}, {...good[5], path:'/'}]) {
     assert.throws(() => validateScenario({...draft, steps:[bad, good[1]]}))
   }
 })

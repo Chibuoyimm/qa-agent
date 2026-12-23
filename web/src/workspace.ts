@@ -86,6 +86,11 @@ export function stepLabel(step: Step): string {
     case 'assert_revision_unchanged': return `Verify that the record version at ${step.json_pointer} stayed the same`
     case 'assert_json': case 'assert_json_number': return `Check saved ${step.json_pointer} equals ${step.value_ref ? `the saved ${step.value_ref}` : step.value}`
     case 'assert_path': return `Check that the page is ${step.path}`
+    case 'assert_control_state': {
+      const state = step.locator?.role === 'switch' && step.value === 'checked' ? 'on'
+        : step.locator?.role === 'switch' && step.value === 'unchecked' ? 'off' : step.value
+      return `Check that ${target} is ${state}`
+    }
     case 'assert_invalid': return `Check that the form flags ${target} as invalid`
     case 'assert_alert': return `Check for the alert “${step.value}”`
     case 'assert_page_text': return `Check that the page shows “${step.value}”`

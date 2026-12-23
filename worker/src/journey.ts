@@ -1,4 +1,4 @@
-import type { Browser, Page } from 'playwright';
+import type { Browser, Locator, Page } from 'playwright';
 import { mkdir, rename } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { openGuardedPage } from './browser-context.js';
@@ -66,6 +66,28 @@ function pointer(data: unknown, path: string, count: boolean): unknown {
     throw new Failed('The approved JSON field is not a scalar');
   return value;
 }
+// Read one visible control in a single DOM snapshot. A missing state,
+// mixed checkbox or second match cannot count as a negative assertion.
+async function matchesControlState(target: Locator, state: string): Promise<boolean> {
+  return target.filter({ visible: true }).evaluateAll((matches, expected) => {
+    if (matches.length !== 1) return false;
+    const control = matches[0];
+    const role = control.getAttribute('role');
+    if (expected === 'checked' || expected === 'unchecked') {
+      if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type))
+        return !control.indeterminate && control.checked === (expected === 'checked');
+      if (!role || !['switch', 'checkbox', 'radio'].includes(role)) return false;
+      return control.getAttribute('aria-checked') === (expected === 'checked' ? 'true' : 'false');
+    }
+    if (!control.matches('button, input, select, textarea, option, a[href]') &&
+        (!role || !['button', 'switch', 'checkbox', 'radio', 'combobox', 'option', 'tab', 'menuitem', 'textbox', 'link', 'spinbutton', 'searchbox'].includes(role)))
+      return false;
+    const disabled = control.matches(':disabled') ||
+      control.closest('[aria-disabled]')?.getAttribute('aria-disabled') === 'true';
+    return disabled === (expected === 'disabled');
+  }, state);
+}
+
 export async function executeJourney(
   browser: Browser,
   run: Run,
@@ -360,6 +382,16 @@ export async function executeJourney(
               throw new Failed('A forbidden control remained visible');
             }
             break;
+          case 'assert_control_state': {
+            const deadline = Date.now() + TIMEOUT;
+            while (!await matchesControlState(target!, step.value!)) {
+              combined.throwIfAborted();
+              if (Date.now() >= deadline)
+                throw new Failed(`Expected one visible control to be ${step.value}`);
+              await page.waitForTimeout(100);
+            }
+            break;
+          }
           case 'assert_invalid': {
             const invalid = page.locator('input:invalid, select:invalid, textarea:invalid, [aria-invalid="true" i]');
             try {

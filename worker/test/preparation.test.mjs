@@ -16,6 +16,7 @@ const before = { action:'remember_revision',path:'/mine',json_pointer:'/updated_
 const after = { ...before,action:'assert_revision_unchanged' };
 const count = value => ({ action:'assert_json_count',path:'/mine',json_pointer:'/items',value });
 const save = { action: 'click', test_id:'save' };
+const state = (test_id, value) => ({ action:'assert_control_state', test_id, value });
 
 test('setup actions accept only one target, exact messages and bounded same-origin requests', () => {
   for (const step of [
@@ -25,6 +26,8 @@ test('setup actions accept only one target, exact messages and bounded same-orig
     { ...checkStatus('/data', '200'), json_pointer: '/data' },
     fail('../data', 'network'), fail('/data', '200'), fail('https://example.test', 'network'),
     { ...fail('/data', '503'), secret_env: 'QA_TEST_ACCOUNT' },
+    state('field', 'other'), { ...state('field', 'disabled'), path:'/' },
+    { ...state('field', 'checked'), secret_env:'QA_TEST_ACCOUNT' },
     count('-1'),count('1.0'),count('01'),count('100000'),{...count('1'),value_ref:'run_id'}
   ]) assert.throws(() => parseScenario({ id: 'case', steps: [step, text('Done')] }));
   for(const steps of [
@@ -32,6 +35,46 @@ test('setup actions accept only one target, exact messages and bounded same-orig
     [before, save, {action:'use_actor',value:'other'}, after],
     [{...before,save_as:'id'},save,after],[{...before,json_pointer:'/email'},save,{...after,json_pointer:'/email'}]
   ]) assert.throws(()=>parseScenario({id:'case',steps}));
+});
+
+test('visible switches and checkboxes distinguish on and off from enabled and locked', async t => {
+  const app = createServer((_, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<button role="switch" aria-label="Updates" aria-checked="true"
+      onclick="setTimeout(() => {localStorage.saved='false'; this.setAttribute('aria-checked','false')},250)">Updates</button>
+    <button role="switch" data-testid="locked" disabled aria-checked="true">Required</button>
+    <button role="switch" data-testid="unknown">Missing value</button>
+    <fieldset disabled><input data-testid="native" type="checkbox" checked></fieldset>
+    <input type="checkbox" data-testid="mixed">
+    <input type="checkbox" hidden data-testid="hidden">
+    <script>
+      if (localStorage.saved) document.querySelector('button').setAttribute('aria-checked', localStorage.saved);
+      document.querySelector('[data-testid="mixed"]').indeterminate = true;
+    </script>`);
+  });
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base_url = 'http://127.0.0.1:' + app.address().port;
+  const directory = await mkdtemp(join(tmpdir(), 'qa-controls-'));
+  t.after(() => rm(directory, { recursive:true, force:true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const start = { action:'navigate', path:'/' };
+  const run = (id, ...steps) => executeScenario(
+    browser, { id, base_url }, parseScenario({ id, steps:[start, ...steps] }),
+    new Set([base_url]), directory, new AbortController().signal, []
+  );
+  const locator = { role:'switch', name:'Updates' };
+  const updates = value => ({ action:'assert_control_state', locator, value });
+  const good = await run('states', updates('enabled'), updates('checked'),
+    { action:'click', locator }, updates('unchecked'), start, updates('unchecked'),
+    state('locked','checked'), state('locked','disabled'), state('native','checked'), state('native','disabled'));
+  assert.equal(good.status, 'passed', JSON.stringify(good.step_results));
+  for (const invalid of [state('locked','enabled'), state('unknown','unchecked'), state('mixed','unchecked'), state('hidden','unchecked')]) {
+    const result = await run(invalid.test_id, invalid);
+    assert.equal(result.status, 'failed', invalid.test_id);
+    assert.match(result.message, /Expected one visible control/);
+  }
 });
 
 test('browser verifies printing, status, and simulated outages without sending unintended writes', async t => {

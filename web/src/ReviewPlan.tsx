@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, LoaderCircle, Pencil, Play, SlidersHorizontal } from 'lucide-react'
 import ScenarioEditor from './ScenarioEditor'
-import { api, newRequestID, validAlertMessage, validateScenario, type Journey, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
+import { api, controlStates, newRequestID, validAlertMessage, validateScenario, type Journey, type Project, type Run, type Scenario, type ScenarioInput, type TestingTask, type TaskApproval, type ChatTurn } from './api'
 import { assertionKey, assertionSummary, checkCount, errorText, journeyStages, journeySummary, requiresPlanRevision, savedPlanItem, scenarioInput, stepLabel, targetLabel } from './workspace'
 
 export type PlanRunSettings = { target: string; mode: Run['mode'] }
@@ -106,6 +106,12 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
 
   function renderAssertion(draft: ScenarioInput, index: number, stepIndex: number) {
     const step = draft.steps[stepIndex]
+    if (step.action === 'assert_control_state') return <label key={stepIndex}>
+      Expected state of {targetLabel(step)}
+      <select value={step.value} disabled={saving} onChange={event => editAssertion(index, stepIndex, event.target.value)}>
+        {Object.entries(controlStates).map(([state,label]) => <option key={state} value={state}>{label}</option>)}
+      </select>
+    </label>
     if (step.action === 'assert_text' || step.action === 'assert_alert' || step.action === 'assert_page_text') return <label key={stepIndex}>
       {step.action === 'assert_alert' ? 'Expected alert message' : step.action === 'assert_page_text' ? 'Exact page text' : `Exact text for ${step.test_id || targetLabel(step)}`}
       <input value={step.value ?? ''} disabled={saving}

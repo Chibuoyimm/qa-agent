@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -221,6 +221,7 @@ export function shortId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 }
 
+export const controlStates = { checked: 'On or checked', unchecked: 'Off or unchecked', enabled: 'Enabled', disabled: 'Disabled' }
 export const supportedStatuses = ['200', '401', '403', '404', '410', '422']
 export const defaultStep = (action: StepAction): Step => {
   switch (action) {
@@ -229,6 +230,7 @@ export const defaultStep = (action: StepAction): Step => {
     case 'click': case 'assert_print': return { action, test_id: '' }
     case 'assert_http_status': return { action, path: '/', value: '200' }
     case 'click_with_failure': return { action, test_id: '', path: '/', value: 'network' }
+    case 'assert_control_state': return { action, test_id: '', value: 'checked' }
     case 'assert_text': return { action, test_id: '', value: '' }
     case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
     case 'assert_alert': case 'assert_page_text': return { action, value: '' }
@@ -546,7 +548,7 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
     if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path'].includes(String(action))) return validateJourneyStep(step)
     if (action === 'assert_http_status') {
       if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
@@ -561,7 +563,7 @@ export function validateScenario(input: unknown): ScenarioInput {
       }
       return { action, value: step.value }
     }
-    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
+    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'assert_control_state' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
     const extraField = Object.keys(step).find(key => !fields.includes(key))
     if (extraField) throw new Error(`Step ${index + 1}: remove “${extraField}” for ${action}.`)
     if (action === 'navigate') {
@@ -588,6 +590,11 @@ export function validateScenario(input: unknown): ScenarioInput {
       if (hasValue === hasSecret) throw new Error(`Step ${index + 1}: fill needs exactly one of value or secret_env.`)
       if (hasSecret && !(step.secret_env as string).startsWith('QA_TEST_')) throw new Error(`Step ${index + 1}: secret_env must start with QA_TEST_.`)
       return hasSecret ? { action, ...target, secret_env: step.secret_env as string } : { action, ...target, value: step.value as string }
+    }
+    if (action === 'assert_control_state') {
+      if (typeof step.value !== 'string' || !Object.hasOwn(controlStates, step.value))
+        throw new Error(`Step ${index + 1} needs a control state of checked, unchecked, disabled or enabled.`)
+      return { action, ...target, value: step.value }
     }
     if (action === 'assert_text' || action === 'select_option') {
       if (typeof step.value !== 'string') throw new Error(`Step ${index + 1}: exact expected text is required.`)

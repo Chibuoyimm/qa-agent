@@ -25,7 +25,9 @@ func TestScenarioValidation(t *testing.T) {
 
 func TestPreparationSteps(t *testing.T) {
 	message, unavailable, denied, blank := "Try again", "503", "403", ""
+	checked := "checked"
 	valid := []Step{
+		{Action: "assert_control_state", TestID: "email", Value: &checked},
 		{Action: "assert_print", TestID: "print"},
 		{Action: "assert_page_text", Value: &message},
 		{Action: "click_with_failure", TestID: "save", Path: "/api/account", Value: &unavailable},
@@ -37,6 +39,9 @@ func TestPreparationSteps(t *testing.T) {
 		}
 	}
 	for _, step := range []Step{
+		{Action: "assert_control_state", TestID: "email", Value: &message},
+		{Action: "assert_control_state", TestID: "email", Value: &checked, Path: "/wrong"},
+		{Action: "assert_control_state", Value: &checked},
 		{Action: "assert_print", TestID: "print", Value: &message},
 		{Action: "assert_print"},
 		{Action: "assert_page_text", Value: &blank},

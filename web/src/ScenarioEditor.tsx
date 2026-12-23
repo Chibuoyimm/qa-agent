@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Code2, FileJson2, Layers3, LoaderCircle, Plus, Trash2, X } from 'lucide-react'
-import { api, defaultStep, supportedStatuses, emptyScenario, validateScenario, locatorRoles, type Scenario, type ScenarioInput, type Step, type StepAction } from './api'
+import { api, defaultStep, controlStates, supportedStatuses, emptyScenario, validateScenario, locatorRoles, type Scenario, type ScenarioInput, type Step, type StepAction } from './api'
 import { requiresPlanRevision } from './workspace'
 type EditorMode = 'guided' | 'json'
 const actionText: Record<StepAction, string> = {
   navigate: 'Navigate', fill: 'Fill field', click: 'Click',
   assert_page_text: 'Check page text', assert_print: 'Check print request',
   assert_http_status: 'Check response status', click_with_failure: 'Simulate a failed request',
+  assert_control_state: 'Check control state',
   assert_invalid: 'Check invalid field', assert_alert: 'Check alert message',
   assert_text: 'Assert exact text', assert_visible: 'Assert visible', assert_absent: 'Assert absent', assert_path: 'Assert page path', select_option: 'Select native option', phase: 'Journey stage', use_actor: 'Switch participant', prepare_fixture: 'Prepare test data', cleanup_fixture: 'Clean up test data', capture_id: 'Save created record ID', capture_json: 'Save identifier from JSON', assert_json: 'Assert saved value', assert_json_number: 'Assert saved decimal',
   assert_json_count: 'Check list size', remember_revision: 'Remember record version', assert_revision_unchanged: 'Check for unchanged version',
@@ -16,6 +17,7 @@ const actionHint: Record<StepAction, string> = {
   fill: 'Enter literal text or a worker-local QA_TEST_ secret.',
   click: 'Select a uniquely named control.',
   assert_text: 'Compare the element’s full text exactly.',
+  assert_control_state: 'Verify whether a switch is on or off, or whether a control is available.',
   assert_invalid: 'Check that the selected field is visible and marked as invalid.',
   assert_page_text: 'Look for one visible match of the exact phrase on the page.',
   assert_print: 'Select the print control and check that it requests printing. No document is sent to a printer.',
@@ -178,6 +180,10 @@ export default function ScenarioEditor({ token, projectId, initial, source, onCl
               <input aria-label={`Path for step ${index + 1}`} placeholder="/dashboard" value={step.path ?? ''} onChange={event => updateStep(index, {path: event.target.value})} />
             ) : <div className="step-fields"><select aria-label={`Find control by for step ${index + 1}`} value={step.locator?.label !== undefined ? 'label' : step.locator ? 'role' : 'test_id'} onChange={event => updateStep(index, event.target.value === 'test_id' ? { test_id: '', locator: undefined } : { test_id: undefined, locator: event.target.value === 'label' ? { label: '' } : { role: 'button', name: '' } })}><option value="label">Field label</option><option value="role">Role and name</option><option value="test_id">Test ID</option></select>
               {step.locator?.label !== undefined ? <input aria-label={`Field label for step ${index + 1}`} placeholder="Exact field label, e.g. Email" value={step.locator.label} onChange={event => updateStep(index, { locator: { ...step.locator, label: event.target.value } })} /> : step.locator ? <><select aria-label={`Role for step ${index + 1}`} value={step.locator.role} onChange={event => updateStep(index, { locator: { ...step.locator, role: event.target.value } })}>{locatorRoles.map(role => <option key={role} value={role}>{role}</option>)}</select><input aria-label={`Accessible name for step ${index + 1}`} placeholder="Exact accessible name, e.g. Sign in" value={step.locator.name ?? ''} onChange={event => updateStep(index, { locator: { ...step.locator, name: event.target.value } })} /></> : <input aria-label={`Test ID for step ${index + 1}`} placeholder="data-testid, e.g. dashboard-revenue" value={step.test_id ?? ''} onChange={event => updateStep(index, { test_id: event.target.value })} />}
+              {step.action === 'assert_control_state' && <select aria-label={`Expected state for step ${index + 1}`}
+                value={step.value} onChange={event => updateStep(index, { value: event.target.value })}>
+                {Object.entries(controlStates).map(([state,label]) => <option key={state} value={state}>{label}</option>)}
+              </select>}
               {step.action === 'click_with_failure' && <>
                 <input aria-label={`Request path for step ${index + 1}`} value={step.path} onChange={event => updateStep(index, { path: event.target.value })} />
                 <select aria-label={`Simulated failure for step ${index + 1}`} value={step.value} onChange={event => updateStep(index, { value: event.target.value })}>
@@ -193,7 +199,7 @@ export default function ScenarioEditor({ token, projectId, initial, source, onCl
           <div className="json-intro"><FileJson2 size={20} /><div><strong>Import one scenario or an array</strong><p>Paste JSON using only the fields in the contract. Each valid item is saved as a separate scenario.</p></div></div>
           <button className="sample-template" onClick={() => { setJson(JSON.stringify(sampleScenario, null, 2)); setReviewed(false); setError('') }}>Load controlled sample revenue example <ArrowRight size={14} /></button>
           <textarea className="json-editor" aria-label="Scenario JSON" spellCheck={false} value={json} onChange={event => { setJson(event.target.value); setError(''); setReviewed(false) }} />
-          <div className="schema-guide"><strong>Allowed actions</strong><div className="schema-grid"><span><code>navigate</code> → <code>path</code></span><span><code>fill</code> → target + <code>value</code> or <code>secret_env</code></span><span><code>click</code> → target</span><span><code>assert_text</code> → target + exact <code>value</code></span><span><code>assert_visible</code> → target</span><span><code>assert_invalid</code> → field target</span><span><code>assert_alert</code> → exact message in <code>value</code></span><span><code>assert_page_text</code> → exact text</span><span><code>assert_print</code> → target</span><span><code>assert_http_status</code> → path + status</span><span><code>click_with_failure</code> → target + path + network or 503</span></div><p>Targets accept one test ID, <code>locator: {`{label: "Email"}`}</code>, or <code>locator: {`{role: "button", name: "Sign in"}`}</code>. Names must match exactly and identify one control. Secrets use worker-local names beginning with <code>QA_TEST_</code>. JavaScript and arbitrary selectors are not accepted.</p></div>
+          <div className="schema-guide"><strong>Allowed actions</strong><div className="schema-grid"><span><code>navigate</code> → <code>path</code></span><span><code>fill</code> → target + <code>value</code> or <code>secret_env</code></span><span><code>click</code> → target</span><span><code>assert_text</code> → target + exact <code>value</code></span><span><code>assert_visible</code> → target</span><span><code>assert_invalid</code> → field target</span><span><code>assert_alert</code> → exact message in <code>value</code></span><span><code>assert_page_text</code> → exact text</span><span><code>assert_control_state</code> → target + checked, unchecked, enabled or disabled</span><span><code>assert_print</code> → target</span><span><code>assert_http_status</code> → path + status</span><span><code>click_with_failure</code> → target + path + network or 503</span></div><p>Targets accept one test ID, <code>locator: {`{label: "Email"}`}</code>, or <code>locator: {`{role: "button", name: "Sign in"}`}</code>. Names must match exactly and identify one control. Secrets use worker-local names beginning with <code>QA_TEST_</code>. JavaScript and arbitrary selectors are not accepted.</p></div>
         </>}
         {!onDraft && <label className="review-check"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} /><span>I reviewed the expected outcome and assertion steps for any scenario marked approved.</span></label>}
         {error && <ErrorBanner message={error} />}
