@@ -106,10 +106,10 @@
 .suggestion-files, .discovery-comparison { padding: 14px 16px; background: var(--soft); border-radius: 10px; margin: 6px 0 9px; }
 .suggestion-files p, .discovery-comparison p { margin: 4px 0 0; }
 .suggestion-files a { color: var(--accent-strong); }
-.setup-preference, .setup-panel, .setup-line, .setup-results { display: flex; gap: 10px; align-items: center; }
-.setup-preference { align-items: flex-start; margin: 18px 0; cursor: pointer; }
-.setup-preference input { flex: none; margin-top: 4px; }
-.setup-preference span span { display: block; font-size: 14px; margin-top: 3px; color: var(--secondary); }
+.discovery-config .setup-preference { display: flex; gap: 10px; align-items: flex-start; margin: 18px 0; cursor: pointer; }
+.setup-preference input { flex: none; margin: 3px 0 0; }
+.setup-preference span span { display: block; font-weight: 450; margin-top: 3px; color: var(--secondary); }
+.setup-panel, .setup-line, .setup-results { display: flex; gap: 10px; align-items: center; }
 .setup-panel, .partial-scope {
   background: linear-gradient(111deg, #f1eeffcc, #f5f3fc8f);
   border: 1px solid #7766be24; border-radius: 14px; padding: 17px 19px;

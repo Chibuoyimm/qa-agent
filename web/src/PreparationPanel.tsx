@@ -37,8 +37,8 @@ export function PreparationPanel({ state, locked, filter, onFilter }: Props) {
         <progress aria-label="Journeys reviewed" value={job.finished} max={job.total} />
         {job.status === 'working' && job.current && <p className="setup-current">{job.current}</p>}
         {activity && <p>{activity}</p>}
-        <p>{job.ready} ready to add · {job.partial} partial · {job.reviewed?.length === job.finished
-          ? <>{unresolved - failed} blocked · {failed} unverified</> : <>{unresolved} unresolved</>}</p>
+        {job.finished > 0 && <p>{job.ready} ready to add · {job.partial} partial · {job.reviewed?.length === job.finished
+          ? <>{unresolved - failed} blocked · {failed} unverified</> : <>{unresolved} unresolved</>}</p>}
         {!!job.reviewed?.length && <details className="setup-receipts">
           <summary>See reviewed journeys</summary>
           <ul>{job.reviewed.map(entry => {
