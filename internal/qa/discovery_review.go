@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -61,8 +62,18 @@ func (s *Store) OpenJourneyDiscovery(ctx context.Context, project, version, item
 		reply = "Review the expected outcome and steps before running this check."
 		if len(plan.Scenarios) == 0 {
 			reply = "This journey needs setup. Review what’s missing before preparing it."
+		} else if strings.HasPrefix(item, "partial:") {
+			reply = "This check covers part of the journey. The remaining steps still need setup. " + strings.Join(plan.Assumptions, " ")
+		}
+	} else {
+		for i := range plan.WholeApp.Sources {
+			source := &plan.WholeApp.Sources[i]
+			source.Paths = plan.WholeApp.Preparation.withEvidence("", *source, source.Paths)
 		}
 	}
+	// The discovery report may hold other unreviewed partial checks.
+	// Only the selected scenarios belong in chat or an approval.
+	plan.WholeApp.Preparation = nil
 	plan.WholeApp.ScanOrigin = &JourneyScanOrigin{Version: version, Item: item}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("journey-discovery:"+version+":"+item)))
 	fingerprint := "journey-discovery:" + hash
@@ -106,10 +117,51 @@ func (s *Store) OpenJourneyDiscovery(ctx context.Context, project, version, item
 	return result, tx.Commit(ctx)
 }
 
+// Preserve the additional files consulted during setup even after the
+// report and its unrelated drafts are removed from a chat review.
+func (report *PreparationReport) withEvidence(item string, source SourceSurvey, paths []string) []string {
+	if report == nil {
+		return paths
+	}
+	for _, result := range report.Items {
+		if item != "" && result.Item != item {
+			continue
+		}
+		for _, used := range result.Sources {
+			if used.Repository != source.Repository || used.Role != source.Role || used.Provider != source.Provider || used.Commit != source.CommitSHA {
+				continue
+			}
+			for _, path := range used.Paths {
+				if !slices.Contains(paths, path) {
+					paths = append(paths, path)
+				}
+			}
+		}
+	}
+	return paths
+}
+
 // Keep only the selected item and its citations. Reference IDs are relative
 // to the reduced source list, and check annotations are now at index zero.
 func selectDiscoveryItem(plan *Proposal, item string) (string, error) {
 	original := plan.WholeApp
+	var partial *PreparationResult
+	if suffix, ok := strings.CutPrefix(item, "partial:"); ok {
+		if original.Preparation == nil {
+			return "", ErrInvalid
+		}
+		item = "setup:" + suffix
+		for i := range original.Preparation.Items {
+			result := &original.Preparation.Items[i]
+			if result.Item == item && result.Status == "partial" && result.Check != nil {
+				partial = result
+				break
+			}
+		}
+		if partial == nil {
+			return "", ErrInvalid
+		}
+	}
 	choices := planCandidates(ChatTurn{Proposal: plan})
 	index := slices.IndexFunc(choices, func(c journeyCandidate) bool { return c.Item == item })
 	if index < 0 {
@@ -123,7 +175,7 @@ func selectDiscoveryItem(plan *Proposal, item string) (string, error) {
 	plan.Questions = []string{}
 	var refs []string
 	for i, source := range original.Sources {
-		var records []InferredJourney
+		records := []InferredJourney{}
 		var paths []string
 		for j, record := range source.Journeys {
 			if !slices.Contains(selected.plan.SourceRefs, JourneyRef(i, j)) {
@@ -137,7 +189,8 @@ func selectDiscoveryItem(plan *Proposal, item string) (string, error) {
 				}
 			}
 		}
-		if len(records) > 0 {
+		paths = original.Preparation.withEvidence(item, source, paths)
+		if len(records) > 0 || len(paths) > 0 {
 			source.Journeys = records
 			source.Paths = paths
 			source.Gaps = []string{}
@@ -147,7 +200,15 @@ func selectDiscoveryItem(plan *Proposal, item string) (string, error) {
 	if len(refs) == 0 || len(refs) != len(selected.plan.SourceRefs) {
 		return "", fmt.Errorf("%w: missing journey evidence", ErrInvalid)
 	}
-	if index < len(plan.Scenarios) {
+	if partial != nil {
+		selected.Name = partial.Check.Name
+		plan.Scenarios = []ScenarioInput{*partial.Check}
+		plan.Assumptions = partial.Missing
+		single.Coverage = [][]string{refs}
+		if partial.Adapted != nil {
+			single.Adapted = []AdaptedCheck{*partial.Adapted}
+		}
+	} else if index < len(plan.Scenarios) {
 		plan.Scenarios = []ScenarioInput{plan.Scenarios[index]}
 		single.Coverage = [][]string{refs}
 		if index < original.ReusedChecks {

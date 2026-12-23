@@ -165,6 +165,7 @@ type SetupJourney struct {
 }
 
 type WholeAppPlan struct {
+	Preparation     *PreparationReport `json:"preparation,omitempty"`
 	ScanOrigin      *JourneyScanOrigin `json:"scan_origin,omitempty"`
 	Individual      bool               `json:"individual,omitempty"`
 	SharedQuestions []string           `json:"shared_questions,omitempty"`

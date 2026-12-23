@@ -14,6 +14,7 @@ import (
 // Journey discovery is a separate opt-in from screenshot reviews. These are
 // references to existing connections, never keys supplied with a request.
 type JourneyDiscoverySettings struct {
+	PrepareSetup     bool   `json:"prepare_setup,omitempty"`
 	Provider         string `json:"provider"`
 	Model            string `json:"model"`
 	CredentialMode   string `json:"credential_mode"`
@@ -21,6 +22,7 @@ type JourneyDiscoverySettings struct {
 }
 
 type JourneyDiscovery struct {
+	Setup       *PreparationProgress      `json:"setup,omitempty"`
 	Settings    *JourneyDiscoverySettings `json:"settings,omitempty"`
 	Version     string                    `json:"version,omitempty"`
 	Status      string                    `json:"status"`
@@ -58,10 +60,20 @@ func (s *Store) JourneyDiscovery(ctx context.Context, project string, summary bo
         SELECT jsonb_agg(jsonb_build_object('repository',src->'repository','role',src->'role','status',src->'status',
           'batches',src->'batches','batches_read',src->'batches_read','files',jsonb_array_length(NULLIF(src->'paths','null'::jsonb))) ORDER BY ord)
         FROM jsonb_array_elements(d.work) WITH ORDINALITY AS progress(src,ord)
+    ) END,
+    CASE WHEN j.project_id IS NOT NULL THEN jsonb_build_object(
+        'status',j.status,'total',j.total,'finished',jsonb_array_length(j.results),
+        'current',j.current_name,'problem',j.problem,'activity',j.activity,
+        'ready',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "ready")')),
+        'partial',jsonb_array_length(jsonb_path_query_array(j.results,'$[*] ? (@.status == "partial")')),
+        'reviewed',(SELECT jsonb_agg(jsonb_build_object('item',COALESCE(j.selected_items[ord::int],'setup:'||(ord-1)),
+             'status',result->'status') ORDER BY ord DESC)
+           FROM jsonb_array_elements(j.results) WITH ORDINALITY AS done(result,ord))
     ) END
- FROM projects p LEFT JOIN project_journey_discovery d ON d.project_id=p.id WHERE p.id=$1`, project, summary).
+ FROM projects p LEFT JOIN project_journey_discovery d ON d.project_id=p.id
+ LEFT JOIN journey_preparations j ON j.project_id=p.id AND j.version=d.version WHERE p.id=$1`, project, summary).
 		Scan(&result.Settings, &result.Version, &result.Status, &result.Progress, &result.CompletedAt,
-			&result.TaskID, &result.TurnID, &result.Proposal, &result.Changes, &result.ReadyCount, &result.SetupCount, &result.Sources)
+			&result.TaskID, &result.TurnID, &result.Proposal, &result.Changes, &result.ReadyCount, &result.SetupCount, &result.Sources, &result.Setup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, ErrNotFound
 	}
@@ -93,6 +105,16 @@ func (s *Store) SetJourneyDiscovery(ctx context.Context, project string, setting
 	if settings == nil {
 		_, err = tx.Exec(ctx, "DELETE FROM project_journey_discovery WHERE project_id=$1", project)
 	} else {
+		// A preference for future scans does not change the evidence or
+		// authorize re-scanning the current repositories.
+		tag, updateErr := tx.Exec(ctx, `UPDATE project_journey_discovery SET settings=$2,updated_at=now()
+ WHERE project_id=$1 AND settings - 'prepare_setup'::text = $2::jsonb - 'prepare_setup'::text`, project, settings)
+		if updateErr != nil {
+			return updateErr
+		}
+		if tag.RowsAffected() == 1 {
+			return tx.Commit(ctx)
+		}
 		// A replay of the same opt-in must not start another billable scan.
 		_, err = tx.Exec(ctx, `INSERT INTO project_journey_discovery AS d(project_id,settings) VALUES($1,$2)
    ON CONFLICT(project_id) DO UPDATE SET settings=excluded.settings,version=excluded.version,status='queued',

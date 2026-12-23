@@ -1,0 +1,290 @@
+package qa_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/Chibuoyimm/qa-agent/internal/qa"
+)
+
+func TestDiscoveryPreparation(t *testing.T) {
+	ctx := t.Context()
+	store, db := testStore(t)
+	project, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Shop", BaseURL: "http://localhost:4174"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := project.ID
+	cfg := qa.JourneyDiscoverySettings{Provider: "openai", CredentialMode: "managed", Model: "fixture"}
+	if err = store.SetJourneyDiscovery(ctx, id, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	scan, ok, err := store.ClaimJourneyScan(ctx)
+	if err != nil || !ok {
+		t.Fatal("missing scan", err)
+	}
+	gap := func(name string) qa.SetupJourney {
+		return qa.SetupJourney{Name: name, ExpectedOutcome: name + " complete", SourceRefs: []string{"R1.J1"}, MissingSetup: []string{"Need data"}}
+	}
+	check := func(name string) *qa.ScenarioInput {
+		return &qa.ScenarioInput{Name: name, ExpectedOutcome: name + " complete", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "assert_visible", TestID: "done"}}}
+	}
+	plan := qa.Proposal{Scenarios: []qa.ScenarioInput{*check("Retained")}, WholeApp: &qa.WholeAppPlan{
+		KeptChecks: 1, AdjustedAlerts: []int{0}, Coverage: [][]string{{"R1.J1"}},
+		Sources:    []qa.SourceSurvey{{SourceID: "web", Journeys: []qa.InferredJourney{{Name: "Order", Paths: []string{"shop.ts"}}}}},
+		NeedsSetup: []qa.SetupJourney{gap("Find"), gap("Send"), gap("Pay")},
+	}}
+	if err = store.FinishJourneyScan(ctx, scan, &plan, ""); err != nil {
+		t.Fatal(err)
+	}
+	claim := func() qa.PreparationJob {
+		t.Helper()
+		job, ok, err := store.ClaimPreparation(ctx)
+		if !ok || err != nil {
+			t.Fatal("missing job", err)
+		}
+		return job
+	}
+	control := func(version, action string) {
+		t.Helper()
+		if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: version, Action: action}); err != nil {
+			t.Fatal(action, err)
+		}
+	}
+	if _, ok, err := store.ClaimPreparation(ctx); err != nil || ok {
+		t.Fatal("preparation requires a choice", err)
+	}
+	cfg.PrepareSetup = true
+	if err = store.SetJourneyDiscovery(ctx, id, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := store.JourneyDiscovery(ctx, id, true); err != nil || current.Status != "ready" || current.Version != scan.Version || current.Setup != nil || !current.Settings.PrepareSetup {
+		t.Fatal("future preference discarded the current scan or started a job", err)
+	}
+	original, err := store.OpenJourneyDiscovery(ctx, id, scan.Version, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control(scan.Version, "start")
+	if err = store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: scan.Version, Action: "start"}); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("duplicate start", err)
+	}
+	job := claim()
+	if _, ok, err := store.ClaimPreparation(ctx); ok || err != nil {
+		t.Fatal("double claim", err)
+	}
+	if err = store.CheckpointPreparation(ctx, &job, qa.PreparationResult{Status: "ready", Check: check("Wrong")}); !errors.Is(err, qa.ErrInvalid) {
+		t.Fatal("changed outcome", err)
+	}
+	if err = store.CheckpointPreparation(ctx, &job, qa.PreparationResult{Status: "ready", Check: check("Find")}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.PublishPreparation(ctx, job); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("premature publication", err)
+	}
+	control(scan.Version, "pause")
+	if err = store.AuthorizePreparation(ctx, job, "no"); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("paused worker", err)
+	}
+	control(scan.Version, "resume")
+	again := claim()
+	if again.Lease == job.Lease || len(again.Results) != 1 {
+		t.Fatal("lost checkpoint or reused lease")
+	}
+	part := qa.PreparationResult{Status: "partial", Check: check("Send locally"), Missing: []string{"No delivery account"}, Sources: []qa.SetupSource{{Paths: []string{"shop.ts", "send.ts"}}}}
+	if err = store.CheckpointPreparation(ctx, &job, part); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("late reply", err)
+	}
+	if err = store.CheckpointPreparation(ctx, &again, part); err != nil {
+		t.Fatal(err)
+	}
+	// A graceful shutdown immediately returns the job to the queue. If a
+	// process dies instead, another worker can pick up the same checkpoint
+	// once. An expired owner must never publish or append a late response.
+	if err = store.ReleasePreparation(ctx, again, ""); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := claim()
+	expire := func() {
+		t.Helper()
+		if _, err := db.Exec(ctx, "UPDATE journey_preparations SET available_at=now()-interval '1 minute' WHERE project_id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	again = claim()
+	if again.Lease == interrupted.Lease || len(again.Results) != 2 || again.Results[1].Check.Name != "Send locally" {
+		t.Fatal("lost work on restart")
+	}
+	if err = store.CheckpointPreparation(ctx, &interrupted, qa.PreparationResult{Status: "blocked", Missing: []string{"Need data"}}); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("expired lease reused", err)
+	}
+	expire()
+	if _, ok, err = store.ClaimPreparation(ctx); err != nil || ok {
+		t.Fatal("unexpected third attempt", err)
+	}
+	if scan, err := store.JourneyDiscovery(ctx, id, true); err != nil || scan.Setup == nil || scan.Setup.Status != "failed" || scan.Setup.Finished != 2 || scan.Setup.Problem == "" {
+		t.Fatal("repeated shutdown should preserve progress and wait for resume", err)
+	}
+	control(scan.Version, "resume")
+	again = claim()
+	if err = store.ReleasePreparation(ctx, again, "Service unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := store.JourneyDiscovery(ctx, id, true)
+	if err != nil || summary.Setup == nil || summary.Setup.Status != "failed" || summary.Setup.Ready != 1 || summary.Setup.Partial != 1 || summary.Setup.Finished != 2 || summary.Proposal != nil {
+		t.Fatal("unexpected progress", summary.Setup, err)
+	}
+	if len(summary.Setup.Reviewed) != 2 || summary.Setup.Reviewed[0].Item != "setup:1" || summary.Setup.Reviewed[0].Status != "partial" {
+		t.Fatal("missing progress receipts")
+	}
+	control(scan.Version, "resume")
+	last := claim()
+	if err = store.CheckpointPreparation(ctx, &last, qa.PreparationResult{Status: "failed", Missing: []string{"Need data"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.PublishPreparation(ctx, last); err != nil {
+		t.Fatal(err)
+	}
+	done, err := store.JourneyDiscovery(ctx, id, false)
+	if err != nil || done.Setup != nil || done.Version == scan.Version || done.TaskID != "" || done.ReadyCount != 2 || done.SetupCount != 2 {
+		t.Fatal("unexpected publish", err)
+	}
+	p := done.Proposal
+	if p.Scenarios[0].Name != "Find" || p.Scenarios[1].Name != "Retained" || p.WholeApp.AdjustedAlerts[0] != 1 || p.WholeApp.NeedsSetup[1].MissingSetup[0] != "Need data" || p.WholeApp.Preparation.Items[1].Item != "setup:0" {
+		t.Fatal("bad merge")
+	}
+	if _, err := store.OpenJourneyDiscovery(ctx, id, scan.Version, "ready:0", true); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("stale review", err)
+	}
+	if _, err := store.OpenJourneyDiscovery(ctx, id, done.Version, "partial:1", true); !errors.Is(err, qa.ErrInvalid) {
+		t.Fatal("blocked review", err)
+	}
+	scoped, err := store.OpenJourneyDiscovery(ctx, id, done.Version, "partial:0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.SavedJourneyPlan(ctx, id, scoped.JourneyID)
+	if err != nil || saved.ExpectedOutcome != "Send locally complete" || len(saved.Steps) != 2 {
+		t.Fatal("wrong partial", err)
+	}
+	full, err := store.OpenJourneyDiscovery(ctx, id, done.Version, "", false)
+	if err != nil || full.TaskID == original.TaskID {
+		t.Fatal("rewrote review", err)
+	}
+	for task, total := range map[string]int{full.TaskID: 2, scoped.TaskID: 1, original.TaskID: 1} {
+		page, err := store.ListTaskChat(ctx, id, task, 0)
+		if err != nil || len(page.Turns) == 0 || len(page.Turns[0].Proposal.Scenarios) != total || page.Turns[0].Proposal.WholeApp.Preparation != nil {
+			t.Fatal("incorrect review", err)
+		}
+		if task == scoped.TaskID {
+			paths := page.Turns[0].Proposal.WholeApp.Sources[0].Paths
+			if len(paths) != 2 || paths[1] != "send.ts" {
+				t.Fatal("additional setup evidence missing or duplicated")
+			}
+		}
+	}
+	var count int
+	if err = db.QueryRow(ctx, "SELECT (select count(*) from runs)+(select count(*) from task_approvals)").Scan(&count); err != nil || count != 0 {
+		t.Fatal("implicit approval", err)
+	}
+	control(done.Version, "retry_failed")
+	retry := claim()
+	if len(retry.Goals) != 1 || retry.Goals[0].Name != "Pay" {
+		t.Fatal("repeated a completed assessment")
+	}
+	candidate := qa.PreparationResult{Status: "partial", Check: check("Send")}
+	candidate.Check.Steps[1].TestID = "different"
+	if !retry.ConflictsWithDraft(candidate) {
+		t.Fatal("a partial check can shadow a different unresolved goal")
+	}
+	candidate.Check.Name = "send LOCALLY"
+	if !retry.ConflictsWithDraft(candidate) {
+		t.Fatal("a retry can shadow an earlier partial check")
+	}
+	candidate.Check.Name = "Pay by card"
+	if retry.ConflictsWithDraft(candidate) {
+		t.Fatal("a distinct check was rejected")
+	}
+	if err = store.CheckpointPreparation(ctx, &retry, qa.PreparationResult{Status: "blocked", Missing: []string{"Test card required"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.PublishPreparation(ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	done, err = store.JourneyDiscovery(ctx, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := done.Proposal.WholeApp.Preparation
+	if len(report.Items) != 3 || report.Items[0].Check.Name != "Send locally" || report.Items[1].Missing[0] != "Test card required" || report.Items[2].Item != "ready:0" {
+		t.Fatal("lost partial checks or prepared evidence on retry")
+	}
+	if err = store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_failed"}); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("started a retry with no failed journeys", err)
+	}
+	for _, item := range []string{"ready:0", "setup:2", "setup:01"} {
+		if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_one", Item: item}); !errors.Is(err, qa.ErrConflict) {
+			t.Fatal("retried an invalid item", item, err)
+		}
+	}
+	if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_one"}); !errors.Is(err, qa.ErrInvalid) {
+		t.Fatal("retry requires a specific journey", err)
+	}
+	if err := store.ControlPreparation(ctx, id, qa.PreparationCommand{Version: done.Version, Action: "retry_one", Item: "setup:1"}); err != nil {
+		t.Fatal(err)
+	}
+	one := claim()
+	if len(one.Goals) != 1 || one.Goals[0].Name != "Pay" || len(one.Results) != 0 {
+		t.Fatal("retried unrelated journeys")
+	}
+	if err := store.CheckpointPreparation(ctx, &one, qa.PreparationResult{Status: "ready", Check: check("Pay"), Adapted: &qa.AdaptedCheck{FromCheck: "Buy", SetupSteps: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.JourneyDiscovery(ctx, id, true)
+	if err != nil || len(preview.Setup.Reviewed) != 1 || preview.Setup.Reviewed[0].Item != "setup:1" || preview.Setup.Reviewed[0].Status != "ready" {
+		t.Fatal("retry receipt does not refer to the original journey", err)
+	}
+	if err := store.PublishPreparation(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	done, err = store.JourneyDiscovery(ctx, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := done.Proposal.WholeApp
+	if len(w.NeedsSetup) != 1 || w.NeedsSetup[0].Name != "Send" || w.Preparation.Items[0].Check.Name != "Send locally" ||
+		len(w.Preparation.Items) != 3 || w.Preparation.Items[1].Item != "ready:1" || w.Preparation.Items[2].Item != "ready:0" ||
+		len(w.Adapted) != 1 || w.Adapted[0].Index != 1 || w.AdjustedAlerts[0] != 2 || done.Proposal.Scenarios[2].Name != "Retained" {
+		t.Fatal("retry did not preserve the old draft or the retained checks")
+	}
+	control(done.Version, "start")
+	old := claim()
+	if err := store.RescanJourneys(ctx, id, done.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.AuthorizePreparation(ctx, old, "no"); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("revoked scan", err)
+	}
+	cfg.PrepareSetup = true
+	if err = store.SetJourneyDiscovery(ctx, id, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	scan, ok, err = store.ClaimJourneyScan(ctx)
+	if !ok || err != nil {
+		t.Fatal(err)
+	}
+	if err = store.FinishJourneyScan(ctx, scan, &plan, ""); err != nil {
+		t.Fatal(err)
+	}
+	auto := claim()
+	if auto.Version != scan.Version || len(auto.Results) != 0 {
+		t.Fatal("wrong automatic job")
+	}
+	if err = store.SetJourneyDiscovery(ctx, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.AuthorizePreparation(ctx, auto, "no"); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("opted out", err)
+	}
+}
