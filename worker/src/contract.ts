@@ -4,7 +4,7 @@ export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox',
 export type ElementLocator = { within_dialog?: string; role?: typeof locatorRoles[number]; name?: string; label?: string };
 
 export type Step = {
-  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number';
+  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged';
   save_as?: string;
   json_pointer?: string;
   value_ref?: string;
@@ -98,11 +98,11 @@ export function parseScenario(candidate: unknown): Scenario {
     throw new Error('Invalid scenario snapshot');
   }
   const steps: Step[] = candidate.steps.map((step) => {
-    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number'].includes(String(step.action))) {
+    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(step.action))) {
       throw new Error('Invalid step snapshot');
     }
     const action = step.action as Step['action'];
-    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_path'].includes(action)) return parseJourneyStep(step);
+    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path'].includes(action)) return parseJourneyStep(step);
     if (action === 'navigate') {
       if (!onlyFields(step, ['action', 'path']) || typeof step.path !== 'string' || step.path.length > 2048 || !step.path.startsWith('/') || step.path.startsWith('//') || /[?#\\]/.test(step.path) || step.path.includes('..') || new URL(step.path, 'http://example.test').origin !== 'http://example.test') throw new Error('Invalid navigation path');
       return { action, path: step.path };
@@ -174,6 +174,18 @@ function parseJourneyStep(step: Record<string, unknown>): Step {
   return {action,path:step.path,save_as:step.save_as};
  }
  if (!onlyFields(step,['action','path','json_pointer','save_as','value','value_ref']) || !safeStepPath(step.path) || !validPointer(step.json_pointer)) throw new Error('Invalid JSON read');
+ if (action === 'assert_json_count') {
+  if (step.save_as !== undefined || step.value_ref !== undefined || typeof step.value !== 'string' || !/^(0|[1-9][0-9]{0,4})$/.test(step.value)) {
+   throw new Error('Use a fixed list count between 0 and 99999.');
+  }
+  return {action, path: step.path, json_pointer: step.json_pointer, value: step.value};
+ }
+ if (action === 'remember_revision' || action === 'assert_revision_unchanged') {
+  if (step.save_as !== undefined || step.value_ref !== undefined || step.value !== undefined || !/\/(updated_at|updatedAt|modified_at|modifiedAt|revision|version)$/.test(step.json_pointer)) {
+   throw new Error('Use only a record path and version or last update field.');
+  }
+  return {action, path: step.path, json_pointer: step.json_pointer};
+ }
  if (action==='capture_json') {
   if ('value' in step || 'value_ref' in step || typeof step.save_as!=='string' || !bindingName.test(step.save_as) || !identifierPointer(step.json_pointer)) throw new Error('Only identifier fields may be captured');
   return {action,path:step.path,json_pointer:step.json_pointer,save_as:step.save_as};
@@ -184,7 +196,22 @@ function parseJourneyStep(step: Record<string, unknown>): Step {
 }
 function validateBindings(steps: Step[]) {
  const known=new Set(['run_id']),actors=new Set<string>();let fixture='';
+ const revisions = new Map<string,number>();
+ let actor = 'default', lastInteraction = -1;
  for (const [i,step] of steps.entries()) {
+  if (step.action === 'use_actor') actor = step.value!;
+  if (['click','click_with_failure','assert_print','select_option','fill'].includes(step.action)) lastInteraction = i;
+  if (step.action === 'remember_revision' || step.action === 'assert_revision_unchanged') {
+   const key = JSON.stringify([actor,step.path,step.json_pointer]);
+   const prior = revisions.get(key);
+   if (step.action === 'remember_revision') {
+    if (prior !== undefined) throw new Error('Compare the saved version before replacing it.');
+    revisions.set(key,i);
+   } else {
+    if (prior === undefined || prior >= lastInteraction) throw new Error('Compare the same participant’s record version after an interaction.');
+    revisions.delete(key);
+   }
+  }
   for (const value of [step.path??'',step.action==='fill'?step.value??'':'']) {
    for (const match of value.matchAll(bindingToken)) if (!known.has(match[1])) throw new Error('Unknown journey binding');
    if (/[{}]{2}/.test(value.replace(bindingToken,''))) throw new Error('Malformed journey binding');
@@ -195,6 +222,7 @@ function validateBindings(steps: Step[]) {
   if (step.action==='prepare_fixture') {if(i!==0) throw new Error('Fixture preparation must be first');fixture=step.value!;}
   if (step.action==='cleanup_fixture' && (i!==steps.length-1 || !fixture || step.value!==fixture)) throw new Error('Fixture cleanup must be last');
  }
+ if (revisions.size) throw new Error('Add a comparison for the remembered record version.');
  if(fixture&&steps.at(-1)?.action!=='cleanup_fixture') throw new Error('Fixture cleanup is required');
 }
 

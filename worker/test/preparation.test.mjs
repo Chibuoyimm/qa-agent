@@ -12,6 +12,10 @@ const text = value => ({ action: 'assert_page_text', value });
 const checkStatus = (path, value) => ({ action: 'assert_http_status', path, value });
 const fail = (path, value) => ({ action: 'click_with_failure', test_id: 'save', path, value });
 const print = { action: 'assert_print', locator: { role: 'button', name: 'Print' } };
+const before = { action:'remember_revision',path:'/mine',json_pointer:'/updated_at' };
+const after = { ...before,action:'assert_revision_unchanged' };
+const count = value => ({ action:'assert_json_count',path:'/mine',json_pointer:'/items',value });
+const save = { action: 'click', test_id:'save' };
 
 test('setup actions accept only one target, exact messages and bounded same-origin requests', () => {
   for (const step of [
@@ -20,13 +24,23 @@ test('setup actions accept only one target, exact messages and bounded same-orig
     checkStatus('/data', '500'), checkStatus('//example.test', '200'), checkStatus('/foo?q=x', '404'),
     { ...checkStatus('/data', '200'), json_pointer: '/data' },
     fail('../data', 'network'), fail('/data', '200'), fail('https://example.test', 'network'),
-    { ...fail('/data', '503'), secret_env: 'QA_TEST_ACCOUNT' }
+    { ...fail('/data', '503'), secret_env: 'QA_TEST_ACCOUNT' },
+    count('-1'),count('1.0'),count('01'),count('100000'),{...count('1'),value_ref:'run_id'}
   ]) assert.throws(() => parseScenario({ id: 'case', steps: [step, text('Done')] }));
+  for(const steps of [
+    [before, after], [before, save, before, after], [before, save, {...after,path:'/other'}],
+    [before, save, {action:'use_actor',value:'other'}, after],
+    [{...before,save_as:'id'},save,after],[{...before,json_pointer:'/email'},save,{...after,json_pointer:'/email'}]
+  ]) assert.throws(()=>parseScenario({id:'case',steps}));
 });
 
 test('browser verifies printing, status, and simulated outages without sending unintended writes', async t => {
   let writes = 0;
   const app = createServer((req, res) => {
+    if (req.url === '/mine') {
+      res.writeHead(200, {'Content-Type':'application/json'});
+      return res.end(JSON.stringify({updated_at:'local-revision-'+writes,items:writes?[{id:'private-id'}]:[],scalar:'text'}));
+    }
     if (req.url === '/record') {
       if (req.method === 'POST') writes++;
       res.writeHead(req.method === 'POST' ? 200 : 403, { 'Content-Type': 'text/plain' });
@@ -56,9 +70,9 @@ test('browser verifies printing, status, and simulated outages without sending u
     browser, { id, base_url }, parseScenario({ id, steps: [{ action: 'navigate', path: '/' }, ...steps] }),
     new Set([base_url]), directory, new AbortController().signal, []
   );
-  const ok = await run('proof', print, text('Ready'), checkStatus('/record','403'),
+  const ok = await run('proof', count('0'),before,print,after, text('Ready'), checkStatus('/record','403'),
     fail('/record','network'), text('Offline'), fail('/record','503'), text('Unavailable'),
-    { action: 'click', test_id: 'save' }, text('Saved'));
+    save, text('Saved'),count('1'));
   assert.equal(ok.status, 'passed', JSON.stringify(ok.step_results));
   assert.equal(writes, 1, 'only deliberate retry should reach the app');
   const mismatch = await run('unrelated', fail('/other','503'), text('Saved'));
@@ -69,4 +83,10 @@ test('browser verifies printing, status, and simulated outages without sending u
   assert.doesNotMatch(JSON.stringify(wrongStatus), /never surface/);
   const hidden = await run('hidden', text('Hidden response'));
   assert.equal(hidden.status, 'failed');
+  assert.equal((await run('wrong-count',count('0'))).status,'failed');
+  assert.equal((await run('wrong-type',{...count('4'),json_pointer:'/scalar'})).status,'failed');
+  const changed = await run('revision',before,save,text('Saved'),after);
+  assert.equal(changed.status,'failed');
+  assert.match(JSON.stringify(changed),/record version changed/);
+  assert.doesNotMatch(JSON.stringify([ok,changed]),/local-revision|private-id/);
 });

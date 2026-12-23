@@ -81,6 +81,9 @@ export function stepLabel(step: Step): string {
     case 'cleanup_fixture': return `Remove this run’s test data with ${step.value}`
     case 'capture_id': return `Save the new record identifier as ${step.save_as}`
     case 'capture_json': return `Save ${step.json_pointer} as ${step.save_as}`
+    case 'assert_json_count': return `Check that ${step.json_pointer} contains ${step.value} ${step.value === '1' ? 'item' : 'items'}`
+    case 'remember_revision': return `Remember the record version at ${step.json_pointer}`
+    case 'assert_revision_unchanged': return `Verify that the record version at ${step.json_pointer} stayed the same`
     case 'assert_json': case 'assert_json_number': return `Check saved ${step.json_pointer} equals ${step.value_ref ? `the saved ${step.value_ref}` : step.value}`
     case 'assert_path': return `Check that the page is ${step.path}`
     case 'assert_invalid': return `Check that the form flags ${target} as invalid`

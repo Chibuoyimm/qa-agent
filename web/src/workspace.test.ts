@@ -467,3 +467,18 @@ test('individual reviews and the full scan share items without hiding other scan
   assert.equal(savedPlanItem(data.journeys, 'all', 'ready:1', full.scan_origin), undefined)
   assert.deepEqual(full.needs_setup, ['Cancel','Return'])
 })
+
+test('record revisions cannot supply inputs or cross participants and list counts are fixed', () => {
+  const before: Step = {action:'remember_revision',path:'/mine',json_pointer:'/updated_at'}
+  const after: Step = {...before,action:'assert_revision_unchanged'}
+  const count: Step = {action:'assert_json_count',path:'/mine',json_pointer:'/items',value:'0'}
+  const click: Step = {action:'click',test_id:'save'}
+  const validate = (steps: Step[]) => validateScenario({name:'Offer',description:'',expected_outcome:'No changes',approved:true,steps})
+  assert.equal(validate([count,before,click,after]).steps.length,4)
+  assert.match(stepLabel(count),/0 items/)
+  assert.throws(()=>validate([{...count,value:'-1'}]))
+  assert.throws(()=>validate([before,after]))
+  assert.throws(()=>validate([before,click,{action:'use_actor',value:'other'},after]))
+  assert.throws(()=>validate([{...before,save_as:'rev'},click,after]))
+  assert.throws(()=>validate([before,click,{...after,json_pointer:'/other'}]))
+})

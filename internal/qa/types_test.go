@@ -151,6 +151,35 @@ func TestAccessibleTargets(t *testing.T) {
 	}
 }
 
+func TestRecordVersionAndListChecks(t *testing.T) {
+	c := func(value string) Step {
+		return Step{Action: "assert_json_count", Path: "/mine", JSONPointer: "/items", Value: &value}
+	}
+	before := Step{Action: "remember_revision", Path: "/offer", JSONPointer: "/updated_at"}
+	after := Step{Action: "assert_revision_unchanged", Path: before.Path, JSONPointer: before.JSONPointer}
+	save := Step{Action: "click", TestID: "save"}
+	other := "customer"
+	switchActor := Step{Action: "use_actor", Value: &other}
+	check := func(steps ...Step) error {
+		_, err := ValidateScenario(ScenarioInput{Name: "Offer", ExpectedOutcome: "No changes", Steps: steps, Approved: true})
+		return err
+	}
+	if err := check(c("0"), before, save, after, c("1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, steps := range [][]Step{
+		{c("00")}, {c("-1")}, {c("0.0")}, {c("999999")}, {before, after}, {before, save, c("1")}, {save, after},
+		{before, before, save, after}, {before, save, switchActor, after},
+		{before, save, {Action: after.Action, Path: "/other", JSONPointer: after.JSONPointer}},
+		{{Action: before.Action, Path: before.Path, JSONPointer: "/password"}, save, after},
+		{{Action: before.Action, Path: before.Path, JSONPointer: before.JSONPointer, SaveAs: "id"}, save, after},
+	} {
+		if err := check(steps...); err == nil {
+			t.Fatal("accepted an invalid comparison", steps)
+		}
+	}
+}
+
 func TestJourneyBindingsAndCleanup(t *testing.T) {
 	str := func(v string) *string { return &v }
 	base := ScenarioInput{Name: "Trade journey", ExpectedOutcome: "A locked trade has the stated amount", Approved: true, Steps: []Step{

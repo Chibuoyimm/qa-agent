@@ -48,7 +48,7 @@ function decimal(value: unknown): string {
   return negative && normalized !== '0' ? '-' + normalized : normalized;
 }
 export { decimal };
-function pointer(data: unknown, path: string): unknown {
+function pointer(data: unknown, path: string, count: boolean): unknown {
   let value = data;
   for (const part of path
     .slice(1)
@@ -57,6 +57,10 @@ function pointer(data: unknown, path: string): unknown {
     if (!value || typeof value !== 'object' || !Object.hasOwn(value, part))
       throw new Failed('The approved JSON field is missing');
     value = (value as Record<string, unknown>)[part];
+  }
+  if (count) {
+    if (!Array.isArray(value)) throw new Failed('The approved JSON field is not a list');
+    return value.length;
   }
   if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
     throw new Failed('The approved JSON field is not a scalar');
@@ -82,6 +86,8 @@ export async function executeJourney(
   const actors = new Map<string, Awaited<ReturnType<typeof openGuardedPage>>>();
   const screens = new ReviewScreens(join(root, safePart(run.id), safePart(scenario.id)), scenario.priorityScreenSteps);
   const precedingURLs = new Map<string, string>();
+  // Never add a revision to the identifier bindings, evidence or logs.
+  const revisions = new Map<string, string>();
   let actor = 'default',
     fixture: RunFixture | undefined;
   const prepared =
@@ -241,7 +247,7 @@ export async function executeJourney(
         return value;
       }
     );
-    return pointer(document, step.json_pointer!);
+    return pointer(document, step.json_pointer!, step.action === 'assert_json_count');
   }
   for (const [index, step] of scenario.steps.entries()) {
     if (step.action === 'cleanup_fixture') break;
@@ -389,6 +395,20 @@ export async function executeJourney(
             bindings.set(step.save_as!, value);
             break;
           }
+          case 'remember_revision':
+          case 'assert_revision_unchanged': {
+            const revision = await readAPI(page, step);
+            if (typeof revision !== 'string' || !revision.trim() || revision.length > 128)
+              throw new Failed('Expected a record version or update timestamp');
+            const key = JSON.stringify([actor, step.path, step.json_pointer]);
+            if (step.action === 'remember_revision') revisions.set(key, revision);
+            else {
+              if (revisions.get(key) !== revision) throw new Failed('The record version changed');
+              revisions.delete(key);
+            }
+            break;
+          }
+          case 'assert_json_count':
           case 'assert_json':
           case 'assert_json_number': {
             const value = await readAPI(page, step),

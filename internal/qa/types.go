@@ -262,7 +262,7 @@ func ValidateScenario(in ScenarioInput) (ScenarioInput, error) {
 
 func validateStep(s Step) error {
 	switch s.Action {
-	case "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_path":
+	case "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_json_count", "remember_revision", "assert_revision_unchanged", "assert_path":
 		return validateJourneyStep(s)
 	}
 	if s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {

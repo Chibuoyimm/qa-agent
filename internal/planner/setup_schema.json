@@ -136,9 +136,19 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "action": {"type": "string", "enum": ["remember_revision", "assert_revision_unchanged"]},
+                    "path": {"type": "string"},
+                    "json_pointer": {"type": "string"}
+                  },
+                  "required": ["action", "path", "json_pointer"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["assert_json_number"]
+                      "enum": ["assert_json_number", "assert_json_count"]
                     },
                     "path": {
                       "type": "string"

@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -236,6 +236,8 @@ export const defaultStep = (action: StepAction): Step => {
     case 'assert_path': return { action, path: '/' }
     case 'capture_id': return { action, path: '/', save_as: '' }
     case 'capture_json': return { action, path: '/', save_as: '', json_pointer: '/id' }
+    case 'assert_json_count': return { action, path: '/', json_pointer: '/items', value: '0' }
+    case 'remember_revision': case 'assert_revision_unchanged': return { action, path: '/', json_pointer: '/updated_at' }
     case 'assert_json': case 'assert_json_number': return { action, path: '/', json_pointer: '/status', value: '' }
     case 'select_option': return { action, test_id: '', value: '' }
   }
@@ -472,6 +474,18 @@ function validateJourneyStep(step: Record<string, unknown>): Step {
  if(action==='assert_path') {if(Object.keys(step).some(k=>!['action','path'].includes(k))) throw new Error('Path assertions only accept path.');return {action,path:step.path}}
  if(action==='capture_id') {if(Object.keys(step).some(k=>!['action','path','save_as'].includes(k)) || !step.path.endsWith('/') || typeof step.save_as!=='string' || !bindingName.test(step.save_as))throw new Error('Record capture needs a path prefix and a saved name.');return {action,path:step.path,save_as:step.save_as}}
  if(typeof step.json_pointer!=='string'||!step.json_pointer.startsWith('/')||step.json_pointer.length>300||/~(?![01])/.test(step.json_pointer))throw new Error('A valid JSON pointer is required.')
+ if (action === 'assert_json_count') {
+  if (step.save_as !== undefined || step.value_ref !== undefined || typeof step.value !== 'string' || !/^(0|[1-9][0-9]{0,4})$/.test(step.value)) {
+   throw new Error('Use a fixed list count between 0 and 99999.')
+  }
+  return {action, path: step.path, json_pointer: step.json_pointer, value: step.value}
+ }
+ if (action === 'remember_revision' || action === 'assert_revision_unchanged') {
+  if (step.save_as !== undefined || step.value_ref !== undefined || step.value !== undefined || !/\/(updated_at|updatedAt|modified_at|modifiedAt|revision|version)$/.test(step.json_pointer)) {
+   throw new Error('Use only a record path and version or last update field.')
+  }
+  return {action, path: step.path, json_pointer: step.json_pointer}
+ }
  const identifier=/(?:^|\/)(?:id|[^/]+_id)$/.test(step.json_pointer)
  if(action==='capture_json') {if(step.value!==undefined||step.value_ref!==undefined||typeof step.save_as!=='string'||!bindingName.test(step.save_as)||!identifier)throw new Error('Capture an identifier field using save_as.');return {action,path:step.path,json_pointer:step.json_pointer,save_as:step.save_as}}
  const literal=typeof step.value==='string',reference=typeof step.value_ref==='string'
@@ -480,7 +494,22 @@ function validateJourneyStep(step: Record<string, unknown>): Step {
 }
 export function validateJourneyBindings(steps: Step[]) {
  const known=new Set(['run_id']),actors=new Set<string>();let fixture=''
+ const revisions = new Map<string,number>()
+ let actor = 'default', lastInteraction = -1
  for(const [index,step] of steps.entries()) {
+  if (step.action === 'use_actor') actor = step.value!
+  if (['click','click_with_failure','assert_print','select_option','fill'].includes(step.action)) lastInteraction = index
+  if (step.action === 'remember_revision' || step.action === 'assert_revision_unchanged') {
+   const key = JSON.stringify([actor,step.path,step.json_pointer])
+   const prior = revisions.get(key)
+   if (step.action === 'remember_revision') {
+    if (prior !== undefined) throw new Error('Compare the saved version before replacing it.')
+    revisions.set(key,index)
+   } else {
+    if (prior === undefined || prior >= lastInteraction) throw new Error('Compare the same participant’s record version after an interaction.')
+    revisions.delete(key)
+   }
+  }
   for(const value of [step.path??'',step.action==='fill'?step.value??'':'']) {for(const match of value.matchAll(bindingToken)) if(!known.has(match[1])) throw new Error(`Step ${index+1} refers to an identifier before it is saved.`);if(/[{}]{2}/.test(value.replace(bindingToken,'')))throw new Error('Malformed journey reference.')}
   if(step.value_ref&&!known.has(step.value_ref))throw new Error('Expected identifier has not been saved.')
   if(step.save_as){if(known.has(step.save_as))throw new Error('Saved identifiers cannot be overwritten.');known.add(step.save_as)}
@@ -488,6 +517,7 @@ export function validateJourneyBindings(steps: Step[]) {
   if(step.action==='prepare_fixture'){if(index!==0)throw new Error('Prepare test data first.');fixture=step.value!}
   if(step.action==='cleanup_fixture'&&(index!==steps.length-1||!fixture||fixture!==step.value))throw new Error('Cleanup must close the matching test data profile last.')
  }
+ if (revisions.size) throw new Error('Add a comparison for the remembered record version.')
  if(fixture&&steps.at(-1)?.action!=='cleanup_fixture')throw new Error('Prepared test data needs an approved cleanup step.')
  if(steps.length>50&&!steps.some(s=>['phase','use_actor','prepare_fixture'].includes(s.action)))throw new Error('Ordinary checks support up to fifty steps.')
 }
@@ -512,8 +542,8 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
-    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_path'].includes(String(action))) return validateJourneyStep(step)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path'].includes(String(action))) return validateJourneyStep(step)
     if (action === 'assert_http_status') {
       if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
           typeof step.value !== 'string' || !supportedStatuses.includes(step.value)) {

@@ -9,6 +9,7 @@ const actionText: Record<StepAction, string> = {
   assert_http_status: 'Check response status', click_with_failure: 'Simulate a failed request',
   assert_invalid: 'Check invalid field', assert_alert: 'Check alert message',
   assert_text: 'Assert exact text', assert_visible: 'Assert visible', assert_absent: 'Assert absent', assert_path: 'Assert page path', select_option: 'Select native option', phase: 'Journey stage', use_actor: 'Switch participant', prepare_fixture: 'Prepare test data', cleanup_fixture: 'Clean up test data', capture_id: 'Save created record ID', capture_json: 'Save identifier from JSON', assert_json: 'Assert saved value', assert_json_number: 'Assert saved decimal',
+  assert_json_count: 'Check list size', remember_revision: 'Remember record version', assert_revision_unchanged: 'Check for unchanged version',
 }
 const actionHint: Record<StepAction, string> = {
   navigate: 'Open a same-origin path, for example /dashboard.',
@@ -23,6 +24,9 @@ const actionHint: Record<StepAction, string> = {
   assert_alert: 'Enter the exact message shown in an alert. Leave out separate titles and reference numbers.',
   assert_visible: 'Require the selected control to be visible.',
   assert_absent: 'Require the selected control to be absent or hidden.', assert_path: 'Match the exact page path, ignoring query parameters and fragments.', select_option: 'Choose a native select option by its exact value.', phase: 'Name the next dependent stage.', use_actor: 'Switch to this participant’s isolated browser session.', prepare_fixture: 'Use an engineer-configured profile as the first step.', cleanup_fixture: 'Always clean up the same profile as the last step.', capture_id: 'Save the record identifier after this known URL prefix.', capture_json: 'Read an identifier using a same-origin GET and JSON pointer.', assert_json: 'Compare saved JSON with a fixed value or captured identifier.', assert_json_number: 'Compare an exact decimal amount without rounding.',
+  assert_json_count: 'Check the exact number of items in one list of results.',
+  remember_revision: 'Remember a version or update timestamp before making a change.',
+  assert_revision_unchanged: 'Check the same record and field after an interaction, as the same participant.',
 }
 const sampleScenario: ScenarioInput = {
   name: 'Net revenue excludes refunds and cancelled orders',
@@ -149,7 +153,30 @@ export default function ScenarioEditor({ token, projectId, initial, source, onCl
               <input aria-label={`Page text for step ${index + 1}`} placeholder="Exact page text" value={step.value ?? ''} onChange={event => updateStep(index, { value: event.target.value })} />
             ) : step.action === 'assert_alert' ? (
               <input aria-label={`Alert message for step ${index + 1}`} placeholder="Exact alert message" value={step.value ?? ''} onChange={event => updateStep(index, { value: event.target.value })} />
-            ) : ['phase','use_actor','prepare_fixture','cleanup_fixture'].includes(step.action) ? <input aria-label={`Name for step ${index+1}`} value={step.value??''} onChange={event=>updateStep(index,{value:event.target.value})} /> : ['capture_id','capture_json','assert_json','assert_json_number'].includes(step.action) ? <div className="step-fields"><input aria-label={`Path for step ${index+1}`} value={step.path??''} placeholder="/api/backend/api/v1/trades/{{trade_id}}" onChange={event=>updateStep(index,{path:event.target.value})} />{step.action!=='capture_id'&&<input aria-label={`JSON pointer for step ${index+1}`} value={step.json_pointer??''} placeholder="/status" onChange={event=>updateStep(index,{json_pointer:event.target.value})} />}{step.action.startsWith('capture_')?<input aria-label={`Save as for step ${index+1}`} value={step.save_as??''} placeholder="request_id" onChange={event=>updateStep(index,{save_as:event.target.value})} />:<><label className="inline-check"><input type="checkbox" checked={step.value_ref!==undefined} disabled={step.action==='assert_json_number'} onChange={event=>updateStep(index,event.target.checked?{value:undefined,value_ref:''}:{value:'',value_ref:undefined})} />Compare a saved identifier</label><input aria-label={`Expected value for step ${index+1}`} value={step.value_ref??step.value??''} onChange={event=>updateStep(index,step.value_ref!==undefined?{value_ref:event.target.value}:{value:event.target.value})} /></>}</div> : (step.action === 'navigate'||step.action==='assert_path') ? <input aria-label={`Path for step ${index + 1}`} placeholder="/dashboard" value={step.path ?? ''} onChange={event => updateStep(index, { path: event.target.value })} /> : <div className="step-fields"><select aria-label={`Find control by for step ${index + 1}`} value={step.locator?.label !== undefined ? 'label' : step.locator ? 'role' : 'test_id'} onChange={event => updateStep(index, event.target.value === 'test_id' ? { test_id: '', locator: undefined } : { test_id: undefined, locator: event.target.value === 'label' ? { label: '' } : { role: 'button', name: '' } })}><option value="label">Field label</option><option value="role">Role and name</option><option value="test_id">Test ID</option></select>
+            ) : ['phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture'].includes(step.action) ? (
+              <input aria-label={`Name for step ${index + 1}`} value={step.value ?? ''} onChange={event => updateStep(index, {value: event.target.value})} />
+            ) : ['capture_id', 'capture_json', 'assert_json', 'assert_json_number', 'assert_json_count', 'remember_revision', 'assert_revision_unchanged'].includes(step.action) ? (
+              <div className="step-fields">
+                <input aria-label={`Path for step ${index + 1}`} value={step.path ?? ''} placeholder="/api/backend/api/v1/trades/{{trade_id}}"
+                  onChange={event => updateStep(index, {path: event.target.value})} />
+                {step.action !== 'capture_id' && <input aria-label={`JSON pointer for step ${index + 1}`} value={step.json_pointer ?? ''} placeholder="/status"
+                  onChange={event => updateStep(index, {json_pointer: event.target.value})} />}
+                {step.action === 'assert_json_count' && <input inputMode="numeric" aria-label={`Expected count for step ${index + 1}`}
+                  value={step.value ?? ''} placeholder="0" onChange={event => updateStep(index, {value: event.target.value})} />}
+                {step.action.startsWith('capture_') && <input aria-label={`Save as for step ${index + 1}`} value={step.save_as ?? ''} placeholder="request_id"
+                  onChange={event => updateStep(index, {save_as: event.target.value})} />}
+                {step.action === 'assert_json' && <label className="inline-check">
+                  <input type="checkbox" checked={step.value_ref !== undefined}
+                    onChange={event => updateStep(index, event.target.checked ? {value: undefined, value_ref: ''} : {value: '', value_ref: undefined})} />
+                  Compare a saved identifier
+                </label>}
+                {(step.action === 'assert_json' || step.action === 'assert_json_number') && <input aria-label={`Expected value for step ${index + 1}`}
+                  value={step.value_ref ?? step.value ?? ''}
+                  onChange={event => updateStep(index, step.value_ref !== undefined ? {value_ref: event.target.value} : {value: event.target.value})} />}
+              </div>
+            ) : (step.action === 'navigate' || step.action === 'assert_path') ? (
+              <input aria-label={`Path for step ${index + 1}`} placeholder="/dashboard" value={step.path ?? ''} onChange={event => updateStep(index, {path: event.target.value})} />
+            ) : <div className="step-fields"><select aria-label={`Find control by for step ${index + 1}`} value={step.locator?.label !== undefined ? 'label' : step.locator ? 'role' : 'test_id'} onChange={event => updateStep(index, event.target.value === 'test_id' ? { test_id: '', locator: undefined } : { test_id: undefined, locator: event.target.value === 'label' ? { label: '' } : { role: 'button', name: '' } })}><option value="label">Field label</option><option value="role">Role and name</option><option value="test_id">Test ID</option></select>
               {step.locator?.label !== undefined ? <input aria-label={`Field label for step ${index + 1}`} placeholder="Exact field label, e.g. Email" value={step.locator.label} onChange={event => updateStep(index, { locator: { ...step.locator, label: event.target.value } })} /> : step.locator ? <><select aria-label={`Role for step ${index + 1}`} value={step.locator.role} onChange={event => updateStep(index, { locator: { ...step.locator, role: event.target.value } })}>{locatorRoles.map(role => <option key={role} value={role}>{role}</option>)}</select><input aria-label={`Accessible name for step ${index + 1}`} placeholder="Exact accessible name, e.g. Sign in" value={step.locator.name ?? ''} onChange={event => updateStep(index, { locator: { ...step.locator, name: event.target.value } })} /></> : <input aria-label={`Test ID for step ${index + 1}`} placeholder="data-testid, e.g. dashboard-revenue" value={step.test_id ?? ''} onChange={event => updateStep(index, { test_id: event.target.value })} />}
               {step.action === 'click_with_failure' && <>
                 <input aria-label={`Request path for step ${index + 1}`} value={step.path} onChange={event => updateStep(index, { path: event.target.value })} />

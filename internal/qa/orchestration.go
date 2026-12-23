@@ -9,6 +9,8 @@ import (
 
 var bindingName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 var bindingToken = regexp.MustCompile(`\{\{([a-z][a-z0-9_]{0,39})\}\}`)
+var arraySize = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)
+var revisionPointer = regexp.MustCompile(`/(updated_at|updatedAt|modified_at|modifiedAt|revision|version)$`)
 
 func IsJourney(steps []Step) bool {
 	for _, step := range steps {
@@ -57,13 +59,19 @@ func validateJourneyStep(s Step) error {
 		if !scalarTargetOnly(s) || !safeStepPath(s.Path) || !strings.HasSuffix(s.Path, "/") || s.Value != nil || !bindingName.MatchString(s.SaveAs) || s.JSONPointer != "" || s.ValueRef != "" {
 			return errors.New("capture_id requires a same-origin path prefix and save_as")
 		}
-	case "capture_json", "assert_json", "assert_json_number":
+	case "capture_json", "assert_json", "assert_json_number", "assert_json_count", "remember_revision", "assert_revision_unchanged":
 		if !scalarTargetOnly(s) || !safeStepPath(s.Path) || !validPointer(s.JSONPointer) {
 			return errors.New("JSON reads require a same-origin path and JSON pointer")
 		}
 		if s.Action == "capture_json" {
 			if s.Value != nil || s.ValueRef != "" || !bindingName.MatchString(s.SaveAs) || !identifierPointer(s.JSONPointer) {
 				return errors.New("capture_json saves only an identifier field")
+			}
+			return nil
+		}
+		if s.Action == "remember_revision" || s.Action == "assert_revision_unchanged" {
+			if s.Value != nil || s.ValueRef != "" || s.SaveAs != "" || !revisionPointer.MatchString(s.JSONPointer) {
+				return errors.New("a revision comparison needs only a path and a version or update timestamp field")
 			}
 			return nil
 		}
@@ -78,6 +86,9 @@ func validateJourneyStep(s Step) error {
 		}
 		if s.Action == "assert_json_number" && (s.Value == nil || !decimalLiteral.MatchString(*s.Value)) {
 			return errors.New("numeric assertions require a fixed decimal expectation")
+		}
+		if s.Action == "assert_json_count" && (s.Value == nil || !arraySize.MatchString(*s.Value)) {
+			return errors.New("a list count requires a fixed whole number from 0 to 99999")
 		}
 	case "assert_path":
 		if !scalarTargetOnly(s) || !safeStepPath(s.Path) || s.Value != nil || s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {
@@ -95,6 +106,11 @@ var decimalLiteral = regexp.MustCompile(`^[+-]?[0-9]{1,100}(\.[0-9]{1,100})?$`)
 func validateBindings(steps []Step) error {
 	known := map[string]bool{"run_id": true}
 	actors := map[string]bool{}
+	// Keep versions separate from IDs. They can only be compared once,
+	// by the same actor reading the exact same field after an interaction.
+	type record struct{ actor, path, pointer string }
+	revisions := map[record]int{}
+	actor, interaction := "default", -1
 	fixture := ""
 	for i, step := range steps {
 		values := []string{step.Path}
@@ -122,9 +138,28 @@ func validateBindings(steps []Step) error {
 			known[step.SaveAs] = true
 		}
 		if step.Action == "use_actor" {
+			actor = *step.Value
 			actors[*step.Value] = true
 			if len(actors) > 5 {
 				return errors.New("a journey supports at most five actors")
+			}
+		}
+		switch step.Action {
+		case "click", "click_with_failure", "assert_print", "select_option", "fill":
+			interaction = i
+		case "remember_revision", "assert_revision_unchanged":
+			key := record{actor, step.Path, step.JSONPointer}
+			start, exists := revisions[key]
+			if step.Action == "remember_revision" {
+				if exists {
+					return errors.New("check a record version before replacing it")
+				}
+				revisions[key] = i
+			} else {
+				if !exists || interaction <= start {
+					return errors.New("compare the same participant’s saved version after an interaction")
+				}
+				delete(revisions, key)
 			}
 		}
 		if step.Action == "prepare_fixture" {
@@ -141,6 +176,9 @@ func validateBindings(steps []Step) error {
 	}
 	if fixture != "" && steps[len(steps)-1].Action != "cleanup_fixture" {
 		return errors.New("a prepared fixture requires an approved cleanup step")
+	}
+	if len(revisions) != 0 {
+		return errors.New("a remembered revision needs a matching comparison")
 	}
 	return nil
 }
