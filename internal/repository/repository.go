@@ -90,6 +90,10 @@ var (
 	shaPattern     = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
 	literalSecret  = regexp.MustCompile(`(?im)(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)["'` + "`" + `]?\s*[=:]\s*["'` + "`" + `]([^"'` + "`" + `\r\n]{8,})["'` + "`" + `]`)
 	knownSecret    = regexp.MustCompile(`(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----)`)
+	// A colon between two literal route choices or visibility labels is
+	// not an assignment to a password field. Match the whole conditional
+	// pair so real keys such as "db-password" are still screened.
+	uiChoice = regexp.MustCompile(`(?i)\?\s*(?:"/[a-z0-9_/-]+password"\s*:\s*"/[a-z0-9_/-]+"|'/[a-z0-9_/-]+password'\s*:\s*'/[a-z0-9_/-]+'|"(?:hide|show) password"\s*:\s*"(?:show|hide) password"|'(?:hide|show) password'\s*:\s*'(?:show|hide) password')`)
 )
 
 // EffectiveProvider preserves GitHub as the default for existing requests.
@@ -282,7 +286,10 @@ type gitTree struct {
 }
 
 func safeText(content []byte) bool {
-	if !utf8.Valid(content) || knownSecret.Match(content) || literalSecret.Match(content) {
+	if !utf8.Valid(content) || knownSecret.Match(content) {
+		return false
+	}
+	if literalSecret.Match(content) && literalSecret.Match(uiChoice.ReplaceAllLiteral(content, []byte("?"))) {
 		return false
 	}
 	for _, b := range content {

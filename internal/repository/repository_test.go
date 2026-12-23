@@ -116,6 +116,19 @@ func TestRejectSecretsAndBinaryButAllowAuthSource(t *testing.T) {
 		want    bool
 	}{
 		{`func authenticate(token string) bool { return token != "" }`, true},
+		{`mode === "forgot-password"
+          ? "/api/v1/auth/forgot-password"
+          : "/api/v1/auth/resend-verification"`, true},
+		{`active ? '/reset-password' : '/confirm-email'`, true},
+		{`aria-label={visible ? "Hide password" : "Show password"}`, true},
+		{`{"db-password":"/credentials/value"}`, false},
+		{`{"password":"Show password"}`, false},
+		{`{"reset-password":"/api/v1/confirm"}`, false},
+		{`a ? "/reset-password" : "not-a-route"`, false},
+		{`a ? "/reset-password" : "/confirm?token=private-value"`, false},
+		{`a ? "/reset-password" : "/confirm"; const clientSecret = "example-credential"`, false},
+		{`visible ? 'Hide password' : 'Show password'; const password = 'a-test-password'`, false},
+		{`a ? "/reset-password" : "/sk-proj-abcdefghijklmnopqrstuvw"`, false},
 		{`const apiKey = "super-secret-value"`, false},
 		{`{"apiKey": "super-secret-value"}`, false},
 		{`token = "sk-proj-abcdefghijklmnopqrstuvw"`, false},
