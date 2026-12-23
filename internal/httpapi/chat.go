@@ -268,48 +268,16 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	if in.WholeApp {
-		if err := in.AddSetupOptions(surveys); err != nil {
-			planningErr = err
-			a.fail(w, err)
-			return
-		}
-		if repeatWholeApp {
-			if err := a.keepWholeAppDrafts(r.Context(), projectID, &in, surveys); err != nil {
-				planningErr = err
-				a.fail(w, err)
-				return
-			}
-		}
-		in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys, in.RebuildChecks)
-		if err != nil {
-			planningErr = err
-			a.fail(w, err)
-			return
-		}
-	}
-	if err := a.planner.Validate(in, key); err != nil {
-		planningErr = err
-		a.fail(w, err)
-		return
-	}
 	var result qa.Proposal
-	if in.WholeApp && len(in.SurveyRefs) == 0 {
-		hash := sha256.Sum256([]byte(in.Context))
-		result = qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: []qa.ScenarioInput{}, Questions: []string{}, SetupActions: []string{"source"}, Assumptions: []string{}, WholeApp: &qa.WholeAppPlan{Coverage: [][]string{}}}
-	} else if in.WholeApp {
-		result, err = a.proposeChecked(r.Context(), in, key)
-	} else {
+	if in.WholeApp {
+		result, err = a.wholeAppProposal(r.Context(), projectID, in, key, surveys, repeatWholeApp)
+	} else if err = a.planner.Validate(in, key); err == nil {
 		result, err = a.draftFromProject(r.Context(), projectID, in, key, focus, sources)
 	}
 	if err != nil {
 		planningErr = err
 		a.fail(w, err)
 		return
-	}
-	if in.WholeApp {
-		result.WholeApp.Sources = surveys
-		separateSetup(&result)
 	}
 	result.SavedFlowID = preparedFlow
 	if preparedFlow != "" {

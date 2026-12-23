@@ -101,11 +101,12 @@ func run(logger *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 	server.RegisterOnShutdown(func() { logger.Info("server shut down") })
-	var reviews sync.WaitGroup
-	reviews.Go(func() { api.RunAutomaticScreenReviews(ctx) })
+	var workers sync.WaitGroup
+	workers.Go(func() { api.RunAutomaticScreenReviews(ctx) })
+	workers.Go(func() { api.RunJourneyDiscovery(ctx) })
 	defer func() {
 		stop()
-		reviews.Wait()
+		workers.Wait()
 	}()
 	shutdownErr := make(chan error, 1)
 	go func() {

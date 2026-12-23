@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -81,6 +82,7 @@ func TestWholeApp(t *testing.T) {
 	reply := func(code int, body string) *http.Response {
 		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}
 	}
+	var discovery discoveryFixture
 	repo := repository.New(transportFunc(func(r *http.Request) (*http.Response, error) {
 		private := strings.Contains(r.URL.Path, "/shop/frontend/")
 		if private && r.Header.Get("Authorization") != "Bearer "+secret {
@@ -108,7 +110,11 @@ func TestWholeApp(t *testing.T) {
 				return reply(200, contents), nil
 			}
 		case strings.Contains(r.URL.Path, "/commits/"):
-			return reply(200, fmt.Sprintf(`{"sha":%q,"commit":{"tree":{"sha":%q}}}`, sha, tree)), nil
+			commit := sha
+			if private && discovery.frontendUpdated.Load() {
+				commit = updatedFrontendSHA
+			}
+			return reply(200, fmt.Sprintf(`{"sha":%q,"commit":{"tree":{"sha":%q}}}`, commit, tree)), nil
 		case strings.Contains(r.URL.Path, "/trees/"):
 			entries := fmt.Sprintf(`{"path":%q,"mode":"100644","type":"blob","size":%d,"sha":%q}`, file, len(contents), blob)
 			if !private {
@@ -223,6 +229,7 @@ func TestWholeApp(t *testing.T) {
 			}
 			output = map[string]any{"paths": paths, "reason": "Checkout flow"}
 		case "qa_repository_journeys":
+			discovery.inferredBatches.Add(1)
 			if strings.Contains(input, "src/shipping.ts") {
 				file = "src/shipping.ts"
 			}
@@ -364,6 +371,13 @@ func TestWholeApp(t *testing.T) {
 	if err != nil || len(roots) != 2 || !roots[1].HasSavedAccess || bytes.Contains(roots[1].Credential, []byte(secret)) {
 		t.Fatal("expected two connections with private read access encrypted")
 	}
+	scannerCtx, stopScanner := context.WithCancel(t.Context())
+	var scanner sync.WaitGroup
+	scanner.Go(func() { service.RunJourneyDiscovery(scannerCtx) })
+	defer func() { stopScanner(); scanner.Wait() }()
+	t.Run("repository discovery is scoped and never runs a draft", func(t *testing.T) {
+		checkJourneyDiscovery(t, server.URL, project.ID, sha, &discovery)
+	})
 	refs := map[string]string{roots[0].ID: "main", roots[1].ID: "stale"}
 	signIn := map[string]any{"refs": refs, "model": "fixture", "credential_mode": "managed", "consent": false}
 	call("POST", root+"/access/sign-in", "", signIn, 409)

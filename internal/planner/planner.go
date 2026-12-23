@@ -79,8 +79,8 @@ type Input struct {
 	RepositorySnapshotIDs []string            `json:"repository_snapshot_ids,omitempty"`
 	DiscoveryID           string              `json:"discovery_id,omitempty"`
 
-	// Background reviews must still be opted in immediately before submission.
-	AuthorizeScreens func(context.Context) error `json:"-"`
+	// Check the current opt-in after a queued operation acquires a model slot.
+	AuthorizeSubmission func(context.Context) error `json:"-"`
 }
 
 type ProviderConfig struct {
@@ -586,8 +586,8 @@ func (p *Planner) proposalSpec() draftSpec {
 	return draftSpec{instructions, "qa_scenario_proposals", p.schema}
 }
 func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec draftSpec) (string, error) {
-	if in.AuthorizeScreens != nil {
-		// A queued review can wait for an interactive request to finish.
+	if in.AuthorizeSubmission != nil {
+		// A background operation can wait for an interactive request to finish.
 		select {
 		case p.slots <- struct{}{}:
 		case <-ctx.Done():
@@ -625,6 +625,11 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 			outputText, err = openAIOutput(response)
 		}
 	} else if in.CredentialMode == "opencode" {
+		if in.AuthorizeSubmission != nil {
+			if err := in.AuthorizeSubmission(providerCtx); err != nil {
+				return "", err
+			}
+		}
 		openCodeInstructions := spec.instructions + " Use only StructuredOutput. Files, shell, browsing, and other tools are unavailable."
 		outputText, err = p.OpenCode.Draft(providerCtx, in.Model, openCodeInstructions, "Testing request:\n"+in.Prompt+"\n\nApplication context:\n"+in.Context, spec.schema)
 	} else {
@@ -633,8 +638,8 @@ func (p *Planner) generate(ctx context.Context, in Input, byokKey string, spec d
 		if in.CredentialMode == "byok" {
 			key, workspace = byokKey, in.WorkspaceID
 		}
-		if in.AuthorizeScreens != nil {
-			if err := in.AuthorizeScreens(providerCtx); err != nil {
+		if in.AuthorizeSubmission != nil {
+			if err := in.AuthorizeSubmission(providerCtx); err != nil {
 				return "", err
 			}
 		}

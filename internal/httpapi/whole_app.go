@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -82,7 +84,7 @@ func (a *API) surveyRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	token, accessErr := a.sourceToken(project, root)
 	if previous < 0 {
-		work, err = a.startSourceSurvey(ctx, in, key, token, project, root)
+		work, err = a.startSourceSurvey(ctx, in, key, token, project, root, nil)
 		if err == nil && accessErr != nil {
 			work.Note = strings.TrimSpace(work.Note + " Saved access could not be opened. Reconnect this repository to restore it.")
 		}
@@ -104,7 +106,7 @@ func (a *API) surveyRepository(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-func (a *API) startSourceSurvey(ctx context.Context, in planner.Input, key, token, project string, source qa.ProjectSource) (qa.SurveyWork, error) {
+func (a *API) startSourceSurvey(ctx context.Context, in planner.Input, key, token, project string, source qa.ProjectSource, previous []qa.SourceSurvey) (qa.SurveyWork, error) {
 	repo := repository.Input{Provider: source.Provider, Repository: source.Repository, Ref: source.Ref, Role: source.Role}
 	work := qa.SurveyWork{SourceSurvey: qa.SourceSurvey{SourceID: source.ID, Repository: repo.Repository, Provider: repo.Provider, Role: repo.Role, Ref: repo.Ref, Status: "live", Paths: []string{}, Journeys: []qa.InferredJourney{}, Gaps: []string{}}}
 	inventory, err := a.repositories.SurveyInventory(ctx, repo, token)
@@ -128,6 +130,14 @@ func (a *API) startSourceSurvey(ctx context.Context, in planner.Input, key, toke
 		return work, err
 	}
 	work.CommitSHA = inventory.CommitSHA
+	// Resolve the live revision before reusing any evidence. An update to
+	// one repository should not send all unchanged sources back to the model.
+	for _, prior := range previous {
+		if prior.Status == "live" && prior.SourceID == source.ID && prior.CommitSHA == inventory.CommitSHA &&
+			prior.Ref == source.Ref && prior.Role == source.Role && prior.Provider == source.Provider && prior.Repository == source.Repository {
+			return qa.SurveyWork{SourceSurvey: prior}, nil
+		}
+	}
 	work.Candidates = len(inventory.Files)
 	work.InventoryExcluded = inventory.Excluded
 	if inventory.Partial {
@@ -349,4 +359,38 @@ func surveyExcerpt(value string, limit int) string {
 		tail++
 	}
 	return value[:head] + "…" + value[tail:]
+}
+
+// Both interactive plans and repository-triggered suggestions must pass the
+// same evidence, setup, reuse and step validation rules.
+func (a *API) wholeAppProposal(ctx context.Context, project string, in planner.Input, key string, surveys []qa.SourceSurvey, keepDrafts bool) (qa.Proposal, error) {
+	if err := in.AddSetupOptions(surveys); err != nil {
+		return qa.Proposal{}, err
+	}
+	if keepDrafts {
+		if err := a.keepWholeAppDrafts(ctx, project, &in, surveys); err != nil {
+			return qa.Proposal{}, err
+		}
+	}
+	var err error
+	in.Context, in.SurveyRefs, err = wholeAppContext(in.Context, surveys, in.RebuildChecks)
+	if err != nil {
+		return qa.Proposal{}, err
+	}
+	if err = a.planner.Validate(in, key); err != nil {
+		return qa.Proposal{}, err
+	}
+	var result qa.Proposal
+	if len(in.SurveyRefs) == 0 {
+		hash := sha256.Sum256([]byte(in.Context))
+		result = qa.Proposal{Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, ChatGPTProfileID: in.ChatGPTProfileID, ContextSHA256: hex.EncodeToString(hash[:]), Scenarios: []qa.ScenarioInput{}, Questions: []string{}, SetupActions: []string{"source"}, Assumptions: []string{}, WholeApp: &qa.WholeAppPlan{Coverage: [][]string{}}}
+	} else {
+		result, err = a.proposeChecked(ctx, in, key)
+		if err != nil {
+			return qa.Proposal{}, err
+		}
+	}
+	result.WholeApp.Sources = surveys
+	separateSetup(&result)
+	return result, nil
 }

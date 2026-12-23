@@ -120,7 +120,7 @@ func (a *API) runAutomaticReview(parent context.Context, job qa.AutomaticScreenR
 		in := automaticReviewInput(job.Settings)
 		in.PriorScreenFindings = job.PriorFindings
 		in.ScreenTargets = targets
-		in.AuthorizeScreens = func(ctx context.Context) error {
+		in.AuthorizeSubmission = func(ctx context.Context) error {
 			return a.store.SubmitScreenReview(ctx, job, len(images))
 		}
 		assessment, err = a.planner.ReviewScreens(ctx, in, "", images)

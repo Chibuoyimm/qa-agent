@@ -115,8 +115,8 @@ func (a *API) forgetSourceCredential(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Check the remote revision without sharing source with the planning model.
-// The repository identity and access token come only from the existing connection.
+// Resolve the revision using only the existing connection. A changed commit
+// queues a separate source scan for projects with discovery enabled.
 func (a *API) checkSource(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Ref      string `json:"ref"`

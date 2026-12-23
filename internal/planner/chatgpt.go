@@ -42,8 +42,8 @@ func (p *Planner) subscriptionResponse(ctx context.Context, in Input, spec draft
 	if err != nil {
 		return providerResponse{}, err
 	}
-	if in.AuthorizeScreens != nil {
-		if err := in.AuthorizeScreens(ctx); err != nil {
+	if in.AuthorizeSubmission != nil {
+		if err := in.AuthorizeSubmission(ctx); err != nil {
 			return providerResponse{}, err
 		}
 	}

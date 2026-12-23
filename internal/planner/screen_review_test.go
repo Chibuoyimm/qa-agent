@@ -196,7 +196,7 @@ func TestAutomaticReviewRechecksPermissionBeforeSubmission(t *testing.T) {
 	images := [][]byte{{1}, {2}}
 	revoked := errors.New("opted out while preparing")
 	in := Input{Provider: "openai", Model: "test-model", CredentialMode: "managed", Consent: true,
-		AuthorizeScreens: func(context.Context) error { return revoked }}
+		AuthorizeSubmission: func(context.Context) error { return revoked }}
 	if _, err := p.ReviewScreens(ctx, in, "", images); !errors.Is(err, revoked) {
 		t.Fatal("workspace revocation", err)
 	}
@@ -204,7 +204,7 @@ func TestAutomaticReviewRechecksPermissionBeforeSubmission(t *testing.T) {
 	if _, err := p.ReviewScreens(ctx, in, "", images); !errors.Is(err, revoked) {
 		t.Fatal("ChatGPT revocation", err)
 	}
-	in.AuthorizeScreens = func(context.Context) error { authorized = true; return nil }
+	in.AuthorizeSubmission = func(context.Context) error { authorized = true; return nil }
 	if _, err := p.ReviewScreens(ctx, in, "", images); err != nil || sent != 1 {
 		t.Fatal("ChatGPT submission", sent, err)
 	}
