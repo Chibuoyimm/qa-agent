@@ -47,7 +47,7 @@ func (c *PreparationCorrection) Unwrap() error { return ErrInvalidPlan }
 
 // Keep the exact same step contract as a whole-app draft, including its
 // compact locator definitions and approved setup references.
-func preparationSchema(whole json.RawMessage) (json.RawMessage, error) {
+func preparationSchema(whole json.RawMessage, stepLimit int) (json.RawMessage, error) {
 	var schema objectSchema
 	if err := json.Unmarshal(whole, &schema); err != nil {
 		return nil, err
@@ -61,7 +61,8 @@ func preparationSchema(whole json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(checks.Items.Properties["steps"], &steps); err != nil {
 		return nil, err
 	}
-	steps["maxItems"] = json.RawMessage("200")
+	steps["maxItems"] = json.RawMessage(fmt.Sprint(stepLimit))
+	steps["description"] = json.RawMessage(fmt.Sprintf(`"Supply up to %d new steps including the final assertions. Exclude steps from setup_ref. The complete check allows 50 steps, or 200 for a journey."`, stepLimit))
 	rawSteps, err := json.Marshal(steps)
 	if err != nil {
 		return nil, err
@@ -92,16 +93,25 @@ func preparationSchema(whole json.RawMessage) (json.RawMessage, error) {
 
 // PrepareJourney may ask its caller to provide more source files. Only
 // numeric references are accepted. They are resolved by the server.
-func (p *Planner) PrepareJourney(ctx context.Context, in Input, goal qa.SetupJourney) (qa.PreparationResult, []int, error) {
+func (p *Planner) PrepareJourney(ctx context.Context, in Input, goal qa.SetupJourney, compact bool) (qa.PreparationResult, []int, error) {
 	var empty qa.PreparationResult
 	if err := p.Validate(in, ""); err != nil {
 		return empty, nil, err
 	}
-	schema, err := preparationSchema(p.wholeSchema)
+	// After an interruption, constrain generation itself. Asking for a
+	// shorter answer in prose alone can repeat the same oversized response.
+	// Restored setup stages don't count against this continuation budget.
+	stepLimit := 200
+	instructions := prepareInstructions
+	if compact {
+		stepLimit = 80
+		instructions += fmt.Sprintf("An earlier draft could not be verified. Return at most %d new steps. Use a setup_ref where possible. Preserve every required outcome or explicitly choose partial. Do not repeat variants of the same case.", stepLimit)
+	}
+	schema, err := preparationSchema(p.wholeSchema, stepLimit)
 	if err != nil {
 		return empty, nil, err
 	}
-	raw, err := p.generate(ctx, in, "", draftSpec{prepareInstructions, "qa_journey_preparation", schema})
+	raw, err := p.generate(ctx, in, "", draftSpec{instructions, "qa_journey_preparation", schema})
 	if err != nil {
 		return empty, nil, err
 	}
@@ -140,6 +150,9 @@ func (p *Planner) PrepareJourney(ctx context.Context, in Input, goal qa.SetupJou
 		return empty, nil, fmt.Errorf("%w: do not combine complete coverage and unresolved setup", ErrInvalidPlan)
 	}
 	check := d.Scenarios[0]
+	if len(check.Steps) > stepLimit {
+		return empty, nil, ErrResponseLimit
+	}
 	if check.Approved {
 		return empty, nil, fmt.Errorf("%w: a draft cannot approve itself", ErrInvalidPlan)
 	}

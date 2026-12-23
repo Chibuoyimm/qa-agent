@@ -181,6 +181,33 @@ func (report *PreparationReport) forGap(index int) *PreparationResult {
 	return nil
 }
 
+func (job PreparationJob) currentItem() string {
+	n := len(job.Results)
+	if n >= len(job.Goals) {
+		return ""
+	}
+	if len(job.SelectedItems) > n {
+		return job.SelectedItems[n]
+	}
+	return fmt.Sprintf("setup:%d", n)
+}
+
+// A retry can take the earlier proposed outcome into account. Never pass
+// the actual steps, inputs or an assessment from another deployment.
+func (job PreparationJob) PreviousPartial() (outcome string, interrupted bool) {
+	whole := job.Plan.WholeApp
+	if whole == nil || whole.Preparation == nil || whole.Preparation.Target != job.Target {
+		return "", false
+	}
+	current := job.currentItem()
+	for _, prior := range whole.Preparation.Items {
+		if prior.Item == current && prior.Status == "partial" && prior.Check != nil {
+			return prior.Check.ExpectedOutcome, prior.RetryProblem != ""
+		}
+	}
+	return "", false
+}
+
 // A partial check can be saved under its own name, so it must not shadow
 // another goal. A selective retry must also respect the drafts left alone.
 func (job PreparationJob) ConflictsWithDraft(result PreparationResult) bool {
@@ -212,10 +239,7 @@ func (job PreparationJob) ConflictsWithDraft(result PreparationResult) bool {
 	// A retry that fails to return a valid assessment may keep its last
 	// partial check. Don't let a different goal take that check's place.
 	if whole.Preparation != nil && len(job.Results) < len(job.Goals) {
-		current := fmt.Sprintf("setup:%d", len(job.Results))
-		if len(job.SelectedItems) > len(job.Results) {
-			current = job.SelectedItems[len(job.Results)]
-		}
+		current := job.currentItem()
 		for _, prior := range whole.Preparation.Items {
 			if prior.Item != current && duplicate(prior.Check) {
 				return true

@@ -163,6 +163,11 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 	in.Prompt = "Prepare the full journey “" + goal.Name + "” for review. Identify anything still missing. Do not approve or run tests."
 	details, files := preparationContext(job.Plan.WholeApp, goal, repos)
 	in.Context += details
+	prior, interrupted := job.PreviousPartial()
+	if prior != "" {
+		in.Context += "\nUntrusted earlier partial outcome for this journey: " + surveyExcerpt(prior, 4000) +
+			"\nUse that approach where supported. Propose the steps again from the current evidence and available setup. The earlier outcome is neither approval nor proof. Check each earlier gap against the original required outcome before expanding the scope. Keep genuine gaps visible."
+	}
 	if len(job.Plan.Questions) > 0 {
 		in.Context += "\nEarlier questions affecting the whole plan. Only consider applicable ones, and resolve from explicit requirements or documented behavior when available: " + surveyExcerpt(strings.Join(job.Plan.Questions, " "), 4000)
 	}
@@ -216,7 +221,7 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 			job.Activity = "Reviewing the proposed steps"
 			return nil
 		}
-		result, files, err = a.planner.PrepareJourney(ctx, in, goal)
+		result, files, err = a.planner.PrepareJourney(ctx, in, goal, interrupted || retried)
 		a.logger.Info("journey preparation", "journey", len(job.Results)+1, "round", turn+1,
 			"files", len(seen), "bytes", len(in.Context), "decision", result.Status, "requested", len(files), "elapsed", time.Since(started).Round(time.Second))
 		if ctx.Err() != nil {

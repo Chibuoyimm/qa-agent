@@ -101,7 +101,7 @@ func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, files, err := p.PrepareJourney(t.Context(), in, goal)
+			result, files, err := p.PrepareJourney(t.Context(), in, goal, false)
 			if tc.want == "" {
 				if !errors.Is(err, ErrInvalidPlan) || result.Check != nil || strings.Contains(err.Error(), privateValue) {
 					t.Fatal("should reject unsafe or unsupported decision", err)
@@ -137,6 +137,31 @@ func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *test
 				t.Fatal("setup or cleanup missing")
 			}
 		})
+	}
+}
+
+func TestPreparationRetryBoundsNewStepsBeforeReview(t *testing.T) {
+	in := validInput("managed")
+	in.Journey, in.ResolveSetup = true, true
+	goal := qa.SetupJourney{Name: "Cart", ExpectedOutcome: "Cart opens"}
+	const step = `{"action":"assert_page_text","value":"Cart"}`
+	draft := `{"status":"ready","summary":"Open the cart.","missing":[],"read_files":[],"scenarios":[{"name":"Cart","description":"View the cart","expected_outcome":"Cart opens","setup_ref":null,"steps":[{"action":"navigate","path":"/cart"},` + strings.Repeat(step+",", 79) + step + `]}]}`
+	p, err := New("test-model", "managed", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var request providerRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Text.Format.Name != "qa_journey_preparation" || !strings.Contains(string(request.Text.Format.Schema), `"maxItems":80`) {
+			t.Fatal("retry did not bound generation or went to review despite the limit")
+		}
+		return providerReply("completed", draft), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := p.PrepareJourney(t.Context(), in, goal, true)
+	if !errors.Is(err, ErrResponseLimit) || result.Check != nil {
+		t.Fatal("accepted an oversized continuation", err)
 	}
 }
 

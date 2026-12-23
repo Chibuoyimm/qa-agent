@@ -217,6 +217,9 @@ func TestDiscoveryPreparation(t *testing.T) {
 	}
 	control(done.Version, "retry_failed")
 	retry := claim()
+	if prior, _ := retry.PreviousPartial(); prior != "" {
+		t.Fatal("selective retry included another journey's partial outcome")
+	}
 	if len(retry.Goals) != 1 || retry.Goals[0].Name != "Pay" {
 		t.Fatal("repeated a completed assessment")
 	}
@@ -287,6 +290,9 @@ func TestDiscoveryPreparation(t *testing.T) {
 	}
 	control(done.Version, "start")
 	incomplete := claim()
+	if prior, interrupted := incomplete.PreviousPartial(); prior != "Send locally complete" || interrupted {
+		t.Fatal("lost the earlier proposed scope")
+	}
 	if incomplete.ConflictsWithDraft(part) {
 		t.Fatal("a journey cannot retain its own partial check")
 	}
@@ -307,6 +313,14 @@ func TestDiscoveryPreparation(t *testing.T) {
 	}
 	control(done.Version, "start")
 	old := claim()
+	if prior, interrupted := old.PreviousPartial(); prior != "Send locally complete" || !interrupted {
+		t.Fatal("did not identify the interrupted retry")
+	}
+	other := old
+	other.Target = "https://other.test"
+	if prior, _ := other.PreviousPartial(); prior != "" {
+		t.Fatal("reused a partial outcome on a different deployment")
+	}
 	if err := store.RescanJourneys(ctx, id, done.Version); err != nil {
 		t.Fatal(err)
 	}
