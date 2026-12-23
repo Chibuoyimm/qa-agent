@@ -88,7 +88,7 @@ func (a *API) prepareMissing(ctx context.Context, job *qa.PreparationJob) error 
 		return qa.ErrInvalid
 	}
 	if len(job.Results) == len(job.Goals) {
-		return a.store.PublishPreparation(ctx, *job)
+		return a.publishPrepared(ctx, *job)
 	}
 	job.Activity = "Checking project access and earlier tests"
 	if err := a.store.AuthorizePreparation(ctx, *job, job.Goals[len(job.Results)].Name); err != nil {
@@ -121,7 +121,32 @@ func (a *API) prepareMissing(ctx context.Context, job *qa.PreparationJob) error 
 			return err
 		}
 	}
-	return a.store.PublishPreparation(ctx, *job)
+	return a.publishPrepared(ctx, *job)
+}
+
+func (a *API) publishPrepared(ctx context.Context, job qa.PreparationJob) error {
+	if len(job.Plan.Questions) > 0 {
+		in := journeyDiscoveryInput(job.Settings)
+		job.Activity = "Checking questions against the prepared outcomes"
+		in.AuthorizeSubmission = func(call context.Context) error {
+			return a.store.AuthorizePreparation(call, job, "")
+		}
+		answers, err := a.planner.PreparationAnswers(ctx, in, job.Plan.Questions, job.Results)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, qa.ErrConflict) {
+			return err
+		}
+		if err != nil {
+			// This comparison is optional. A failed match keeps every
+			// question open and never changes the readiness of a draft.
+			a.logger.Warn("keeping original questions after inconclusive comparison", "project", job.ProjectID)
+		} else {
+			job.Answers = answers
+		}
+	}
+	return a.store.PublishPreparation(ctx, job)
 }
 
 func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.Input, goal qa.SetupJourney, repos []preparationRepo) (qa.PreparationResult, error) {
@@ -180,14 +205,25 @@ func (a *API) prepareOne(ctx context.Context, job qa.PreparationJob, in planner.
 			return result, ctx.Err()
 		}
 		if errors.Is(err, planner.ErrTimeout) || errors.Is(err, planner.ErrIncompleteResponse) || errors.Is(err, planner.ErrResponseLimit) {
-			// Preserve other journeys if one response won't finish. Stop on
-			// consecutive interruptions instead of retrying the whole queue
-			// against an unavailable provider.
+			// A long response is specific to one draft. Only stop the queue
+			// on repeated transport interruptions from the provider.
+			overLimit := errors.Is(err, planner.ErrResponseLimit)
+			reason := "incomplete"
+			if overLimit {
+				reason = "oversized"
+			} else if errors.Is(err, planner.ErrTimeout) {
+				reason = "timeout"
+			}
+			a.logger.Info("journey preparation interrupted", "journey", len(job.Results)+1, "reason", reason)
 			if retried || turn == 5 {
-				if n := len(job.Results); n > 0 && job.Results[n-1].Status == "failed" {
+				if n := len(job.Results); !overLimit && n > 0 && job.Results[n-1].Interrupted {
 					return result, err
 				}
-				return qa.PreparationResult{Status: "failed", Summary: "The model didn’t finish this journey. Retry the unverified checks to try again.", Missing: slices.Clone(goal.MissingSetup), Sources: sources}, nil
+				summary := "The model didn’t finish this journey. You can retry it separately."
+				if overLimit {
+					summary = "The draft was too long to verify. You can retry this journey separately."
+				}
+				return qa.PreparationResult{Status: "failed", Summary: summary, Interrupted: !overLimit, Missing: slices.Clone(goal.MissingSetup), Sources: sources}, nil
 			}
 			retried = true
 			in.Context += "\nYour previous response did not finish. Keep this decision concise. Use an available setup stage and the shortest complete continuation. If you cannot cover the entire goal concisely, choose one meaningful path, mark partial and identify the remaining gaps."

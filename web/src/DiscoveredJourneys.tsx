@@ -28,7 +28,13 @@ function JourneyDetails({ item, retry, disabled }: { item: DiscoveredJourney; re
     <p>{item.outcome}</p>
     {item.preparation && <>
       <h4>What QA Agent found</h4>
+      {item.preparation.retry_problem && <p role="note"><strong>Showing the earlier partial check.</strong> {item.preparation.retry_problem}</p>}
       <p>{item.preparation.summary}</p>
+      {!!item.preparation.answered?.length && <>
+        <h4>Earlier questions covered by this outcome</h4>
+        <ul>{item.preparation.answered.map((question,i) => <li key={i}>{question}</li>)}</ul>
+        <p>Check the proposed outcome before approving.</p>
+      </>}
     </>}
     {item.preparation?.status === 'partial' && item.preparation.check && <div className="partial-scope">
       <h4>Partial check · {item.preparation.check.name}</h4>

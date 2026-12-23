@@ -65,6 +65,10 @@ You can close the page. Progress is saved after each journey. Open **See reviewe
 - **Blocked** journeys explain what is missing. After adding the needed setup, expand a journey and choose **Retry setup for this journey** to leave the other results alone.
 - **Unverified** means QA Agent couldn't validate the proposed steps. You can retry just those drafts without repeating the assessment of known blockers.
 
+If a retry can't produce a valid assessment for the same target, QA Agent keeps any earlier partial check for that journey and shows why. A newly confirmed blocker supersedes the previous draft.
+
+If the plan has open questions and preparation produced complete checks, a final comparison looks for questions those outcomes already answer. A match becomes an assumption for review alongside the exact prepared outcome. Unmatched questions remain open. This comparison cannot add a new answer or promote a partial check.
+
 ### Discovery API
 
 The operator API lives at `/api/projects/{id}/journey-discovery`.

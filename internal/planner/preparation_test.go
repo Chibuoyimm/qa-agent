@@ -132,3 +132,39 @@ func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *test
 		})
 	}
 }
+
+func TestPreparationAnswersOnlyLinkCompleteReviewedOutcomes(t *testing.T) {
+	var response string
+	p, err := New("test-model", "managed", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil || strings.Contains(string(payload), "private-field") || strings.Contains(string(payload), "smaller draft") || !strings.Contains(string(payload), "Outcome 2") {
+			t.Fatal("unexpected data sent for question review", err)
+		}
+		return providerReply("completed", response), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []qa.PreparationResult{
+		{Status: "partial", Check: &qa.ScenarioInput{ExpectedOutcome: "smaller draft"}},
+		{Status: "ready", Summary: "The return destination is respected.", Check: &qa.ScenarioInput{ExpectedOutcome: "The user returns to orders.", Steps: []qa.Step{{Action: "fill", TestID: "private-field"}}}},
+	}
+	questions := []string{"Where does the user land?", "Which customer approves?"}
+	in := validInput("managed")
+	response = `{"matches":[{"question":1,"outcome":2}]}`
+	answers, err := p.PreparationAnswers(t.Context(), in, questions, values)
+	if err != nil || len(answers) != 1 || answers[0] != 1 {
+		t.Fatal(answers, err)
+	}
+	for _, response = range []string{
+		`{"matches":[{"question":1,"outcome":1}]}`,
+		`{"matches":[{"question":3,"outcome":2}]}`,
+		`{"matches":[{"question":1,"outcome":2,"answer":"fake"}]}`,
+		`{"matches":[{"question":1,"outcome":2},{"question":1,"outcome":2}]}`,
+		`{"matches":null}`,
+	} {
+		if answers, err := p.PreparationAnswers(t.Context(), in, questions, values); !errors.Is(err, ErrInvalidPlan) || len(answers) > 0 {
+			t.Fatal("accepted invalid link", err)
+		}
+	}
+}

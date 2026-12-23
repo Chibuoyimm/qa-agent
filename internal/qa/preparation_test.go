@@ -29,7 +29,7 @@ func TestDiscoveryPreparation(t *testing.T) {
 	check := func(name string) *qa.ScenarioInput {
 		return &qa.ScenarioInput{Name: name, ExpectedOutcome: name + " complete", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "assert_visible", TestID: "done"}}}
 	}
-	plan := qa.Proposal{Scenarios: []qa.ScenarioInput{*check("Retained")}, WholeApp: &qa.WholeAppPlan{
+	plan := qa.Proposal{Questions: []string{"Find what?", "Who can send?"}, Scenarios: []qa.ScenarioInput{*check("Retained")}, WholeApp: &qa.WholeAppPlan{
 		KeptChecks: 1, AdjustedAlerts: []int{0}, Coverage: [][]string{{"R1.J1"}},
 		Sources:    []qa.SourceSurvey{{SourceID: "web", Journeys: []qa.InferredJourney{{Name: "Order", Paths: []string{"shop.ts"}}}}},
 		NeedsSetup: []qa.SetupJourney{gap("Find"), gap("Send"), gap("Pay")},
@@ -92,6 +92,7 @@ func TestDiscoveryPreparation(t *testing.T) {
 		t.Fatal("lost checkpoint or reused lease")
 	}
 	part := qa.PreparationResult{Status: "partial", Check: check("Send locally"), Missing: []string{"No delivery account"}, Sources: []qa.SetupSource{{Paths: []string{"shop.ts", "send.ts"}}}}
+	part.Check.Steps[1].TestID = "local-draft"
 	if err = store.CheckpointPreparation(ctx, &job, part); !errors.Is(err, qa.ErrConflict) {
 		t.Fatal("late reply", err)
 	}
@@ -140,6 +141,7 @@ func TestDiscoveryPreparation(t *testing.T) {
 	}
 	control(scan.Version, "resume")
 	last := claim()
+	last.Answers = map[int]int{0: 0, 1: 1} // Only the full check can resolve a question.
 	if err = store.CheckpointPreparation(ctx, &last, qa.PreparationResult{Status: "failed", Missing: []string{"Need data"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +153,9 @@ func TestDiscoveryPreparation(t *testing.T) {
 		t.Fatal("unexpected publish", err)
 	}
 	p := done.Proposal
+	if len(p.Questions) != 1 || p.Questions[0] != "Who can send?" || len(p.Assumptions) != 1 || len(p.WholeApp.Preparation.Items[0].Answered) != 1 {
+		t.Fatal("prepared answers were lost or hid unrelated questions")
+	}
 	if p.Scenarios[0].Name != "Find" || p.Scenarios[1].Name != "Retained" || p.WholeApp.AdjustedAlerts[0] != 1 || p.WholeApp.NeedsSetup[1].MissingSetup[0] != "Need data" || p.WholeApp.Preparation.Items[1].Item != "setup:0" {
 		t.Fatal("bad merge")
 	}
@@ -261,6 +266,26 @@ func TestDiscoveryPreparation(t *testing.T) {
 		len(w.Preparation.Items) != 3 || w.Preparation.Items[1].Item != "ready:1" || w.Preparation.Items[2].Item != "ready:0" ||
 		len(w.Adapted) != 1 || w.Adapted[0].Index != 1 || w.AdjustedAlerts[0] != 2 || done.Proposal.Scenarios[2].Name != "Retained" {
 		t.Fatal("retry did not preserve the old draft or the retained checks")
+	}
+	control(done.Version, "start")
+	incomplete := claim()
+	if incomplete.ConflictsWithDraft(part) {
+		t.Fatal("a journey cannot retain its own partial check")
+	}
+	if err := store.CheckpointPreparation(ctx, &incomplete, qa.PreparationResult{Status: "failed", Summary: "Draft interrupted", Missing: []string{"Unknown"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PublishPreparation(ctx, incomplete); err != nil {
+		t.Fatal(err)
+	}
+	done, err = store.JourneyDiscovery(ctx, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := done.Proposal.WholeApp.Preparation.Items[0]
+	if kept.RetryProblem != "Draft interrupted" || kept.Status != "partial" || kept.Check == nil || kept.Check.Name != "Send locally" ||
+		kept.Check.Approved || kept.Missing[0] != "No delivery account" || kept.Sources[0].Paths[1] != "send.ts" {
+		t.Fatal("an interrupted retry lost the original draft or hid the reason")
 	}
 	control(done.Version, "start")
 	old := claim()

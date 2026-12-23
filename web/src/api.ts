@@ -297,6 +297,8 @@ export type SetupSource = { repository: string; role?: string; ref?: string; pro
 type AdaptedCheck = { index: number; from_check: string; setup_steps: number; from_earlier_draft?: boolean }
 export type PreparationItem = {
   item: string
+  answered?: string[]
+  retry_problem?: string
   status: 'ready' | 'partial' | 'blocked' | 'failed'
   summary: string
   missing?: string[]

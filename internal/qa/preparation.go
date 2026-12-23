@@ -39,13 +39,16 @@ type PreparationReport struct {
 // Item points into the published plan. Full checks live alongside other
 // reviewable checks. A narrower draft stays attached to its unresolved goal.
 type PreparationResult struct {
-	Item    string         `json:"item,omitempty"`
-	Status  string         `json:"status"`
-	Summary string         `json:"summary"`
-	Missing []string       `json:"missing,omitempty"`
-	Sources []SetupSource  `json:"sources,omitempty"`
-	Check   *ScenarioInput `json:"check,omitempty"`
-	Adapted *AdaptedCheck  `json:"adapted,omitempty"`
+	Item         string         `json:"item,omitempty"`
+	Status       string         `json:"status"`
+	Summary      string         `json:"summary"`
+	Missing      []string       `json:"missing,omitempty"`
+	Sources      []SetupSource  `json:"sources,omitempty"`
+	Check        *ScenarioInput `json:"check,omitempty"`
+	Adapted      *AdaptedCheck  `json:"adapted,omitempty"`
+	Answered     []string       `json:"answered,omitempty"`
+	RetryProblem string         `json:"retry_problem,omitempty"`
+	Interrupted  bool           `json:"interrupted,omitempty"`
 }
 
 type PreparationJob struct {
@@ -55,7 +58,9 @@ type PreparationJob struct {
 	Goals                             []SetupJourney
 	Results                           []PreparationResult
 	SelectedItems                     []string
-	Activity                          string
+	// Matching question and result positions in this job, both zero based.
+	Answers  map[int]int
+	Activity string
 }
 
 type PreparationCommand struct {
@@ -182,9 +187,15 @@ func (job PreparationJob) ConflictsWithDraft(result PreparationResult) bool {
 			}
 		}
 	}
-	if job.SelectedItems != nil && whole.Preparation != nil {
+	// A retry that fails to return a valid assessment may keep its last
+	// partial check. Don't let a different goal take that check's place.
+	if whole.Preparation != nil && len(job.Results) < len(job.Goals) {
+		current := fmt.Sprintf("setup:%d", len(job.Results))
+		if len(job.SelectedItems) > len(job.Results) {
+			current = job.SelectedItems[len(job.Results)]
+		}
 		for _, prior := range whole.Preparation.Items {
-			if !slices.Contains(job.SelectedItems, prior.Item) && duplicate(prior.Check) {
+			if prior.Item != current && duplicate(prior.Check) {
 				return true
 			}
 		}
@@ -297,6 +308,29 @@ func (s *Store) PublishPreparation(ctx context.Context, job PreparationJob) erro
 	if plan.WholeApp == nil {
 		return ErrInvalid
 	}
+	if len(job.Answers) > 0 {
+		// A model can link an earlier question only to the exact outcome
+		// already prepared. Keep that choice visible for human review.
+		unanswered := []string{}
+		for i, question := range plan.Questions {
+			index, ok := job.Answers[i]
+			if !ok || index < 0 || index >= len(report.Items) || report.Items[index].Status != "ready" || report.Items[index].Check == nil {
+				unanswered = append(unanswered, question)
+				continue
+			}
+			result := &report.Items[index]
+			answer := question + " Proposed answer from “" + result.Check.Name + "” — " + result.Check.ExpectedOutcome
+			// Preserve the original proposal bounds. An answer that can't
+			// be shown in full must stay open for review.
+			if len(plan.Assumptions) >= 20 || len(answer) > 4000 {
+				unanswered = append(unanswered, question)
+				continue
+			}
+			result.Answered = append(result.Answered, question)
+			plan.Assumptions = append(plan.Assumptions, answer)
+		}
+		plan.Questions = unanswered
+	}
 	if selected != nil {
 		if err := report.restoreSkipped(plan.WholeApp, selected); err != nil {
 			return err
@@ -357,6 +391,15 @@ func (plan *Proposal) applyPreparation(report PreparationReport, changes map[str
 	for i := range report.Items {
 		item := &report.Items[i]
 		gap := whole.NeedsSetup[i]
+		// An inconclusive model call isn't evidence against the current
+		// draft. A verified blocker or a changed target still supersedes it.
+		if item.Status == "failed" && whole.Preparation != nil && whole.Preparation.Target == report.Target {
+			if previous := whole.Preparation.forGap(i); previous != nil && previous.Status == "partial" && previous.Check != nil {
+				problem := item.Summary
+				*item = *previous
+				item.RetryProblem = problem
+			}
+		}
 		if item.Status == "ready" {
 			if item.Check == nil || item.Check.Approved || item.Check.Name != gap.Name || item.Check.ExpectedOutcome != gap.ExpectedOutcome {
 				return nil, ErrInvalid
