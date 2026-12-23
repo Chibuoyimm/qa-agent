@@ -25,7 +25,7 @@ inspect: request up to 12 additional numbered files from the supplied inventory 
 ready: one complete independent executable check for EVERY requirement in the original outcome, including negative branches. Keep its original name and expected_outcome. Use no missing entries.
 partial: if some requirements are genuinely blocked, still offer ONE useful independently testable branch if possible. Give it a distinct, narrower name and expected outcome which state only what its steps verify. List all remaining requirements and what would unlock them in missing. It must add real coverage, not repeat a previous check, merely visit a page, or check a form exists in place of a required action. Never turn a different goal into partial progress.
 blocked: no safe new behavior can be checked. Return no scenarios. Explain the smallest concrete remaining prerequisites in missing (1-4 entries). No requests to provide technical implementation details.
-For every status give a short plain-language summary of what you found or can reuse. Do not claim anything ran. For non-inspect decisions read_files is empty. Avoid technical jargon, file paths and secret reference names in prose. Use those only in steps. `
+Decide the status first. Return compact JSON. For every status give a one or two sentence plain-language summary of what you found or can reuse. Do not claim anything ran. For non-inspect decisions read_files is empty. Avoid technical jargon, file paths and secret reference names in prose. Use those only in steps. `
 
 type preparationDecision struct {
 	Status    string          `json:"status"`
@@ -71,15 +71,23 @@ func preparationSchema(whole json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	schema.Required = []string{"status", "summary", "missing", "read_files", "scenarios"}
-	schema.Properties = map[string]json.RawMessage{
-		"status":     json.RawMessage(`{"type":"string","enum":["ready","partial","blocked","inspect"]}`),
-		"summary":    json.RawMessage(`{"type":"string"}`),
-		"missing":    json.RawMessage(`{"type":"array","maxItems":4,"items":{"type":"string"}}`),
-		"read_files": json.RawMessage(`{"type":"array","maxItems":12,"items":{"type":"integer"}}`),
-		"scenarios":  rawChecks,
+	defs, err := json.Marshal(schema.Defs)
+	if err != nil {
+		return nil, err
 	}
-	return json.Marshal(schema)
+	// Keep the decision ahead of the longest array. Alphabetizing this
+	// object would ask for steps before choosing whether any are needed.
+	return json.RawMessage(fmt.Sprintf(`{
+		"type":"object","additionalProperties":false,
+		"required":["status","summary","missing","read_files","scenarios"],
+		"properties":{
+			"status":{"type":"string","enum":["ready","partial","blocked","inspect"]},
+			"summary":{"type":"string"},
+			"missing":{"type":"array","maxItems":4,"items":{"type":"string"}},
+			"read_files":{"type":"array","maxItems":12,"items":{"type":"integer"}},
+			"scenarios":%s
+		},"$defs":%s
+	}`, rawChecks, defs)), nil
 }
 
 // PrepareJourney may ask its caller to provide more source files. Only

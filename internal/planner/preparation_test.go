@@ -77,8 +77,12 @@ func TestPreparationChecksEachDecisionAndKeepsLocalDataOutOfBothRequests(t *test
 				calls++
 				switch request.Text.Format.Name {
 				case "qa_journey_preparation":
-					if !strings.Contains(request.Input, "C1.S5") || !strings.Contains(string(request.Text.Format.Schema), `"read_files"`) {
+					schema := string(request.Text.Format.Schema)
+					if !strings.Contains(request.Input, "C1.S5") || !strings.Contains(schema, `"read_files"`) || !strings.Contains(schema, `"$defs"`) {
 						t.Fatal("missing setup options or schema")
+					}
+					if !strings.Contains(schema, `"properties":{"status":`) || !strings.Contains(schema, `"scenarios":{`) {
+						t.Fatal("decide the scope before generating test steps")
 					}
 					return providerReply("completed", tc.response), nil
 				case "qa_preparation_review":
