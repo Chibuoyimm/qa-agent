@@ -41,6 +41,40 @@ test('review captures hide field values, private regions and echoed credentials 
   assert.deepEqual(unavailable.snapshot(), {screen_capture_incomplete:true});
 });
 
+test('capture the settled notification, including any real clipping, without changing the page', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'qa-notice-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: {width:640, height:360} });
+  const steps = [{action:'assert_visible'}];
+  for (const top of [20, -12]) {
+    await page.setContent(`<style>
+      #notice {position:fixed; right:20px; top:${top}px; background:navy; color:white; padding:12px;
+        transform:translateY(-100%); opacity:0; transition:transform 400ms, opacity 400ms}
+      #notice.show {transform:translateY(0); opacity:1}
+      @keyframes count {to {transform:scaleX(0)}}
+      .timer {animation:count 30s linear}
+      .loop {animation:count 1s infinite}
+    </style><section aria-live="polite"><div id="notice">Account updated</div>
+      <div class="timer"></div><div class="loop"></div></section>`);
+    await page.evaluate(() => {
+      const el = document.querySelector('#notice');
+      el.getBoundingClientRect();
+      requestAnimationFrame(() => el.classList.add('show'));
+    });
+    const review = new ReviewScreens(dir);
+    await review.observe(page, steps, {index:0, action:'assert_visible', status:'passed'}, {});
+    assert.equal(review.snapshot().review_screens?.length, 1, 'the timer and spinner must not block capture');
+    const saved = await readFile(join(dir, 'screen-1.png'));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#notice')).opacity === '1');
+    const rect = await page.locator('#notice').boundingBox();
+    assert.equal(rect.y, top, 'preserve the real layout');
+    assert.ok(saved.equals(await page.screenshot()), 'the evidence must show the resting position');
+    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length), 2);
+  }
+});
+
 test('review masks also hide the part of a long account ID painted outside its heading', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'qa-overflow-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -6,6 +6,25 @@ import { browserAssertions, type ExecutionStepResult, type ReviewScreen, type St
 
 const maxScreens = 4;
 
+// A notice can satisfy a text assertion while it is still entering the
+// viewport. Give it a paint to start, then let short transitions finish
+// naturally. Never fast-forward the app, its timers or its loading spinners.
+async function waitForNotices(page: Page) {
+  const ready = await page.waitForFunction(state => {
+    const moving = document.getAnimations().some(animation => {
+      const effect = animation.effect;
+      if (animation.playState !== 'running' || !(effect instanceof KeyframeEffect)) return false;
+      if (Number(effect.getComputedTiming().endTime) > 1000) return false;
+      return effect.target?.closest('[role="alert"],[role="status"],[aria-live="polite"],[aria-live="assertive"]');
+    });
+    // The first poll is synchronous. Require two more stable frames so a
+    // notification mounted on the next paint cannot slip through.
+    state.stable = moving ? 0 : state.stable + 1;
+    return state.stable >= 3;
+  }, { stable: 0 }, { timeout: 1300, polling: 'raf' });
+  await ready.dispose();
+}
+
 // Playwright's mask covers the element's box. A long, unbroken account ID
 // can paint past that box. Hide the matching text for the screenshot only,
 // keeping its layout and the normal locator masks in place.
@@ -65,6 +84,7 @@ export class ReviewScreens {
       return;
     }
     try {
+      await waitForNotices(page);
       const fields = page.locator(
         'input:not([type=button i],[type=submit i],[type=reset i],[type=checkbox i],[type=radio i],[type=hidden i]),' +
         'textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox],[role=searchbox],' +
