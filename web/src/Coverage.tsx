@@ -81,7 +81,8 @@ export default function Coverage({ token, project, revision, discovered, selecte
         </a>
       </nav>
       {!discovered && discovery.pending && <p role="status" className="discovery-progress">
-        {discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>View progress</a>
+        {discovery.scan?.setup ? `Preparing journeys · ${discovery.scan.setup.finished} of ${discovery.scan.setup.total} reviewed` :
+          discovery.scan?.progress || 'Journey discovery is queued.'} <a href={discoveryURL(project.id)}>View progress</a>
       </p>}
       {error && (
         <div className="error-banner" role="alert">

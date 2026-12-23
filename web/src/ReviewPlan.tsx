@@ -119,7 +119,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
   const runLabel = completeJourney ? 'journey' : checkCount(count)
   const actionLabel = approval ? `Run ${runLabel} again` : `Approve & run ${runLabel}`
   const locked = busy || saving
-  const blocked = !approval && (!count || needsRevision || invalidAlert !== undefined || (edited && !reviewed))
+  const blocked = !approval && (!count || count > 50 || needsRevision || invalidAlert !== undefined || (edited && !reviewed))
   const policyLabel = settings.mode === 'blocking' ? 'Block release on failure' : 'Report findings'
 
   return <section className="review-plan" id={`review-${turn.id}`} tabIndex={-1} aria-label={approval ? 'Approved plan' : 'Review the plan'}>
@@ -132,6 +132,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
         {saving ? 'Starting…' : actionLabel}
       </button>
     </header>
+    {!approval && count > 50 && <p className="plan-revision" role="status">Choose up to 50 checks per run. Deselect {count - 50} or more to continue.</p>}
     {!approval && selected.length < drafts.length && <p className="scope-caption">{drafts.length-selected.length} left out · {drafts.filter((_,i)=>!selected.includes(i)).map(d=>d.name).join(' · ')}</p>}
     <div className="plan-context">
       <span>Target <bdi>{settings.target}</bdi></span><span className="plan-policy">{policyLabel}</span>

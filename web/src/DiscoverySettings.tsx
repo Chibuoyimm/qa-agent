@@ -1,9 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowRight, GitBranch, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
-import { api, formatDate, providerName, type DiscoveryModel, type JourneyDiscovery } from './api'
+import { api, ApiError, formatDate, providerName, type DiscoveryModel, type JourneyDiscovery } from './api'
 import { discoveryURL } from './journeyDiscovery'
 import { ReviewModelFields, useReviewModel } from './ReviewModel'
 import { errorText } from './workspace'
+
+type PreparationAction = 'start' | 'retry_failed' | 'retry_one' | 'pause' | 'resume'
+
+function active(scan?: JourneyDiscovery) {
+  return scan?.status === 'queued' || scan?.status === 'scanning' ||
+    scan?.setup?.status === 'queued' || scan?.setup?.status === 'working'
+}
 
 export function useJourneyDiscovery(token: string, project: string, revision: number, summary: boolean) {
   const [scan, setScan] = useState<JourneyDiscovery>()
@@ -14,7 +21,7 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
   const reading = useRef<AbortController | null>(null)
   const path = '/api/projects/' + project + '/journey-discovery'
   const query = summary ? '?summary=1' : ''
-  const pending = scan?.status === 'queued' || scan?.status === 'scanning'
+  const pending = active(scan)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -23,15 +30,28 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
     function refresh() {
       if (!changing.current) setReload(value => value + 1)
     }
-    async function load() {
+    async function load(previous?: JourneyDiscovery) {
       try {
-        const next = await api<JourneyDiscovery>(token, path + query, { signal: abort.signal })
+        // The steps and sources can be large. During preparation poll just
+        // the counts until a new version is ready to replace the list.
+        const light = !!previous?.proposal && !!previous.setup && !summary
+        let next = await api<JourneyDiscovery>(token, path + (light ? '?summary=1' : query), { signal: abort.signal })
+        if (light && next.status === 'ready') {
+          if (previous.version === next.version) {
+            next = { ...next, proposal: previous.proposal, changes: previous.changes }
+          } else {
+            next = await api<JourneyDiscovery>(token, path, { signal: abort.signal })
+          }
+        }
         if (abort.signal.aborted) return
         setScan(next)
         setError('')
-        if (next.status === 'scanning' || next.status === 'queued') timer = setTimeout(refresh, 3000)
+        if (active(next)) timer = setTimeout(() => void load(next), next.setup ? 5000 : 3000)
       } catch (err) {
-        if (!abort.signal.aborted) setError(errorText(err))
+        if (!abort.signal.aborted) {
+          setError(errorText(err))
+          if (previous && active(previous)) timer = setTimeout(() => void load(previous), 9000)
+        }
       }
     }
     void load()
@@ -41,10 +61,10 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
       clearTimeout(timer)
       window.removeEventListener('focus', refresh)
     }
-  }, [token, path, query, revision, reload])
+  }, [token, path, query, summary, revision, reload])
   useEffect(() => () => changing.current?.abort(), [])
 
-  async function update(change: DiscoveryModel | 'off' | 'rescan') {
+  async function update(change: DiscoveryModel | 'off' | 'rescan' | PreparationAction, item?: string) {
     if (changing.current) return false
     const abort = new AbortController()
     changing.current = abort
@@ -53,17 +73,21 @@ export function useJourneyDiscovery(token: string, project: string, revision: nu
     setError('')
     try {
       const rescan = change === 'rescan'
-      const payload = rescan ? { version: scan?.version } :
+      const prepare = change === 'start' || change === 'retry_failed' || change === 'retry_one' || change === 'pause' || change === 'resume'
+      const payload = prepare ? { version: scan?.version, action: change, item } : rescan ? { version: scan?.version } :
         change === 'off' ? { enabled: false } : { ...change, enabled: true, consent: true }
-      const next = await api<JourneyDiscovery>(token, path + (rescan ? '/rescan' : '') + query, {
-        method: rescan ? 'POST' : 'PUT', body: JSON.stringify(payload), signal: abort.signal,
+      const next = await api<JourneyDiscovery>(token, path + (prepare ? '/prepare' : rescan ? '/rescan' : '') + query, {
+        method: rescan || prepare ? 'POST' : 'PUT', body: JSON.stringify(payload), signal: abort.signal,
       })
       if (abort.signal.aborted) return false
       setScan(next)
       setReload(value => value + 1)
       return true
     } catch (err) {
-      if (!abort.signal.aborted) setError(errorText(err))
+      if (!abort.signal.aborted) {
+        if (err instanceof ApiError && err.status === 409) setReload(value => value + 1)
+        else setError(errorText(err))
+      }
       return false
     } finally {
       changing.current = null
@@ -81,6 +105,7 @@ function ModelSetup({ token, project, state, close }: {
 }) {
   const { scan, saving, update } = state
   const settings = scan?.settings
+  const [prepare, setPrepare] = useState(!!settings?.prepare_setup)
   const choice = useReviewModel(token, project, settings ? { enabled: true, ...settings } : { enabled: false }, undefined, true)
   const { connection, model, loading, configError } = choice
   const ready = connection && connection.mode !== 'byok' && model && !loading && !configError
@@ -88,12 +113,19 @@ function ModelSetup({ token, project, state, close }: {
     if (!ready || !connection || connection.mode === 'byok') return
     if (await update({
       model, provider: connection.provider, credential_mode: connection.mode, chatgpt_profile_id: connection.profileID,
+      prepare_setup: prepare,
     })) close()
   }
   return <div className="discovery-config">
     <div className="screen-model">
       <ReviewModelFields choice={choice} disabled={saving} />
     </div>
+    <label className="setup-preference">
+      <input type="checkbox" disabled={saving} checked={prepare} onChange={e => setPrepare(e.target.checked)} />
+      <span><strong>Prepare missing setup after each scan</strong>
+        <span>Future scans will use additional model requests to work through gaps in the background. You still approve every run.</span>
+      </span>
+    </label>
     {connection && <div className="discovery-privacy">
       <ShieldCheck size={18} aria-hidden="true" />
       <p>For this project, share file names, selected code, the app address, setup details, saved browser observations and prior check summaries with{' '}
@@ -154,7 +186,10 @@ export function DiscoverySettings({ token, project, state, compact = false }: {
           'Get suggested journeys when you connect or update repositories. Review them in Coverage before running any checks.'}</p>
         {enabled && <p className="discovery-model">{scan?.settings?.model}
           {scan?.completed_at && ' · Last scan ' + formatDate(scan.completed_at)}</p>}
-        {pending && <p role="status" className="discovery-progress">{scan?.progress || 'Queued for discovery…'}</p>}
+        {scan?.settings?.prepare_setup && <p className="discovery-model">Automatic setup is on</p>}
+        {scan?.setup ? <p role="status" className="discovery-progress">
+          {scan.setup.status === 'paused' ? 'Setup paused' : scan.setup.status === 'failed' ? 'Setup interrupted' : 'Preparing journeys'} · {scan.setup.finished} of {scan.setup.total} reviewed
+        </p> : pending && <p role="status" className="discovery-progress">{scan?.progress || 'Queued for discovery…'}</p>}
         {scan?.status === 'waiting' && <p role="status">Ready for your first repository.</p>}
       </div>
       {scan && !confirm && <div className="discovery-setting-actions">

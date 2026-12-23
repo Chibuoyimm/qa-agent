@@ -6,6 +6,7 @@ import {
 import { api, ApiError, formatDate, type CoverageData } from './api'
 import { discoveryItems, isTracked, type DiscoveredJourney } from './journeyDiscovery'
 import { DiscoverySettings, type useJourneyDiscovery } from './DiscoverySettings'
+import { PreparationPanel, type ResultFilter } from './PreparationPanel'
 import { EvidenceFiles } from './WholeAppReview'
 import { errorText, matchesJourney, stepLabel } from './workspace'
 
@@ -21,13 +22,29 @@ type Review = { task_id: string; turn_id: string; journey_id?: string }
 type Action = 'review' | 'save' | 'prepare'
 type Filter = 'All' | 'Ready for review' | 'Needs setup' | 'Already tracked'
 
-function JourneyDetails({ item }: { item: DiscoveredJourney }) {
+function JourneyDetails({ item, retry, disabled }: { item: DiscoveredJourney; retry?: () => void; disabled: boolean }) {
   return <div className="suggestion-body">
     <h4>Expected outcome</h4>
     <p>{item.outcome}</p>
+    {item.preparation && <>
+      <h4>What QA Agent found</h4>
+      <p>{item.preparation.summary}</p>
+    </>}
+    {item.preparation?.status === 'partial' && item.preparation.check && <div className="partial-scope">
+      <h4>Partial check · {item.preparation.check.name}</h4>
+      <p>{item.preparation.check.expected_outcome}</p>
+      {item.preparation.adapted && <p>Uses the setup from “{item.preparation.adapted.from_check}”.</p>}
+      <details>
+        <summary>{item.preparation.check.steps.length} test steps</summary>
+        <ol>{item.preparation.check.steps.map((step,i) => <li key={i}>{stepLabel(step)}</li>)}</ol>
+      </details>
+    </div>}
     {item.missing.length > 0 && <>
       <h4>What’s missing</h4>
       <ul>{item.missing.map((line,i) => <li key={i}>{line}</li>)}</ul>
+      {retry && <button className="link-button" disabled={disabled} type="button" onClick={retry}>
+        <RefreshCw size={14} /> Retry setup for this journey
+      </button>}
     </>}
     {item.adapted && <p>Uses the setup from “{item.adapted}”.</p>}
     {item.savedDiffers && <div className="discovery-comparison">
@@ -52,12 +69,14 @@ function JourneyDetails({ item }: { item: DiscoveredJourney }) {
 export default function DiscoveredJourneys({ token, project, data, state, onChanged }: Props) {
   const { scan, pending, saving, error, update, refresh } = state
   const [filter, setFilter] = useState<Filter>('All')
+  const [result, setResult] = useState<ResultFilter>()
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState<Record<string,string>>({})
   const request = useRef<AbortController | null>(null)
+  const receipt = useRef<HTMLDivElement>(null)
   useEffect(() => () => request.current?.abort(), [])
 
   const repoHref = '#/settings?project=' + project + '&tab=Repositories'
@@ -76,15 +95,26 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
   const filters: [Filter, DiscoveredJourney[]][] = [
     ['All', items], ['Ready for review', ready], ['Needs setup', needsSetup], ['Already tracked', tracked],
   ]
-  const visible = filters.find(([name]) => name === filter)![1].filter(item => !search.trim() ||
-    matchesJourney(search, [item.name, item.outcome, ...item.missing, ...item.evidence.flatMap(e => e.aliases)]))
+  const group = result ? items.filter(item => item.preparation?.status === result) : filters.find(([name]) => name === filter)![1]
+  const visible = group.filter(item => !search.trim() || matchesJourney(search, [
+    item.name, item.outcome, ...item.missing, item.preparation?.summary ?? '', item.preparation?.check?.name ?? '',
+    ...item.evidence.flatMap(e => e.aliases),
+  ]))
   const files = plan.sources.reduce((sum,s) => sum + s.paths.length, 0)
   const excluded = plan.sources.reduce((sum,s) => sum + (s.excluded_content ?? 0), 0)
   const limited = plan.sources.some(s => s.status !== 'live')
   const questions = scan.proposal?.questions ?? []
   const version = scan.version
 
-  async function open(action: Action, item?: DiscoveredJourney) {
+  async function retrySetup(item: string) {
+    if (await update('retry_one', item)) {
+      setResult(undefined)
+      setFilter('All')
+      receipt.current?.scrollIntoView({ block: 'center' })
+    }
+  }
+
+  async function open(action: Action, item?: Pick<DiscoveredJourney, 'item' | 'name'>) {
     if (request.current || !version) return
     const abort = new AbortController()
     request.current = abort
@@ -144,7 +174,7 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
         </details>
         <span>{scan.settings?.model}{scan.completed_at && ' · ' + formatDate(scan.completed_at)}</span>
         <div className="discovery-tools">
-          <button className="link-button" disabled={saving || !!busy} onClick={() => void update('rescan')}><RefreshCw size={14} /> Scan again</button>
+          <button className="link-button" disabled={saving || !!busy || pending} onClick={() => void update('rescan')}><RefreshCw size={14} /> Scan again</button>
           <a className="link-button" href={repoHref}><Settings2 size={15} /> Settings</a>
         </div>
       </div>
@@ -154,14 +184,25 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
         <ul>{questions.map((question, i) => <li key={i}>{question}</li>)}</ul>
         {items.length > 0 && <button className="link-button" disabled={!!busy || saving} onClick={() => void open('review')}>Answer in the full plan <ArrowRight size={14} /></button>}
       </details>}
+      <div ref={receipt}>
+        <PreparationPanel state={state} locked={!!busy} filter={result} onFilter={next => {
+          setResult(next)
+          setFilter('All')
+          setSearch('')
+        }} />
+      </div>
     </div>
     {items.length > 0 && <div className="discovery-toolbar">
       <div className="flow-tabs" role="group" aria-label="Filter discovered journeys">
-        {filters.map(([name]) => <button key={name} type="button" aria-pressed={filter===name} className={filter===name?'active':''}
-          onClick={() => setFilter(name)}>{name}</button>)}
+        {filters.map(([name]) => <button key={name} type="button" aria-pressed={!result && filter===name} className={!result && filter===name?'active':''}
+          onClick={() => { setFilter(name); setResult(undefined) }}>{name}</button>)}
       </div>
       <label className="discovery-filter"><SlidersHorizontal size={16} />
-        <select value={filter} aria-label="Filter discovered journeys" onChange={e => setFilter(e.target.value as Filter)}>
+        <select value={result ? '' : filter} aria-label="Filter discovered journeys" onChange={e => {
+          setFilter(e.target.value as Filter)
+          setResult(undefined)
+        }}>
+          {result && <option disabled value="">Setup result</option>}
           {filters.map(([name]) => <option key={name}>{name}</option>)}
         </select>
       </label>
@@ -172,11 +213,12 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
     {(problem || error) && <p role="alert" className="discovery-error">{problem || error}</p>}
     <div role="status" className="visually-hidden">{notice || visible.length + ' journeys shown'}</div>
     {!items.length ? <p>No journeys were identified in these files. Check repository access and the selected revisions.</p> :
-    !visible.length && <p>No matching journeys. <button className="link-button" onClick={() => { setFilter('All'); setSearch('') }}>
+    !visible.length && <p>No matching journeys. <button className="link-button" onClick={() => { setFilter('All'); setResult(undefined); setSearch('') }}>
       <X size={14} /> Clear filters</button></p>}
     {visible.length > 0 && <div className="discovery-list">
       {visible.map(item => {
         const setup = item.missing.length > 0
+        const partial = item.preparation?.status === 'partial' && item.preparation.check
         const savedID = saved[item.item] || (item.tracked?.saved_plan ? item.tracked.id : '')
         const label = setup ? 'Needs setup' : 'Ready for review'
         const approved = item.reused && !item.savedDiffers
@@ -190,13 +232,17 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
                   <span className={setup ? 'requires-setup' : ''}>{label}</span>
                   {approved && <span>Previously approved</span>}
                   {item.tracked && !approved && !savedID && <span>Tracked</span>}
-                  {item.savedDiffers ? <span>Differs from saved</span> : item.change === 'changed' ? <span>Updated</span> :
+                  {item.savedDiffers && <span>Differs from saved</span>}
+                  {partial ? <span>Partial check available</span> : item.preparation?.status === 'ready' ? <span>Setup prepared</span> :
+                    item.preparation?.status === 'failed' ? <span>Couldn’t verify</span> :
+                    item.savedDiffers ? null : item.change === 'changed' ? <span>Updated</span> :
                     item.change === 'new' && !isTracked(item) && <span>New</span>}
                   {!setup && <span>{item.steps.length} steps</span>}
                 </span>
               </span>
             </summary>
-            <JourneyDetails item={item} />
+            <JourneyDetails item={item} disabled={!!busy || saving}
+              retry={item.preparation && !scan.setup ? () => void retrySetup(item.item) : undefined} />
           </details>
           <div className="suggestion-actions">
             {savedID ? <a className="link-button" href={'#/coverage?project=' + project + '&journey=' + savedID}>
@@ -204,7 +250,10 @@ export default function DiscoveredJourneys({ token, project, data, state, onChan
             </a> : <button className="link-button" disabled={!!busy || saving} onClick={() => void open('save',item)}>
               {busy === 'save'+item.item ? <LoaderCircle className="spin" size={16} /> : <Bookmark size={16} />} Save
             </button>}
-            {savedID && !item.savedDiffers ? <a className="button button-outline" href={'#/test?project=' + project + '&journey=' + savedID}>
+            {partial ? <button className="button button-outline" disabled={!!busy || saving} onClick={() => void open('review', {
+              name: partial.name, item: item.item.replace('setup:', 'partial:'),
+            })}>Review partial check <ArrowRight size={14} /></button> :
+            savedID && !item.savedDiffers ? <a className="button button-outline" href={'#/test?project=' + project + '&journey=' + savedID}>
               {item.tracked?.saved_state === 'approved' ? 'Run saved journey' : item.tracked?.saved_state === 'review' || !setup ? 'Review checks' : 'Finish setup'}
               <ArrowRight size={14} />
             </a> : setup && item.savedDiffers ?

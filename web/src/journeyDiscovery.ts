@@ -1,4 +1,4 @@
-import type { CoverageData, Journey, JourneyDiscovery, SourceSurvey, Step } from './api'
+import type { CoverageData, Journey, JourneyDiscovery, PreparationItem, SourceSurvey, Step } from './api'
 
 export type DiscoveredJourney = {
   item: string
@@ -12,12 +12,14 @@ export type DiscoveredJourney = {
   change?: 'new' | 'changed'
   tracked?: Journey
   savedDiffers: boolean
+  preparation?: PreparationItem
 }
 
-function evidenceFor(sources: SourceSurvey[], refs: string[]) {
+function evidenceFor(sources: SourceSurvey[], refs: string[], preparation?: PreparationItem) {
   return sources.flatMap((source, i) => {
     const records = source.journeys.filter((_, j) => refs.includes('R' + (i + 1) + '.J' + (j + 1)))
-    const paths = records.flatMap(record => record.paths)
+    const extra = preparation?.sources?.find(s => s.repository === source.repository && s.commit === source.commit_sha && s.role === source.role)
+    const paths = [...records.flatMap(record => record.paths), ...extra?.paths ?? []]
     return paths.length ? [{ source, paths: [...new Set(paths)], aliases: records.map(record => record.name) }] : []
   })
 }
@@ -39,6 +41,7 @@ export function discoveryItems(scan: JourneyDiscovery, coverage: CoverageData): 
   const plan = proposal?.whole_app
   if (!proposal || !plan) return []
   const sources = plan.sources
+  const prepared = new Map(plan.preparation?.items.map(item => [item.item, item]))
   const journeys = new Map(coverage.journeys.map(j => [j.name.trim().toLowerCase(), j]))
   function item(key: string, name: string, outcome: string, steps: Step[], missing: string[], refs: string[], reused: boolean, adapted?: string) {
     const approved = steps.length > 0 && coverage.scenarios.find(s =>
@@ -48,8 +51,9 @@ export function discoveryItems(scan: JourneyDiscovery, coverage: CoverageData): 
     const saved = tracked?.saved_plan
     const savedDiffers = !!saved && (saved.expected_outcome !== outcome || !sameSteps(saved.steps, steps) ||
       JSON.stringify(saved.missing_setup ?? []) !== JSON.stringify(missing))
+    const preparation = prepared.get(key)
     return {
-      item: key, name, outcome, steps, missing, evidence: evidenceFor(sources, refs),
+      item: key, name, outcome, steps, missing, preparation, evidence: evidenceFor(sources, refs, preparation),
       reused: reused || !!approved, adapted, tracked, savedDiffers, change: scan.changes?.[key],
     }
   }

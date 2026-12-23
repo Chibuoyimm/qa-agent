@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
-import { runJourneyReference, saveJourneyReference } from './api.ts'
+import { runJourneyReference, saveJourneyReference, validateScenario } from './api.ts'
 import type { CoverageData, JourneyDiscovery, Run, Scenario, ScreenIssue, SourceSurvey, Step } from './api.ts'
 import { discoveryItems, isTracked } from './journeyDiscovery.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
@@ -231,6 +231,39 @@ test('discovery separates suggestions from saved and approved journeys and cites
   assert.equal(results.reused,false)
   assert.deepEqual(results.evidence.map(e=>e.paths),[['list.ts']])
   assert.deepEqual(discoveryItems({status:'queued'},data),[])
+  scan.proposal!.whole_app!.preparation = {
+    completed_at: '2026-12-23', target: 'https://example.test', items: [
+      {status:'partial', item:'setup:0', summary:'Can open the refund form.', check:{...check,name:'Refund form',approved:false},
+        sources:[{repository:'shop/api',role:'backend',commit:'a',paths:['refund.go']},
+          {repository:'shop/ui',role:'frontend',commit:'older',paths:['old.ts']}]},
+      {status:'ready', item:'ready:1', summary:'Reused the customer profile.'},
+    ],
+  }
+  const updated = discoveryItems(scan,data)
+  assert.equal(updated[0].preparation?.check?.name, 'Refund form')
+  assert.equal(updated[0].steps.length, 0, 'a partial must not count toward full coverage')
+  assert.deepEqual(updated[0].evidence.map(e=>e.paths), [['pay.go','refund.go']])
+  assert.equal(updated[1].preparation, undefined)
+  assert.equal(updated[2].preparation?.status, 'ready')
+})
+
+test('prepared steps round-trip, describe simulated behavior and reject unsafe fields', () => {
+  const good: Step[] = [
+    {action:'click_with_failure', locator:{role:'button',name:'Save'}, path:'/update', value:'503'},
+    {action:'assert_page_text', value:'Try again'},
+    {action:'assert_http_status', path:'/receipt', value:'404'},
+    {action:'assert_print', test_id:'print'},
+  ]
+  const draft = { name:'Ready', description:'', expected_outcome:'Status shown', approved:true, steps:good }
+  assert.deepEqual(validateScenario(draft).steps, good)
+  assert.match(stepLabel(good[0]), /simulate HTTP 503/)
+  assert.match(stepLabel(good[1]), /Try again/)
+  assert.match(stepLabel(good[2]), /404/)
+  assert.match(stepLabel(good[3]), /without printing/)
+  for (const bad of [{...good[0], value:'200'}, {...good[0], path:'//other.test'}, {...good[1], test_id:'invalid'},
+    {...good[2], path:'https://other.test'}, {...good[2], value:'500'}, {...good[3], value:'bad'}]) {
+    assert.throws(() => validateScenario({...draft, steps:[bad, good[1]]}))
+  }
 })
 test('coverage includes untested journeys, drafts without runs, and older ungrouped checks', () => {
  const check = scenario('existing','checkout')

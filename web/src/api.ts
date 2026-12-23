@@ -277,10 +277,35 @@ export type DiscoveryModel = {
   model: string
   credential_mode: 'managed' | 'chatgpt' | 'opencode'
   chatgpt_profile_id?: string
+  prepare_setup?: boolean
+}
+
+export type PreparationProgress = {
+  status: 'queued' | 'working' | 'paused' | 'failed'
+  total: number
+  finished: number
+  ready: number
+  partial: number
+  reviewed?: Pick<PreparationItem, 'item' | 'status'>[]
+  current?: string
+  activity?: string
+  problem?: string
+}
+export type SetupSource = { repository: string; role?: string; ref?: string; provider?: string; commit?: string; paths: string[]; note?: string; limited?: boolean }
+type AdaptedCheck = { index: number; from_check: string; setup_steps: number; from_earlier_draft?: boolean }
+export type PreparationItem = {
+  item: string
+  status: 'ready' | 'partial' | 'blocked' | 'failed'
+  summary: string
+  missing?: string[]
+  sources?: SetupSource[]
+  check?: ScenarioInput
+  adapted?: AdaptedCheck
 }
 
 export type JourneyDiscovery = {
   settings?: DiscoveryModel
+  setup?: PreparationProgress
   status: 'off' | 'waiting' | 'queued' | 'scanning' | 'ready' | 'failed'
   version?: string
   progress?: string
@@ -327,7 +352,7 @@ export type SetupJourney = {
 }
 export type AiProposalResponse = {
   evidence?: {
-    sources: {repository: string; role?: string; ref?: string; provider?: string; commit?: string; paths: string[]; note?: string; limited?: boolean}[] | null
+    sources: SetupSource[] | null
     checks: {name: string; status?: string}[] | null
     profiles?: string[]
     proposed_data?: string[]
@@ -348,7 +373,8 @@ export type AiProposalResponse = {
     reused_checks?: number
     kept_checks?: number
     adjusted_alerts?: number[]
-    adapted?: {index: number; from_check: string; setup_steps: number; from_earlier_draft?: boolean}[]
+    adapted?: AdaptedCheck[]
+    preparation?: {completed_at: string; target: string; items: PreparationItem[]}
     needs_setup?: SetupJourney[] | null
   }
   provider: AiProvider

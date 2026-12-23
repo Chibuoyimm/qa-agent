@@ -607,6 +607,7 @@ async function verifyDiscoveredJourneys() {
   await page.getByRole('button',{name:'Open workspace',exact:true}).click();
   const area = page.getByRole('region',{name:'Automatic journey discovery'});
   await area.getByRole('button',{name:'Set up discovery'}).click();
+  assert.equal(await area.getByRole('checkbox',{name:/Prepare missing setup/}).isChecked(),false);
   await area.getByRole('button',{name:'Turn on discovery'}).click();
   await area.getByText('On',{exact:true}).waitFor();
   for (const role of ['backend','frontend']) {
@@ -698,6 +699,28 @@ async function verifyDiscoveredJourneys() {
   await library.getByRole('article',{name:'Follow a shipment from a confirmed receipt'}).getByText('New',{exact:true}).waitFor();
   await checkout.getByRole('link',{name:'Run saved journey'}).waitFor();
   await checkLayout('discovered-updated');
+  const prepare = library.getByRole('region',{name:'Journey preparation'});
+  const beforeSetup = await read('tasks');
+  await prepare.getByRole('button',{name:'Prepare missing setup'}).click();
+  await prepare.getByRole('button',{name:'1 newly ready'}).click({timeout:25000});
+  assert.equal(await library.getByRole('article').count(),1);
+  await gap.getByText('Cancel a guest order',{exact:true}).click();
+  await gap.getByText('Place a fresh guest order and cancel it from its receipt.').waitFor();
+  await gap.getByText('5 test steps',{exact:true}).click();
+  await gap.getByText('Check that the page shows “Order cancelled”').waitFor();
+  await checkLayout('discovered-prepared');
+  const prepared = await read('journey-discovery');
+  assert.equal(prepared.ready_count,4);
+  assert.notEqual(prepared.version,updated.version);
+  assert.equal(prepared.proposal.whole_app.preparation.items[0].status,'ready');
+  assert.deepEqual(await read('tasks'),beforeSetup);
+  assert.deepEqual(await read('journeys'),saved);
+  assert.equal((await read('runs')).length,2);
+  await gap.getByRole('button',{name:'Review & run'}).click();
+  await approval.waitFor();
+  assert.equal(await page.locator('.plan-check').count(),1);
+  const preparedReview = page.url();
+  await page.goto(base+'/#/coverage?project='+project+'&view=discovered');
   await library.getByRole('link',{name:'Settings',exact:true}).click();
   await area.getByRole('button',{name:'Manage',exact:true}).click();
   await area.getByRole('button',{name:'Turn off discovery'}).click();
@@ -706,4 +729,8 @@ async function verifyDiscoveredJourneys() {
   assert.equal((await read('journey-discovery')).status,'off');
   assert.deepEqual(await read('journeys'),saved);
   assert.equal((await read('runs')).length,2);
+  await page.goto(preparedReview);
+  await approval.click();
+  await page.getByText('1 passed · 0 failed · 0 unverified · 0 unfinished',{exact:true}).waitFor({timeout:60000});
+  assert.equal((await read('runs')).length,3);
 }
