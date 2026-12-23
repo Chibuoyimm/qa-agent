@@ -299,6 +299,10 @@ func validateStep(s Step) error {
 		if !s.validTarget() || !safeStepPath(s.Path) || s.SecretEnv != nil || s.Value == nil || (*s.Value != "network" && *s.Value != "503") {
 			return errors.New("click_with_failure requires one control, a same-origin request path and network or 503")
 		}
+	case "assert_option_unavailable":
+		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || !validLocatorName(*s.Value) {
+			return errors.New("assert_option_unavailable requires a select control and the exact option value")
+		}
 	case "assert_control_state":
 		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil ||
 			!slices.Contains([]string{"checked", "unchecked", "disabled", "enabled"}, *s.Value) {

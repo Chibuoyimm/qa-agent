@@ -68,10 +68,16 @@ function pointer(data: unknown, path: string, count: boolean): unknown {
 }
 // Read one visible control in a single DOM snapshot. A missing state,
 // mixed checkbox or second match cannot count as a negative assertion.
-async function matchesControlState(target: Locator, state: string): Promise<boolean> {
-  return target.filter({ visible: true }).evaluateAll((matches, expected) => {
+async function matchesControlState(target: Locator, step: Step): Promise<boolean> {
+  return target.filter({ visible: true }).evaluateAll((matches, { action, expected }) => {
     if (matches.length !== 1) return false;
     const control = matches[0];
+    if (action === 'assert_option_unavailable') {
+      if (!(control instanceof HTMLSelectElement) || control.multiple || control.matches(':disabled') ||
+          !control.value || control.value === expected || control.getAttribute('aria-busy') === 'true') return false;
+      const choices = Array.from(control.options).filter(option => !option.matches(':disabled'));
+      return choices.includes(control.selectedOptions[0]) && !choices.some(option => option.value === expected);
+    }
     const role = control.getAttribute('role');
     if (expected === 'checked' || expected === 'unchecked') {
       if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type))
@@ -85,7 +91,7 @@ async function matchesControlState(target: Locator, state: string): Promise<bool
     const disabled = control.matches(':disabled') ||
       control.closest('[aria-disabled]')?.getAttribute('aria-disabled') === 'true';
     return disabled === (expected === 'disabled');
-  }, state);
+  }, { action: step.action, expected: step.value! });
 }
 
 export async function executeJourney(
@@ -396,12 +402,15 @@ export async function executeJourney(
               throw new Failed('A forbidden control remained visible');
             }
             break;
+          case 'assert_option_unavailable':
           case 'assert_control_state': {
             const deadline = Date.now() + TIMEOUT;
-            while (!await matchesControlState(target!, step.value!)) {
+            while (!await matchesControlState(target!, step)) {
               combined.throwIfAborted();
               if (Date.now() >= deadline)
-                throw new Failed(`Expected one visible control to be ${step.value}`);
+                throw new Failed(step.action === 'assert_option_unavailable'
+                  ? 'Expected a loaded select with the specified option unavailable'
+                  : `Expected one visible control to be ${step.value}`);
               await page.waitForTimeout(100);
             }
             break;

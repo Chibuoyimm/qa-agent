@@ -4,7 +4,7 @@ export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox',
 export type ElementLocator = { within_dialog?: string; role?: typeof locatorRoles[number]; name?: string; label?: string };
 
 export type Step = {
-  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged';
+  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_option_unavailable' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged';
   save_as?: string;
   json_pointer?: string;
   value_ref?: string;
@@ -15,7 +15,7 @@ export type Step = {
   secret_env?: string;
 };
 export const browserAssertions = new Set<Step['action']>([
-  'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_path', 'assert_link_path', 'assert_absent'
+  'assert_visible', 'assert_text', 'assert_invalid', 'assert_control_state', 'assert_option_unavailable', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_path', 'assert_link_path', 'assert_absent'
 ]);
 export type Scenario = { id: string; steps: Step[]; priorityScreenSteps?: number[] };
 export type Run = { id: string; base_url: string; scenarios: Scenario[] };
@@ -51,17 +51,18 @@ function onlyFields(value: Record<string, unknown>, fields: string[]): boolean {
   return Object.keys(value).every(key => fields.includes(key));
 }
 
+const validControlText = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0 && Buffer.byteLength(name) <= 300 && !/[\x00-\x08\x0a-\x1f]/.test(name);
+
 export function parseLocator(value: unknown): ElementLocator {
   if (!record(value) || !onlyFields(value, ['role', 'name', 'label', 'within_dialog'])) throw new Error('Invalid accessible locator');
-  const validName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0 && Buffer.byteLength(name) <= 300 && !/[\x00-\x08\x0a-\x1f]/.test(name);
-  if (value.within_dialog != null && !validName(value.within_dialog)) throw new Error('Invalid dialog name');
+  if (value.within_dialog != null && !validControlText(value.within_dialog)) throw new Error('Invalid dialog name');
   const scope = typeof value.within_dialog === 'string' ? {within_dialog:value.within_dialog} : {};
   // Structured model output represents unused fields as null.
   if (value.label != null) {
-    if (!validName(value.label) || value.role != null || value.name != null) throw new Error('Invalid label locator');
+    if (!validControlText(value.label) || value.role != null || value.name != null) throw new Error('Invalid label locator');
     return { ...scope, label: value.label };
   }
-  if (!locatorRoles.includes(value.role as typeof locatorRoles[number]) || !validName(value.name)) throw new Error('Invalid role locator');
+  if (!locatorRoles.includes(value.role as typeof locatorRoles[number]) || !validControlText(value.name)) throw new Error('Invalid role locator');
   return { ...scope, role: value.role as typeof locatorRoles[number], name: value.name };
 }
 
@@ -98,7 +99,7 @@ export function parseScenario(candidate: unknown): Scenario {
     throw new Error('Invalid scenario snapshot');
   }
   const steps: Step[] = candidate.steps.map((step) => {
-    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_control_state', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'assert_link_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(step.action))) {
+    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_control_state', 'assert_option_unavailable', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'assert_link_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(step.action))) {
       throw new Error('Invalid step snapshot');
     }
     const action = step.action as Step['action'];
@@ -141,6 +142,12 @@ export function parseScenario(candidate: unknown): Scenario {
       const secret = typeof step.secret_env === 'string' && step.secret_env.length <= 100 && /^QA_TEST_[A-Z0-9_]+$/.test(step.secret_env);
       if (!onlyFields(step, ['action', 'test_id', 'locator', 'value', 'secret_env']) || literal === secret || (literal && 'secret_env' in step) || (secret && 'value' in step) || (literal && (step.value as string).length > 4000)) throw new Error('Invalid fill value');
       return { action, ...target, ...(literal ? { value: step.value as string } : { secret_env: step.secret_env as string }) };
+    }
+    if (action === 'assert_option_unavailable') {
+      if (!onlyFields(step, ['action', 'test_id', 'locator', 'value']) || !validControlText(step.value)) {
+        throw new Error('Expected a select control and an exact option value');
+      }
+      return { action, ...target, value: step.value };
     }
     if (action === 'assert_control_state') {
       if (!onlyFields(step, ['action', 'test_id', 'locator', 'value']) || typeof step.value !== 'string' ||

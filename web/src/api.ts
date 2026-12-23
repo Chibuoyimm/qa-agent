@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_control_state' | 'assert_option_unavailable' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'assert_link_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number' | 'assert_json_count' | 'remember_revision' | 'assert_revision_unchanged'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -231,7 +231,7 @@ export const defaultStep = (action: StepAction): Step => {
     case 'assert_http_status': return { action, path: '/', value: '200' }
     case 'click_with_failure': return { action, test_id: '', path: '/', value: 'network' }
     case 'assert_control_state': return { action, test_id: '', value: 'checked' }
-    case 'assert_text': return { action, test_id: '', value: '' }
+    case 'assert_option_unavailable': case 'assert_text': return { action, test_id: '', value: '' }
     case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
     case 'assert_alert': case 'assert_page_text': return { action, value: '' }
     case 'phase': case 'use_actor': case 'prepare_fixture': case 'cleanup_fixture': return { action, value: '' }
@@ -450,18 +450,19 @@ export type RepositorySnapshot = RepositorySnapshotSummary & {
 }
 
 export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox', 'radio', 'combobox', 'option', 'tab', 'menuitem', 'alert', 'status', 'dialog', 'region', 'switch', 'spinbutton', 'searchbox']
+const validControlText = (name: unknown): name is string => typeof name === 'string' && Boolean(name.trim()) && new TextEncoder().encode(name).length <= 300 && !/[\x00-\x08\x0a-\x1f]/.test(name)
+
 export function validateLocator(value: unknown): ElementLocator {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Choose a field label or role and exact name.')
   const locator = value as Record<string, unknown>
-  const validName = (name: unknown): name is string => typeof name === 'string' && Boolean(name.trim()) && new TextEncoder().encode(name).length <= 300 && !/[\x00-\x08\x0a-\x1f]/.test(name)
   if (Object.keys(locator).some(key => !['role', 'name', 'label', 'within_dialog'].includes(key))) throw new Error('Unsupported accessible target field.')
-  if (locator.within_dialog != null && !validName(locator.within_dialog)) throw new Error('Use the exact dialog name.')
+  if (locator.within_dialog != null && !validControlText(locator.within_dialog)) throw new Error('Use the exact dialog name.')
   const scope = typeof locator.within_dialog === 'string' ? {within_dialog:locator.within_dialog} : {}
   if (locator.label !== undefined) {
-    if (!validName(locator.label) || locator.role !== undefined || locator.name !== undefined) throw new Error('A field label must be used on its own.')
+    if (!validControlText(locator.label) || locator.role !== undefined || locator.name !== undefined) throw new Error('A field label must be used on its own.')
     return { ...scope, label: locator.label }
   }
-  if (typeof locator.role !== 'string' || !locatorRoles.includes(locator.role) || !validName(locator.name)) throw new Error('Choose a supported role and exact accessible name.')
+  if (typeof locator.role !== 'string' || !locatorRoles.includes(locator.role) || !validControlText(locator.name)) throw new Error('Choose a supported role and exact accessible name.')
   return { ...scope, role: locator.role, name: locator.name }
 }
 
@@ -548,7 +549,7 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','assert_link_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_control_state','assert_option_unavailable','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','assert_link_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
     if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_json_count','remember_revision','assert_revision_unchanged','assert_path','assert_link_path'].includes(String(action))) return validateJourneyStep(step)
     if (action === 'assert_http_status') {
       if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
@@ -563,7 +564,7 @@ export function validateScenario(input: unknown): ScenarioInput {
       }
       return { action, value: step.value }
     }
-    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'assert_control_state' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
+    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'assert_control_state' || action === 'assert_option_unavailable' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
     const extraField = Object.keys(step).find(key => !fields.includes(key))
     if (extraField) throw new Error(`Step ${index + 1}: remove “${extraField}” for ${action}.`)
     if (action === 'navigate') {
@@ -590,6 +591,11 @@ export function validateScenario(input: unknown): ScenarioInput {
       if (hasValue === hasSecret) throw new Error(`Step ${index + 1}: fill needs exactly one of value or secret_env.`)
       if (hasSecret && !(step.secret_env as string).startsWith('QA_TEST_')) throw new Error(`Step ${index + 1}: secret_env must start with QA_TEST_.`)
       return hasSecret ? { action, ...target, secret_env: step.secret_env as string } : { action, ...target, value: step.value as string }
+    }
+    if (action === 'assert_option_unavailable') {
+      if (!validControlText(step.value))
+        throw new Error(`Step ${index + 1} needs the exact option value that must be unavailable.`)
+      return { action, ...target, value: step.value }
     }
     if (action === 'assert_control_state') {
       if (typeof step.value !== 'string' || !Object.hasOwn(controlStates, step.value))

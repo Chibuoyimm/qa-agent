@@ -87,6 +87,7 @@ export function stepLabel(step: Step): string {
     case 'assert_json': case 'assert_json_number': return `Check saved ${step.json_pointer} equals ${step.value_ref ? `the saved ${step.value_ref}` : step.value}`
     case 'assert_link_path': return `Check for a visible link to ${step.path}`
     case 'assert_path': return `Check that the page is ${step.path}`
+    case 'assert_option_unavailable': return `Check that “${step.value}” cannot be selected in ${target}`
     case 'assert_control_state': {
       const state = step.locator?.role === 'switch' && step.value === 'checked' ? 'on'
         : step.locator?.role === 'switch' && step.value === 'unchecked' ? 'off' : step.value

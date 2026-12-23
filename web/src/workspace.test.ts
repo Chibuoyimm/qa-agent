@@ -266,6 +266,7 @@ test('prepared steps round-trip, describe simulated behavior and reject unsafe f
     {action:'assert_control_state', locator:{role:'switch', name:'Product email'}, value:'unchecked'},
     {action:'assert_control_state', test_id:'alerts', value:'disabled'},
     {action:'assert_link_path', path:'/orders/123'},
+    {action:'assert_option_unavailable', locator:{label:'Destination'}, value:'B'},
   ]
   const draft = { name:'Ready', description:'', expected_outcome:'Status shown', approved:true, steps:good }
   assert.deepEqual(validateScenario(draft).steps, good)
@@ -276,6 +277,10 @@ test('prepared steps round-trip, describe simulated behavior and reject unsafe f
   assert.match(stepLabel(good[4]), /is off/)
   assert.match(stepLabel(good[5]), /is disabled/)
   assert.match(stepLabel(good[6]), /visible link to \/orders\/123/)
+  assert.match(stepLabel(good[7]), /cannot be selected/)
+  for (const value of ['', 'a'.repeat(301), 'abc\n']) {
+    assert.throws(() => validateScenario({...draft, steps:[{...good[7],value}]}))
+  }
   for (const path of ['//other.test', '/other?q=1', '/orders/{{unknown}}']) {
     assert.throws(() => validateScenario({...draft, steps:[{action:'assert_link_path', path}]}))
   }

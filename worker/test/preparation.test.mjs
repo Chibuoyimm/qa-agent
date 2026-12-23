@@ -18,6 +18,7 @@ const count = value => ({ action:'assert_json_count',path:'/mine',json_pointer:'
 const save = { action: 'click', test_id:'save' };
 const state = (test_id, value) => ({ action:'assert_control_state', test_id, value });
 const link = path => ({ action:'assert_link_path', path });
+const unavailable = (test_id, value) => ({ action:'assert_option_unavailable', test_id, value });
 
 test('setup actions accept only one target, exact messages and bounded same-origin requests', () => {
   for (const step of [
@@ -28,6 +29,7 @@ test('setup actions accept only one target, exact messages and bounded same-orig
     fail('../data', 'network'), fail('/data', '200'), fail('https://example.test', 'network'),
     { ...fail('/data', '503'), secret_env: 'QA_TEST_ACCOUNT' },
     state('field', 'other'), { ...state('field', 'disabled'), path:'/' },
+    unavailable('dest', ' '), unavailable('dest','a'.repeat(301)), { ...unavailable('dest','X'), value_ref:'record' },
     link('//example.org/'), link('/mine?x=1'), link('/orders/{{unknown}}'), { ...link('/'), test_id: 'extra' },
     { ...state('field', 'checked'), secret_env:'QA_TEST_ACCOUNT' },
     count('-1'),count('1.0'),count('01'),count('100000'),{...count('1'),value_ref:'run_id'}
@@ -49,6 +51,8 @@ test('visible switches and checkboxes distinguish on and off from enabled and lo
     <fieldset disabled><input data-testid="native" type="checkbox" checked></fieldset>
     <input type="checkbox" data-testid="mixed">
     <input type="checkbox" hidden data-testid="hidden">
+    <select data-testid="dest"><option value="A">Active</option><option disabled value="B">Disabled</option></select>
+    <select data-testid="empty"><option value="">Loading</option></select>
     <script>
       if (localStorage.saved) document.querySelector('button').setAttribute('aria-checked', localStorage.saved);
       document.querySelector('[data-testid="mixed"]').indeterminate = true;
@@ -68,10 +72,12 @@ test('visible switches and checkboxes distinguish on and off from enabled and lo
   );
   const locator = { role:'switch', name:'Updates' };
   const updates = value => ({ action:'assert_control_state', locator, value });
-  const good = await run('states', updates('enabled'), updates('checked'),
+  const good = await run('states', unavailable('dest','B'), unavailable('dest','C'), updates('enabled'), updates('checked'),
     { action:'click', locator }, updates('unchecked'), start, updates('unchecked'),
     state('locked','checked'), state('locked','disabled'), state('native','checked'), state('native','disabled'));
   assert.equal(good.status, 'passed', JSON.stringify(good.step_results));
+  const failed = await Promise.all([run('present', unavailable('dest','A')), run('empty', unavailable('empty','B'))]);
+  assert.ok(failed.every(result => result.status === 'failed' && result.message.includes('loaded select')));
   for (const invalid of [state('locked','enabled'), state('unknown','unchecked'), state('mixed','unchecked'), state('hidden','unchecked')]) {
     const result = await run(invalid.test_id, invalid);
     assert.equal(result.status, 'failed', invalid.test_id);

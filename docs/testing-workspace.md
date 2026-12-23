@@ -150,6 +150,7 @@ Fresh-data preparation happens only inside an approved run. Automatic pre-plan e
 - `assert_alert` takes only an exact message in `value`. It waits for this text in a visible alert or a visible element inside it. This works when an alert has no accessible name or includes a separate reference number. A matching paragraph elsewhere on the page cannot satisfy the check.
 - `assert_absent` checks a named control is hidden or absent. `select_option` uses the native option value.
 - `assert_page_text` requires a unique visible match for the complete phrase in `value`, with whitespace normalized.
+- `assert_option_unavailable` checks that a known option value is missing or disabled in one visible, enabled native select. A different nonempty, enabled option must be selected. This checks what a user can select in the form. Backend rejection requires separate evidence.
 - `assert_link_path` verifies one visible link to the exact app path without following it. Use a previously captured ID, for example `/orders/{{order_id}}`, to confirm a particular record is listed. External destinations, query strings, or fragments cannot match.
 - `assert_control_state` requires a single visible control. Check `checked` or `unchecked` for switches, checkboxes and radio buttons, or `enabled` and `disabled` to check availability. A locked switch can be checked and disabled at the same time. A mixed setting does not match either on or off.
 - `assert_print` clicks the chosen control and observes a call to the current page's print function without opening a print dialog.
