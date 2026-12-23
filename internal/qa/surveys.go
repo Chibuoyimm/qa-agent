@@ -153,7 +153,8 @@ type SourceSurvey struct {
 // identities stay with the task so interrupted scans can resume.
 type SurveyWork struct {
 	SourceSurvey
-	Pending [][]repository.SurveyFile `json:"pending_files,omitempty"`
+	Pending     [][]repository.SurveyFile `json:"pending_files,omitempty"`
+	PublicIndex *repository.PublicIndex   `json:"public_index,omitempty"`
 }
 
 // SetupJourney describes an evidenced flow which does not yet have executable steps.

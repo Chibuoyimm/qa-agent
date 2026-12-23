@@ -100,6 +100,7 @@ func TestWholeApp(t *testing.T) {
 		extraContents := strings.Repeat(" ", 20000) + "Order confirmed"
 		switch {
 		case r.URL.Host == "raw.githubusercontent.com":
+			discovery.publicReads.Add(1)
 			if private || r.Header.Get("Authorization") != "" || !strings.Contains(r.URL.Path, "/"+sha+"/") {
 				t.Error("raw content must be public and pinned")
 			}
@@ -116,6 +117,11 @@ func TestWholeApp(t *testing.T) {
 			}
 			return reply(200, fmt.Sprintf(`{"sha":%q,"commit":{"tree":{"sha":%q}}}`, commit, tree)), nil
 		case strings.Contains(r.URL.Path, "/trees/"):
+			if private {
+				discovery.privateTrees.Add(1)
+			} else {
+				discovery.publicTrees.Add(1)
+			}
 			entries := fmt.Sprintf(`{"path":%q,"mode":"100644","type":"blob","size":%d,"sha":%q}`, file, len(contents), blob)
 			if !private {
 				if r.URL.Query().Get("recursive") != "1" {

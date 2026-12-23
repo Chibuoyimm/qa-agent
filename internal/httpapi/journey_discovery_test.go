@@ -16,6 +16,9 @@ import (
 type discoveryFixture struct {
 	frontendUpdated atomic.Bool
 	inferredBatches atomic.Int32
+	publicTrees     atomic.Int32
+	privateTrees    atomic.Int32
+	publicReads     atomic.Int32
 }
 
 var updatedFrontendSHA = strings.Repeat("c", 40)
@@ -117,6 +120,7 @@ func checkJourneyDiscovery(t *testing.T, base, project, sha string, fixture *dis
 	}
 	request("POST", endpoint+"/review", "operator", map[string]string{"version": scan.Version, "item": "ready:0"}, 409, nil)
 	start := map[string]string{"version": updated.Version, "action": "start"}
+	beforePublic, beforePrivate, beforeReads := fixture.publicTrees.Load(), fixture.privateTrees.Load(), fixture.publicReads.Load()
 	request("POST", endpoint+"/prepare", "worker", start, 401, nil)
 	request("POST", endpoint+"/prepare", "operator", map[string]string{"version": scan.Version, "action": "start"}, 409, nil)
 	request("POST", endpoint+"/prepare", "operator", start, 200, nil)
@@ -130,6 +134,9 @@ func checkJourneyDiscovery(t *testing.T, base, project, sha string, fixture *dis
 		t.Fatalf("did not finish setup %+v, %v", prepared.Setup, prepared.Progress)
 	}
 	whole := prepared.Proposal.WholeApp
+	if fixture.publicTrees.Load() != beforePublic || fixture.privateTrees.Load() != beforePrivate+1 || fixture.publicReads.Load() <= beforeReads {
+		t.Fatal("preparation should reuse the public index, read public content again and recheck private access")
+	}
 	check := prepared.Proposal.Scenarios[2]
 	if whole.Preparation == nil || len(whole.Preparation.Items) != 1 || whole.Preparation.Items[0].Status != "ready" ||
 		len(whole.NeedsSetup) != 0 || check.Approved || len(check.Steps) != 5 || check.Steps[3].TestID != "cancel" {

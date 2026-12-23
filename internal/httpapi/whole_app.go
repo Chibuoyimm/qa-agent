@@ -130,12 +130,17 @@ func (a *API) startSourceSurvey(ctx context.Context, in planner.Input, key, toke
 		return work, err
 	}
 	work.CommitSHA = inventory.CommitSHA
+	if in.AuthorizeSubmission != nil && source.Provider == "github" && token == "" {
+		index := inventory.PublicIndex(source.Repository)
+		work.PublicIndex = &index
+	}
 	// Resolve the live revision before reusing any evidence. An update to
 	// one repository should not send all unchanged sources back to the model.
 	for _, prior := range previous {
 		if prior.Status == "live" && prior.SourceID == source.ID && prior.CommitSHA == inventory.CommitSHA &&
 			prior.Ref == source.Ref && prior.Role == source.Role && prior.Provider == source.Provider && prior.Repository == source.Repository {
-			return qa.SurveyWork{SourceSurvey: prior}, nil
+			work.SourceSurvey = prior
+			return work, nil
 		}
 	}
 	work.Candidates = len(inventory.Files)

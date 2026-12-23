@@ -60,6 +60,8 @@ The server works through the gaps one at a time. It checks the exact repository 
 
 You can close the page. Progress is saved after each journey. Open **See reviewed journeys** to check individual results while the job is still working. **Pause setup** stops further submissions. A request already sent may finish but cannot change paused results. **Resume setup** continues from the last completed journey. A new repository revision, model change or rescan retires the old job. Suggestions change together when preparation finishes. A review already opened stays attached to its original version.
 
+For a public GitHub repository, discovery retains the eligible file names, sizes and object IDs for that exact revision. Setup reuses this index after a restart or retry. Older scans build it on first use. A new scan refreshes the index. Private repositories still require a new access check. File contents are fetched again and checked before use. No source code is stored in the index.
+
 When a repository service gives a reset time within the next day, the worker saves that time and releases the queue for other projects. Coverage shows when it will retry. Pausing and resuming preserves the wait. Two consecutive waits without finishing a journey are automatic. A third interruption, or a limit without a usable reset time, asks you to resume when access returns.
 
 - **Newly ready** journeys join the full plan as unapproved drafts. Read the expected outcomes and steps before running them. These have not passed a browser test yet.

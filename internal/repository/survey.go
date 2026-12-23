@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"path"
 	"time"
 )
 
@@ -14,6 +15,47 @@ type SurveyFile struct {
 	Path string `json:"path"`
 	Size int    `json:"size"`
 	SHA  string `json:"sha"`
+}
+
+// PublicIndex contains only the identities of eligible files. It is
+// scoped to a public GitHub repository and an immutable revision. File
+// contents still have to pass ReadSurveyBatch on every fresh read.
+type PublicIndex struct {
+	Repository string       `json:"repository"`
+	CommitSHA  string       `json:"commit_sha"`
+	Files      []SurveyFile `json:"files"`
+	Partial    bool         `json:"partial,omitempty"`
+	Excluded   int          `json:"excluded,omitempty"`
+}
+
+func (inventory Inventory) PublicIndex(repository string) PublicIndex {
+	index := PublicIndex{Repository: repository, CommitSHA: inventory.CommitSHA, Partial: inventory.Partial, Excluded: inventory.Excluded}
+	for _, f := range inventory.Files {
+		index.Files = append(index.Files, SurveyFile{Path: f.Path, Size: f.Size, SHA: inventory.blobs[f.Path]})
+	}
+	return index
+}
+
+// Reapply the current eligibility rules when resuming after an upgrade.
+// A stale or malformed index requires a fresh provider lookup.
+func (index PublicIndex) Restore(in Input) (Inventory, bool) {
+	if in.Provider != "github" || index.Repository != in.Repository || index.CommitSHA != in.Ref ||
+		!shaPattern.MatchString(in.Ref) || len(index.Files) == 0 || len(index.Files) > maxInventoryFiles {
+		return Inventory{}, false
+	}
+	result := Inventory{CommitSHA: in.Ref, Partial: index.Partial, Excluded: index.Excluded, blobs: make(map[string]string, len(index.Files))}
+	bytes := 0
+	for i, f := range index.Files {
+		bytes += len(f.Path) + 40
+		if bytes > maxInventoryBytes || f.Size < 0 || f.Size > maxBytes || !shaPattern.MatchString(f.SHA) ||
+			validatePaths([]string{f.Path}) != nil || excludedInventoryPath(f.Path) || !sourceName(path.Base(f.Path)) ||
+			i > 0 && index.Files[i-1].Path >= f.Path {
+			return Inventory{}, false
+		}
+		result.Files = append(result.Files, Candidate{Path: f.Path, Size: f.Size})
+		result.blobs[f.Path] = f.SHA
+	}
+	return result, true
 }
 
 func (inventory Inventory) SurveyBatches(paths []string) ([][]SurveyFile, error) {

@@ -1,3 +1,7 @@
+-- Public file identifiers stay with the discovery, never in the plan or
+-- the model response. A new scan replaces them when it finishes.
+ALTER TABLE project_journey_discovery ADD COLUMN IF NOT EXISTS public_indexes jsonb NOT NULL DEFAULT '{}';
+
 -- One resumable preparation per discovery. Only unapproved proposals and
 -- progress are stored here. No source code, account values or browser work.
 CREATE TABLE IF NOT EXISTS journey_preparations (

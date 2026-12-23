@@ -80,3 +80,42 @@ func TestSurveyFallsBackToDirectoriesWhenWholeTreeIsTooLarge(t *testing.T) {
 		t.Fatalf("did not recover inventory: %+v %v", got, err)
 	}
 }
+
+func TestPublicIndexIsBoundToTheProjectRevisionAndEligibilityRules(t *testing.T) {
+	in := Input{Provider: "github", Repository: "shop/backend", Ref: commitSHA}
+	original := Inventory{CommitSHA: commitSHA, Files: []Candidate{{Path: "src/main.go", Size: 175}}, blobs: map[string]string{"src/main.go": blobSHA}, Partial: true, Excluded: 2}
+	saved := original.PublicIndex(in.Repository)
+	restored, ok := saved.Restore(in)
+	if !ok || !restored.Partial || restored.Excluded != 2 || len(restored.Files) != 1 || restored.Files[0] != original.Files[0] {
+		t.Fatal("lost revision or limits")
+	}
+	batches, err := restored.SurveyBatches([]string{"src/main.go"})
+	if err != nil || len(batches) != 1 || len(batches[0]) != 1 || batches[0][0].SHA != blobSHA {
+		t.Fatal("lost blob identity", err)
+	}
+	for _, request := range []Input{
+		{Provider: "github", Repository: "shop/frontend", Ref: commitSHA},
+		{Provider: "github", Repository: in.Repository, Ref: treeSHA},
+		{Provider: "azure", Repository: in.Repository, Ref: commitSHA},
+		{Provider: "github", Repository: in.Repository, Ref: "main"},
+	} {
+		if _, ok := saved.Restore(request); ok {
+			t.Fatal("index used on a different revision or repository", request)
+		}
+	}
+	for _, bad := range []SurveyFile{
+		{Path: "src/.env", SHA: blobSHA}, {Path: "node_modules/dep.js", SHA: blobSHA},
+		{Path: "../other.go", SHA: blobSHA}, {Path: "user.go", SHA: "missing"},
+		{Path: "user.go", SHA: blobSHA, Size: -1}, {Path: "user.go", SHA: blobSHA, Size: maxBytes + 1},
+	} {
+		changed := saved
+		changed.Files = []SurveyFile{bad}
+		if _, ok := changed.Restore(in); ok {
+			t.Fatal("ineligible file reused", bad)
+		}
+	}
+	saved.Files = append(saved.Files, saved.Files[0])
+	if _, ok := saved.Restore(in); ok {
+		t.Fatal("duplicate path accepted")
+	}
+}

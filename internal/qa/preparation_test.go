@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Chibuoyimm/qa-agent/internal/qa"
+	"github.com/Chibuoyimm/qa-agent/internal/repository"
 )
 
 func TestDiscoveryPreparation(t *testing.T) {
@@ -383,6 +384,11 @@ func TestPreparationWaitsForRepository(t *testing.T) {
 		}
 	}
 	job := claim(first.ProjectID)
+	index := repository.PublicIndex{Repository: "shop/web", CommitSHA: "1111111111111111111111111111111111111111",
+		Files: []repository.SurveyFile{{Path: "order.ts", Size: 10, SHA: "2222222222222222222222222222222222222222"}}}
+	if err := store.SavePreparationIndex(ctx, job, "frontend", index); err != nil {
+		t.Fatal(err)
+	}
 	firstResult := qa.PreparationResult{Status: "blocked", Missing: []string{"An account"}}
 	if err := store.CheckpointPreparation(ctx, &job, firstResult); err != nil {
 		t.Fatal(err)
@@ -397,8 +403,14 @@ func TestPreparationWaitsForRepository(t *testing.T) {
 	if err := store.AuthorizePreparation(ctx, job, "Cancel"); !errors.Is(err, qa.ErrConflict) {
 		t.Fatal("kept working during a rate limit", err)
 	}
+	if err := store.SavePreparationIndex(ctx, job, "frontend", repository.PublicIndex{}); !errors.Is(err, qa.ErrConflict) {
+		t.Fatal("late reply replaced the pinned index", err)
+	}
 	second := queue("Books")
 	other := claim(second.ProjectID)
+	if len(other.PublicIndexes) != 0 {
+		t.Fatal("shared an index across projects")
+	}
 	if err := store.ReleasePreparation(ctx, other, "Other project paused"); err != nil {
 		t.Fatal(err)
 	}
@@ -415,6 +427,9 @@ func TestPreparationWaitsForRepository(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		due()
 		job = claim(first.ProjectID)
+		if kept := job.PublicIndexes["frontend"]; kept.CommitSHA != index.CommitSHA || len(kept.Files) != 1 || kept.Files[0] != index.Files[0] {
+			t.Fatal("lost the public file index on retry")
+		}
 		if len(job.Results) != 1 || job.Results[0].Missing[0] != "An account" {
 			t.Fatal("lost completed work")
 		}

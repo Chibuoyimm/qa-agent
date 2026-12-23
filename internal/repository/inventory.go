@@ -11,6 +11,11 @@ import (
 
 var ErrInventoryLimit = errors.New("repository file search exceeds its safe limit; choose exact files manually")
 
+const (
+	maxInventoryFiles = 2000
+	maxInventoryBytes = 55000
+)
+
 type Candidate struct {
 	Path string `json:"path"`
 	Size int    `json:"size"`
@@ -141,7 +146,7 @@ scan:
 				continue
 			}
 			bytes += len(filename) + 40
-			if len(result.Files) >= 2000 || bytes > 55000 {
+			if len(result.Files) >= maxInventoryFiles || bytes > maxInventoryBytes {
 				if allowPartial {
 					result.Partial = true
 					break scan

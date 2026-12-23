@@ -231,6 +231,10 @@ func (s *Store) FinishJourneyScan(ctx context.Context, job JourneyScan, proposal
 	// obsolete proposal is never returned by JourneyDiscovery or opened.
 	tag, err := s.db.Exec(ctx, `UPDATE project_journey_discovery SET status=$4,progress=$5,lease=NULL,updated_at=now(),
    proposal=CASE WHEN $4='failed' THEN proposal ELSE $6 END,changes=$7,
+   public_indexes=CASE WHEN $4='ready' THEN COALESCE((
+     SELECT jsonb_object_agg(src->>'source_id',src->'public_index')
+     FROM jsonb_array_elements(work) src WHERE src ? 'public_index' AND src->>'status'='live'
+   ),'{}'::jsonb) ELSE '{}'::jsonb END,
    work=CASE WHEN $4='failed' THEN work ELSE '[]'::jsonb END,
    completed_at=CASE WHEN $4='ready' THEN now() END
  WHERE project_id=$1 AND version=$2 AND lease=$3 AND status='scanning' AND available_at>now()`,

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Chibuoyimm/qa-agent/internal/repository"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -60,6 +61,7 @@ type PreparationJob struct {
 	Goals                             []SetupJourney
 	Results                           []PreparationResult
 	SelectedItems                     []string
+	PublicIndexes                     map[string]repository.PublicIndex
 	// Matching question and result positions in this job, both zero based.
 	Answers  map[int]int
 	Activity string
@@ -131,8 +133,8 @@ func (s *Store) ClaimPreparation(ctx context.Context) (PreparationJob, bool, err
  WHERE j.project_id=(SELECT project_id FROM journey_preparations WHERE status IN ('queued','working') AND available_at<=now()
  ORDER BY available_at,project_id LIMIT 1 FOR UPDATE SKIP LOCKED)
  AND d.project_id=j.project_id AND d.version=j.version AND d.status='ready'
- RETURNING j.project_id,j.version,j.target,j.lease,d.settings,d.proposal,j.results,j.selected_items`).
-		Scan(&job.ProjectID, &job.Version, &job.Target, &job.Lease, &job.Settings, &job.Plan, &job.Results, &job.SelectedItems)
+ RETURNING j.project_id,j.version,j.target,j.lease,d.settings,d.proposal,j.results,j.selected_items,d.public_indexes`).
+		Scan(&job.ProjectID, &job.Version, &job.Target, &job.Lease, &job.Settings, &job.Plan, &job.Results, &job.SelectedItems, &job.PublicIndexes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return job, false, nil
 	}
@@ -148,6 +150,21 @@ func (s *Store) ClaimPreparation(ctx context.Context) (PreparationJob, bool, err
 		}
 	}
 	return job, true, nil
+}
+
+// Discoveries made before indexes were retained fill them on first use.
+func (s *Store) SavePreparationIndex(ctx context.Context, job PreparationJob, sourceID string, index repository.PublicIndex) error {
+	tag, err := s.db.Exec(ctx, `UPDATE project_journey_discovery d SET public_indexes=jsonb_set(public_indexes,ARRAY[$4::text],$5::jsonb)
+ WHERE d.project_id=$1 AND d.version=$2 AND d.status='ready'
+ AND EXISTS (SELECT FROM journey_preparations j WHERE j.project_id=d.project_id AND j.version=d.version
+ AND j.lease=$3 AND j.status='working' AND j.available_at>now())`, job.ProjectID, job.Version, job.Lease, sourceID, index)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (report *PreparationReport) forGap(index int) *PreparationResult {

@@ -10,7 +10,7 @@ import (
 	"github.com/Chibuoyimm/qa-agent/internal/repository"
 )
 
-// Keep the pinned inventories and recently read files only for this job.
+// Keep raw files and any private inventories only for this job.
 // A provider can request a numbered entry, never supply a URL or a path.
 type preparationRepo struct {
 	root      qa.ProjectSource
@@ -55,12 +55,24 @@ func (a *API) preparationRepos(ctx context.Context, job qa.PreparationJob) ([]pr
 			if err != nil {
 				return nil, repository.ErrAccess
 			}
-			r.inventory, err = a.repositories.SurveyInventory(ctx, r.revision(), token)
-			if err != nil {
-				return nil, err
+			public := s.Provider == "github" && token == ""
+			var restored bool
+			if public {
+				r.inventory, restored = job.PublicIndexes[s.SourceID].Restore(r.revision())
 			}
-			if r.inventory.CommitSHA != s.CommitSHA {
-				return nil, errSourcesChanged
+			if !restored {
+				r.inventory, err = a.repositories.SurveyInventory(ctx, r.revision(), token)
+				if err != nil {
+					return nil, err
+				}
+				if r.inventory.CommitSHA != s.CommitSHA {
+					return nil, errSourcesChanged
+				}
+				if public {
+					if err := a.store.SavePreparationIndex(ctx, job, s.SourceID, r.inventory.PublicIndex(s.Repository)); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 		next += len(r.inventory.Files)
