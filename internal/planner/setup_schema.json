@@ -158,7 +158,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["click", "assert_visible", "assert_absent", "assert_invalid"]
+                      "enum": ["click", "assert_visible", "assert_absent", "assert_invalid", "assert_print"]
                     },
                     "test_id": {
                       "type": ["string", "null"]
@@ -173,10 +173,32 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "action": {"type": "string", "enum": ["assert_alert"]},
+                    "action": {"type": "string", "enum": ["assert_alert", "assert_page_text"]},
                     "value": {"type": "string"}
                   },
                   "required": ["action", "value"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {"type": "string", "enum": ["assert_http_status"]},
+                    "path": {"type": "string"},
+                    "value": {"type": "string", "enum": ["200", "401", "403", "404", "410", "422"]}
+                  },
+                  "required": ["action", "path", "value"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {"type": "string", "enum": ["click_with_failure"]},
+                    "path": {"type": "string"},
+                    "test_id": {"type": ["string", "null"]},
+                    "locator": {"$ref": "#/$defs/locator"},
+                    "value": {"type": "string", "enum": ["network", "503"]}
+                  },
+                  "required": ["action", "path", "test_id", "locator", "value"]
                 },
                 {
                   "type": "object",

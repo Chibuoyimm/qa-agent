@@ -36,7 +36,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
   })
   const [reviewed, setReviewed] = useState(false)
   const needsRevision = selected.some(i => unresolved.includes(i) || requiresPlanRevision(turn.proposal!.scenarios[i], drafts[i]))
-  const invalidAlert = selected.find(i => drafts[i].steps.some(step => step.action === 'assert_alert' && !validAlertMessage(step.value)))
+  const invalidAlert = selected.find(i => drafts[i].steps.some(step => (step.action === 'assert_alert' || step.action === 'assert_page_text') && !validAlertMessage(step.value)))
   const edited = selected.some(i => JSON.stringify(scenarioInput(turn.proposal!.scenarios[i])) !== JSON.stringify(drafts[i]))
   useEffect(() => setReviewed(false), [drafts, selected])
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -106,10 +106,10 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
 
   function renderAssertion(draft: ScenarioInput, index: number, stepIndex: number) {
     const step = draft.steps[stepIndex]
-    if (step.action === 'assert_text' || step.action === 'assert_alert') return <label key={stepIndex}>
-      {step.action === 'assert_alert' ? 'Expected alert message' : `Exact text for ${step.test_id || targetLabel(step)}`}
+    if (step.action === 'assert_text' || step.action === 'assert_alert' || step.action === 'assert_page_text') return <label key={stepIndex}>
+      {step.action === 'assert_alert' ? 'Expected alert message' : step.action === 'assert_page_text' ? 'Exact page text' : `Exact text for ${step.test_id || targetLabel(step)}`}
       <input value={step.value ?? ''} disabled={saving}
-        aria-invalid={step.action === 'assert_alert' && !validAlertMessage(step.value)}
+        aria-invalid={(step.action === 'assert_alert' || step.action === 'assert_page_text') && !validAlertMessage(step.value)}
         onChange={event => editAssertion(index, stepIndex, event.target.value)} />
     </label>
     return step.action.startsWith('assert_') ? <p key={stepIndex}>{stepLabel(step)}</p> : null
@@ -151,7 +151,7 @@ export default function ReviewPlan({ token, project, task, turn, scenarios, jour
     </div>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!approval && invalidAlert !== undefined && <p className="plan-revision" role="status">
-      Enter the exact alert message for check {invalidAlert + 1} on one line before approving.
+      Enter the exact message for check {invalidAlert + 1} on one line before approving.
     </p>}
     {edited && !approval && !needsRevision && invalidAlert === undefined && <label className="revised-confirmation">
       <input type="checkbox" checked={reviewed} disabled={locked} onChange={event => setReviewed(event.target.checked)} />

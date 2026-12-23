@@ -85,6 +85,10 @@ export function stepLabel(step: Step): string {
     case 'assert_path': return `Check that the page is ${step.path}`
     case 'assert_invalid': return `Check that the form flags ${target} as invalid`
     case 'assert_alert': return `Check for the alert “${step.value}”`
+    case 'assert_page_text': return `Check that the page shows “${step.value}”`
+    case 'assert_print': return `Select ${target} and verify the print request without printing`
+    case 'assert_http_status': return `Check that a GET request to ${step.path} returns HTTP ${step.value}`
+    case 'click_with_failure': return `Select ${target} and simulate ${step.value === 'network' ? 'a network failure' : 'HTTP 503'} for ${step.path}`
     case 'assert_absent': return `Check that ${target} is absent`
     case 'select_option': return `Choose ${step.value} in ${target}`
     case 'navigate': return `Open ${step.path}`

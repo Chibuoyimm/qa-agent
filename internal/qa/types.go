@@ -88,13 +88,16 @@ func (s Step) TargetName() string {
 		}
 		return s.Locator.Role + " “" + s.Locator.Name + "”" + suffix
 	}
+	if s.TestID != "" {
+		return s.TestID
+	}
 	if s.Path != "" {
 		if s.JSONPointer != "" {
 			return s.Path + " #" + s.JSONPointer
 		}
 		return s.Path
 	}
-	return s.TestID
+	return ""
 }
 
 type ScenarioInput struct {
@@ -280,13 +283,21 @@ func validateStep(s Step) error {
 		if s.SecretEnv != nil && !validSecretEnv(*s.SecretEnv) {
 			return errors.New("secret_env must be a QA_TEST_ environment name")
 		}
-	case "click", "assert_visible", "assert_absent", "assert_invalid":
+	case "click", "assert_visible", "assert_absent", "assert_invalid", "assert_print":
 		if s.Path != "" || !s.validTarget() || s.Value != nil || s.SecretEnv != nil {
 			return errors.New("action requires only one valid target")
 		}
-	case "assert_alert":
+	case "assert_alert", "assert_page_text":
 		if !scalarTargetOnly(s) || s.Path != "" || s.Value == nil || strings.TrimSpace(*s.Value) == "" || len(*s.Value) > 4000 || !validObservationText(*s.Value, 4000) {
-			return errors.New("assert_alert requires only a nonempty exact message in value")
+			return fmt.Errorf("%s requires only a nonempty exact message in value", s.Action)
+		}
+	case "assert_http_status":
+		if !scalarTargetOnly(s) || !safeStepPath(s.Path) || s.Value == nil || !slices.Contains([]string{"200", "401", "403", "404", "410", "422"}, *s.Value) {
+			return errors.New("assert_http_status requires a same-origin path and expected 200, 401, 403, 404, 410 or 422")
+		}
+	case "click_with_failure":
+		if !s.validTarget() || !safeStepPath(s.Path) || s.SecretEnv != nil || s.Value == nil || (*s.Value != "network" && *s.Value != "503") {
+			return errors.New("click_with_failure requires one control, a same-origin request path and network or 503")
 		}
 	case "assert_text", "select_option":
 		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || len(*s.Value) > 4000 {

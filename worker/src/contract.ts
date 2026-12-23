@@ -4,7 +4,7 @@ export const locatorRoles = ['button', 'link', 'textbox', 'heading', 'checkbox',
 export type ElementLocator = { within_dialog?: string; role?: typeof locatorRoles[number]; name?: string; label?: string };
 
 export type Step = {
-  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number';
+  action: 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number';
   save_as?: string;
   json_pointer?: string;
   value_ref?: string;
@@ -15,7 +15,7 @@ export type Step = {
   secret_env?: string;
 };
 export const browserAssertions = new Set<Step['action']>([
-  'assert_visible', 'assert_text', 'assert_invalid', 'assert_alert', 'assert_path', 'assert_absent'
+  'assert_visible', 'assert_text', 'assert_invalid', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_path', 'assert_absent'
 ]);
 export type Scenario = { id: string; steps: Step[]; priorityScreenSteps?: number[] };
 export type Run = { id: string; base_url: string; scenarios: Scenario[] };
@@ -98,7 +98,7 @@ export function parseScenario(candidate: unknown): Scenario {
     throw new Error('Invalid scenario snapshot');
   }
   const steps: Step[] = candidate.steps.map((step) => {
-    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_alert', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number'].includes(String(step.action))) {
+    if (!record(step) || !['navigate', 'fill', 'click', 'assert_text', 'assert_visible', 'assert_absent', 'assert_invalid', 'assert_alert', 'assert_page_text', 'assert_print', 'assert_http_status', 'click_with_failure', 'assert_path', 'select_option', 'phase', 'use_actor', 'prepare_fixture', 'cleanup_fixture', 'capture_id', 'capture_json', 'assert_json', 'assert_json_number'].includes(String(step.action))) {
       throw new Error('Invalid step snapshot');
     }
     const action = step.action as Step['action'];
@@ -107,10 +107,17 @@ export function parseScenario(candidate: unknown): Scenario {
       if (!onlyFields(step, ['action', 'path']) || typeof step.path !== 'string' || step.path.length > 2048 || !step.path.startsWith('/') || step.path.startsWith('//') || /[?#\\]/.test(step.path) || step.path.includes('..') || new URL(step.path, 'http://example.test').origin !== 'http://example.test') throw new Error('Invalid navigation path');
       return { action, path: step.path };
     }
-    if (action === 'assert_alert') {
+    if (action === 'assert_http_status') {
+      if (!onlyFields(step, ['action', 'path', 'value']) || !safeStepPath(step.path) ||
+          typeof step.value !== 'string' || !['200', '401', '403', '404', '410', '422'].includes(step.value)) {
+        throw new Error('Expected an approved status and same-origin path');
+      }
+      return { action, path: step.path, value: step.value };
+    }
+    if (action === 'assert_alert' || action === 'assert_page_text') {
       if (!onlyFields(step, ['action', 'value']) || typeof step.value !== 'string' || !step.value.trim() ||
           Buffer.byteLength(step.value) > 4000 || /[\x00-\x08\x0a-\x1f]/.test(step.value)) {
-        throw new Error('An alert check requires only the exact message');
+        throw new Error('A message check requires only the exact text');
       }
       return { action, value: step.value };
     }
@@ -121,6 +128,13 @@ export function parseScenario(candidate: unknown): Scenario {
     } else {
       if (typeof step.test_id !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(step.test_id) || /['"\\]/.test(step.test_id)) throw new Error('Invalid test ID');
       target = { test_id: step.test_id };
+    }
+    if (action === 'click_with_failure') {
+      if (!onlyFields(step, ['action', 'test_id', 'locator', 'path', 'value']) || !safeStepPath(step.path) ||
+          (step.value !== 'network' && step.value !== '503')) {
+        throw new Error('Expected a control, same-origin path and simulated failure');
+      }
+      return { action, ...target, path: step.path, value: step.value };
     }
     if (action === 'fill') {
       const literal = typeof step.value === 'string';

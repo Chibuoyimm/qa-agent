@@ -181,13 +181,13 @@ export async function executeJourney(
         : 'The page did not reach the approved path'
     );
   }
-  async function readJSON(page: Page, step: Step): Promise<unknown> {
+  async function readAPI(page: Page, step: Step): Promise<unknown> {
     const target = url(step.path!);
     if (new URL(page.url()).origin !== base.origin)
       throw new Error('Navigate the current actor to the app before reading saved values');
     // Use the browser's own cookie and security rules, including Secure cookies on loopback.
     const response = await page.evaluate(
-      async ({ href, timeout }) => {
+      async ({ href, timeout, statusOnly }) => {
         const response = await fetch(href, {
           method: 'GET',
           credentials: 'same-origin',
@@ -195,7 +195,7 @@ export async function executeJourney(
           cache: 'no-store',
           signal: AbortSignal.timeout(timeout)
         });
-        if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
+        if (statusOnly || !response.ok || !response.headers.get('content-type')?.includes('json')) {
           await response.body?.cancel();
           return { ok: false, raw: '', status: response.status };
         }
@@ -220,8 +220,13 @@ export async function executeJourney(
           await reader.cancel();
         }
       },
-      { href: target.href, timeout: TIMEOUT }
+      { href: target.href, timeout: TIMEOUT, statusOnly: step.action === 'assert_http_status' }
     );
+    if (step.action === 'assert_http_status') {
+      if (String(response.status) !== step.value)
+        throw new Failed(`The request returned HTTP ${response.status} instead of ${step.value}`);
+      return;
+    }
     if (!response.ok)
       throw new Failed(`The approved JSON read was unsuccessful (HTTP ${response.status})`);
     const document = JSON.parse(
@@ -263,6 +268,10 @@ export async function executeJourney(
       } else {
         const page = await pageFor(),
           target = step.test_id || step.locator ? stepLocator(page, step) : undefined;
+        // Keep automatic retries inside the simulated outage through the
+        // outcome assertions. Restore normal traffic on deliberate interaction.
+        if (['navigate', 'click', 'fill', 'select_option', 'assert_print'].includes(step.action))
+          actors.get(actor)!.restoreNetwork();
         switch (step.action) {
           case 'navigate':
             precedingURLs.set(actor, page.url());
@@ -286,6 +295,38 @@ export async function executeJourney(
             precedingURLs.set(actor, page.url());
             await target!.click({ timeout: TIMEOUT });
             break;
+          case 'click_with_failure': {
+            precedingURLs.set(actor, page.url());
+            const fault = actors.get(actor)!.simulateFailure(url(step.path!), step.value === '503' ? '503' : 'network');
+            await target!.click({ timeout: TIMEOUT });
+            const deadline = Date.now() + TIMEOUT;
+            while (!fault.intercepted && Date.now() < deadline) {
+              combined.throwIfAborted();
+              if (actors.get(actor)!.violation()) throw new Error('Unexpected request in simulation');
+              await page.waitForTimeout(50);
+            }
+            if (!fault.intercepted) throw new Failed('The control did not make the expected request');
+            break;
+          }
+          case 'assert_print': {
+            // Observe the browser API without opening a print dialog or
+            // sending a document to a printer.
+            const observer = await page.evaluateHandle(() => {
+              const observation = { original: window.print, called: false };
+              window.print = () => { observation.called = true; };
+              return observation;
+            });
+            try {
+              await target!.click({ timeout: TIMEOUT });
+              await page.waitForFunction(handle => handle.called, observer, { timeout: TIMEOUT });
+            } catch {
+              throw new Failed('The control did not request printing on this page');
+            } finally {
+              await observer.evaluate(handle => { window.print = handle.original; }).catch(() => {});
+              await observer.dispose();
+            }
+            break;
+          }
           case 'select_option':
             await target!.selectOption(step.value!, { timeout: TIMEOUT });
             break;
@@ -313,13 +354,16 @@ export async function executeJourney(
             }
             break;
           }
+          case 'assert_page_text':
           case 'assert_alert':
           case 'assert_text': {
             const alert = step.action === 'assert_alert';
-            const subject = alert ? alertMessage(page, step.value!) : target!;
+            const message = step.action === 'assert_page_text';
+            const subject = message ? page.getByText(step.value!, { exact: true }).filter({ visible: true })
+              : alert ? alertMessage(page, step.value!) : target!;
             // Text selectors also see hidden descendants. Require the rendered
             // text to match, retaining the alert selector's whitespace rules.
-            const text = (value: string) => alert ? value.replace(/\s+/g, ' ').trim() : value;
+            const text = (value: string) => alert || message ? value.replace(/\s+/g, ' ').trim() : value;
             const expected = text(step.value!);
             let matched = false;
             const deadline = Date.now() + TIMEOUT;
@@ -335,8 +379,11 @@ export async function executeJourney(
               throw new Failed(alert ? 'Expected one visible alert with the exact message' : 'Text did not match the approved expected value');
             break;
           }
+          case 'assert_http_status':
+            await readAPI(page, step);
+            break;
           case 'capture_json': {
-            const value = await readJSON(page, step);
+            const value = await readAPI(page, step);
             if (typeof value !== 'string' || !identifier.test(value))
               throw new Failed('The captured identifier is invalid');
             bindings.set(step.save_as!, value);
@@ -344,7 +391,7 @@ export async function executeJourney(
           }
           case 'assert_json':
           case 'assert_json_number': {
-            const value = await readJSON(page, step),
+            const value = await readAPI(page, step),
               expected = step.value_ref ? bindings.get(step.value_ref) : step.value;
             let equal = false;
             try {

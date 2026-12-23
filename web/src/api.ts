@@ -1,4 +1,4 @@
-export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number'
+export type StepAction = 'navigate' | 'fill' | 'click' | 'assert_text' | 'assert_visible' | 'assert_absent' | 'assert_invalid' | 'assert_alert' | 'assert_page_text' | 'assert_print' | 'assert_http_status' | 'click_with_failure' | 'assert_path' | 'select_option' | 'phase' | 'use_actor' | 'prepare_fixture' | 'cleanup_fixture' | 'capture_id' | 'capture_json' | 'assert_json' | 'assert_json_number'
 
 export type ElementLocator = { within_dialog?: string; role?: string; name?: string; label?: string }
 
@@ -221,14 +221,17 @@ export function shortId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 }
 
+export const supportedStatuses = ['200', '401', '403', '404', '410', '422']
 export const defaultStep = (action: StepAction): Step => {
   switch (action) {
     case 'navigate': return { action, path: '/' }
     case 'fill': return { action, test_id: '', value: '' }
-    case 'click': return { action, test_id: '' }
+    case 'click': case 'assert_print': return { action, test_id: '' }
+    case 'assert_http_status': return { action, path: '/', value: '200' }
+    case 'click_with_failure': return { action, test_id: '', path: '/', value: 'network' }
     case 'assert_text': return { action, test_id: '', value: '' }
     case 'assert_visible': case 'assert_absent': case 'assert_invalid': return { action, test_id: '' }
-    case 'assert_alert': return { action, value: '' }
+    case 'assert_alert': case 'assert_page_text': return { action, value: '' }
     case 'phase': case 'use_actor': case 'prepare_fixture': case 'cleanup_fixture': return { action, value: '' }
     case 'assert_path': return { action, path: '/' }
     case 'capture_id': return { action, path: '/', save_as: '' }
@@ -483,15 +486,22 @@ export function validateScenario(input: unknown): ScenarioInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Step ${index + 1} must be an object.`)
     const step = raw as Record<string, unknown>
     const action = step.action as StepAction
-    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
+    if (!['navigate','fill','click','assert_text','assert_visible','assert_absent','assert_invalid','assert_alert','assert_page_text','assert_print','assert_http_status','click_with_failure','assert_path','select_option','phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number'].includes(String(action))) throw new Error(`Step ${index + 1} has an unsupported action.`)
     if (['phase','use_actor','prepare_fixture','cleanup_fixture','capture_id','capture_json','assert_json','assert_json_number','assert_path'].includes(String(action))) return validateJourneyStep(step)
-    if (action === 'assert_alert') {
+    if (action === 'assert_http_status') {
+      if (Object.keys(step).some(key => !['action', 'path', 'value'].includes(key)) || !safePath(step.path) ||
+          typeof step.value !== 'string' || !supportedStatuses.includes(step.value)) {
+        throw new Error(`Step ${index + 1} needs an app path and a supported HTTP status.`)
+      }
+      return { action, path: step.path, value: step.value }
+    }
+    if (action === 'assert_alert' || action === 'assert_page_text') {
       if (Object.keys(step).some(key => key !== 'action' && key !== 'value') || !validAlertMessage(step.value)) {
-        throw new Error(`Step ${index + 1} needs only the exact alert message on one line (up to 4,000 bytes).`)
+        throw new Error(`Step ${index + 1} needs only the exact ${action === 'assert_alert' ? 'alert message' : 'page text'} on one line (up to 4,000 bytes).`)
       }
       return { action, value: step.value }
     }
-    const fields = action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
+    const fields = action === 'click_with_failure' ? ['action', 'test_id', 'locator', 'path', 'value'] : action === 'navigate' ? ['action', 'path'] : action === 'fill' ? ['action', 'test_id', 'locator', 'value', 'secret_env'] : (action === 'assert_text' || action === 'select_option') ? ['action', 'test_id', 'locator', 'value'] : ['action', 'test_id', 'locator']
     const extraField = Object.keys(step).find(key => !fields.includes(key))
     if (extraField) throw new Error(`Step ${index + 1}: remove “${extraField}” for ${action}.`)
     if (action === 'navigate') {
@@ -505,6 +515,12 @@ export function validateScenario(input: unknown): ScenarioInput {
     } else {
       if (typeof step.test_id !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(step.test_id) || /['"\\]/.test(step.test_id)) throw new Error(`Step ${index + 1}: a valid test ID or accessible target is required.`)
       target = { test_id: step.test_id }
+    }
+    if (action === 'click_with_failure') {
+      if (!safePath(step.path) || (step.value !== 'network' && step.value !== '503')) {
+        throw new Error(`Step ${index + 1} needs an app path and a simulated failure.`)
+      }
+      return { action, ...target, path: step.path, value: step.value }
     }
     if (action === 'fill') {
       const hasValue = typeof step.value === 'string'

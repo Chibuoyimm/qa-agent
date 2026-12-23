@@ -164,7 +164,7 @@ func (in Input) adaptCheck(draft *proposedCheck, refs []string) (qa.AdaptedCheck
 		switch step.Action {
 		case "prepare_fixture", "cleanup_fixture":
 			return qa.AdaptedCheck{}, errors.New("setup_ref already handles preparation and cleanup")
-		case "click", "fill", "select_option", "navigate":
+		case "click", "click_with_failure", "fill", "select_option", "navigate":
 			asserted = false
 		default:
 			if strings.HasPrefix(step.Action, "assert_") {

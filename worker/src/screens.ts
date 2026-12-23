@@ -48,7 +48,7 @@ export class ReviewScreens {
     const next = steps[index + 1]?.action;
     // Keep the state just proved before leaving the screen, including errors
     // followed by a redirect or another attempt. Don't take a frame per field.
-    const entry = action === 'navigate' && (next === 'click' || targeted);
+    const entry = action === 'navigate' && (next === 'click' || next === 'click_with_failure' || next === 'assert_print' || targeted);
     if (!entry && !browserAssertions.has(action)) return;
     if (!targeted && status === 'passed' && browserAssertions.has(next)) return;
     if (status !== 'passed' && status !== 'failed') return;

@@ -14,6 +14,8 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
   let page: Page;
   let forbidden = false, socketAttempt = false, popupAttempt = false, frameAttempt = false, writeAttempt = false;
   let readsOnly = false;
+  let simulated: { target: URL; kind: 'network' | '503'; intercepted: boolean } | undefined;
+  let unexpectedWrite = false;
   const permits = (url: string, method: string) => {
     if (!allowedRequest(url, origins)) { forbidden = true; return false; }
     if (readsOnly && !['GET', 'HEAD', 'OPTIONS'].includes(method)) { writeAttempt = true; return false; }
@@ -35,6 +37,25 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
         if (frame !== page.mainFrame()) { frameAttempt = true; await route.abort('blockedbyclient'); return; }
       } catch {
         popupAttempt = true; await route.abort('blockedbyclient').catch(() => {}); return;
+      }
+      // Apply faults only after all the normal request and frame checks.
+      // An unexpected write must never reach the app during a simulation.
+      if (simulated) {
+        const request = route.request(), url = new URL(request.url()), fault = simulated;
+        if (url.origin === fault.target.origin && url.pathname === fault.target.pathname &&
+            ['fetch', 'xhr'].includes(request.resourceType())) {
+          try {
+            if (fault.kind === 'network') await route.abort('failed');
+            else await route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+            fault.intercepted = true;
+          } catch { /* A cancelled request cannot prove the simulation. */ }
+          return;
+        }
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+          unexpectedWrite = true;
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
       }
       await route.continue().catch(() => {});
     });
@@ -58,12 +79,19 @@ export async function openGuardedPage(browser: Browser, origins: Set<string>, op
     return {
       context, page,
       restrictToReads() { readsOnly = true; },
+      simulateFailure(target: URL, kind: 'network' | '503') {
+        if (new URL(page.url()).origin !== target.origin || !origins.has(target.origin)) throw new Error('Unexpected simulation origin');
+        simulated = { target, kind, intercepted: false };
+        return simulated;
+      },
+      restoreNetwork() { simulated = undefined; },
       violation(): string {
         if (forbidden) return 'Target requested an origin outside the worker allowlist';
         if (socketAttempt) return 'Target attempted a WebSocket connection, unsupported in this pilot';
         if (popupAttempt) return 'Target attempted a popup, unsupported in this pilot';
         if (frameAttempt) return 'Target attempted an iframe request, unsupported in this pilot';
         if (writeAttempt) return 'Discovery blocked a non-read request after approved setup';
+        if (unexpectedWrite) return 'A different write was blocked during failure simulation';
         return '';
       },
     };

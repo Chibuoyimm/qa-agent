@@ -111,7 +111,7 @@ func validateReviewScreens(screens []ReviewScreen, steps []ExecutionStepResult, 
 			return fmt.Errorf("%w: a screen requires a completed browser step", ErrInvalid)
 		}
 		switch step.Action {
-		case "navigate", "assert_visible", "assert_text", "assert_invalid", "assert_alert", "assert_path", "assert_absent":
+		case "navigate", "assert_print", "assert_page_text", "assert_visible", "assert_text", "assert_invalid", "assert_alert", "assert_path", "assert_absent":
 		default:
 			return fmt.Errorf("%w: unsupported screen capture step", ErrInvalid)
 		}

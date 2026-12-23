@@ -149,6 +149,10 @@ Fresh-data preparation happens only inside an approved run. Automatic pre-plan e
 - `assert_invalid` requires one visible field selected by label, role and accessible name, or test ID. It checks the browser’s native invalid state or `aria-invalid="true"`.
 - `assert_alert` takes only an exact message in `value`. It waits for this text in a visible alert or a visible element inside it. This works when an alert has no accessible name or includes a separate reference number. A matching paragraph elsewhere on the page cannot satisfy the check.
 - `assert_absent` checks a named control is hidden or absent. `select_option` uses the native option value.
+- `assert_page_text` requires a unique visible match for the complete phrase in `value`, with whitespace normalized.
+- `assert_print` clicks the chosen control and observes a call to the current page's print function without opening a print dialog.
+- `assert_http_status` uses an exact same-origin GET path and one expected `value` of `200`, `401`, `403`, `404`, `410` or `422`. It rejects redirects and discards the body.
+- `click_with_failure` clicks a control while simulating a network failure (`network`) or temporary outage (`503`) for browser fetch or XHR requests matching the specified origin and path. The step requires a matching request. Unrelated writes are blocked during the simulation. The next deliberate navigation, click or input restores normal traffic for that actor. Check the visible response before retrying. Use only in an approved test environment.
 - `assert_json` checks a scalar JSON pointer against a fixed `value`, or an earlier identifier via `value_ref`. `assert_json_number` compares a fixed decimal exactly, including API decimal strings with trailing zeros. Observed business values cannot become dynamic expectations.
 
 Read-only JSON checks run through the browser with the current actor’s authenticated cookies, reject redirects, and limit the response to 64 KiB. Navigate the actor to the target app before reading JSON. Paths stay on the approved target origin. They do not persist raw responses, credentials or captured identifier values in results.
