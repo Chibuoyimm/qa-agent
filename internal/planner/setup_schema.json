@@ -32,7 +32,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["phase", "use_actor", "prepare_fixture", "cleanup_fixture"]
+                      "enum": ["phase", "use_actor", "prepare_fixture", "advance_fixture", "cleanup_fixture"]
                     },
                     "value": {
                       "type": "string"
@@ -115,6 +115,16 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "action": {"type":"string", "enum":["assert_fixture_count"]},
+                    "path": {"type":"string", "description":"One exact entry from the selected profile's counts."},
+                    "value": {"type":"string", "description":"Fixed expected count from 0 to 99999."}
+                  },
+                  "required": ["action", "path", "value"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
                     "action": {
                       "type": "string",
                       "enum": ["assert_json"]
@@ -183,7 +193,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "action": {"type": "string", "enum": ["assert_alert", "assert_page_text"]},
+                    "action": {"type": "string", "enum": ["assert_alert", "assert_page_text", "assert_page_text_absent"]},
                     "value": {"type": "string"}
                   },
                   "required": ["action", "value"]
@@ -216,7 +226,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": ["assert_text", "select_option", "assert_control_state", "assert_option_unavailable"]
+                      "enum": ["assert_text", "select_option", "assert_control_state", "assert_input_limit", "assert_metric", "assert_text_count", "assert_option_unavailable"]
                     },
                     "test_id": {
                       "type": ["string", "null"]
@@ -295,8 +305,13 @@
     "locator": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["role", "name", "label", "within_dialog"],
+      "required": ["role", "name", "label", "within_dialog", "within_account", "within_navigation"],
       "properties": {
+        "within_navigation": {"type":["string","null"], "description":"For a link, the accessible name of its navigation landmark, without another scope."},
+        "within_account": {
+          "type": ["string", "null"],
+          "description": "Temporary account alias to scope a control to its unique visible table row containing the account email. Do not combine with within_dialog."
+        },
         "within_dialog": {
           "type": ["string", "null"],
           "description": "Exact accessible name of the enclosing dialog, or null for a page-wide target."

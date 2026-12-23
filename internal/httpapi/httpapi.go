@@ -41,9 +41,12 @@ func (a *API) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, a.store.RunTargets())
 	}))
 	mux.Handle("GET /api/fixture-profiles", a.authorize(a.apiToken, func(w http.ResponseWriter, r *http.Request) {
-		profiles := a.FixtureProfiles
-		if profiles == nil {
-			profiles = []qa.FixtureProfile{}
+		project := r.URL.Query().Get("project")
+		profiles := []qa.FixtureProfile{}
+		for _, p := range a.FixtureProfiles {
+			if p.ProjectID == "" || p.ProjectID == project {
+				profiles = append(profiles, p)
+			}
 		}
 		writeJSON(w, 200, profiles)
 	}))
@@ -337,19 +340,15 @@ func (a *API) prepareProposal(ctx context.Context, projectID string, in planner.
 	if in.FixtureID != "" {
 		found := false
 		for _, profile := range a.FixtureProfiles {
-			if profile.ID != in.FixtureID {
+			if profile.ID != in.FixtureID || !profile.Available(projectID, project.BaseURL) {
 				continue
 			}
-			for _, origin := range profile.Origins {
-				if origin == project.BaseURL {
-					profile.Origins = []string{project.BaseURL}
-					in.SetupProfiles = append(in.SetupProfiles, profile)
-					raw, _ := json.Marshal(profile)
-					in.Context += "\nSelected engineer-configured test data profile (metadata only): " + string(raw)
-					found = true
-					break
-				}
-			}
+			profile.Origins = []string{project.BaseURL}
+			in.SetupProfiles = append(in.SetupProfiles, profile)
+			raw, _ := json.Marshal(profile)
+			in.Context += "\nSelected engineer-configured test data profile (metadata only): " + string(raw)
+			found = true
+			break
 		}
 		if (!in.Journey && !in.WholeApp) || !found {
 			return in, nil, fmt.Errorf("%w: select an available fixture for this journey's origin", planner.ErrInvalid)

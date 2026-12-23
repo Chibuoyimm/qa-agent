@@ -68,7 +68,7 @@ func (in *Input) AddSetupOptions(sources []qa.SourceSurvey) error {
 				prepared = true
 				stage.Bindings = append(stage.Bindings, step.SaveAs)
 				stage.Evidence = append(stage.Evidence, step)
-			case "assert_json", "assert_json_number", "assert_json_count", "assert_revision_unchanged", "assert_path", "assert_visible":
+			case "assert_json", "assert_json_number", "assert_json_count", "assert_fixture_count", "assert_revision_unchanged", "assert_path", "assert_visible":
 				stage.Evidence = append(stage.Evidence, step)
 			}
 			if i+1 != limit && steps[i+1].Action != "phase" {

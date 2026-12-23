@@ -23,7 +23,7 @@
               "additionalProperties": false,
               "required": ["action", "path", "test_id", "value", "secret_env", "locator", "save_as", "json_pointer", "value_ref"],
               "properties": {
-                "action": {"type": "string", "enum": ["navigate", "fill", "click", "assert_text", "assert_visible", "assert_absent", "assert_invalid", "assert_control_state", "assert_option_unavailable", "assert_alert", "assert_page_text", "assert_http_status", "assert_print", "click_with_failure", "assert_path", "assert_link_path", "select_option", "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_json_count", "remember_revision", "assert_revision_unchanged"]},
+                "action": {"type": "string", "enum": ["navigate", "fill", "click", "assert_text", "assert_visible", "assert_absent", "assert_invalid", "assert_control_state", "assert_input_limit", "assert_metric", "assert_text_count", "assert_option_unavailable", "assert_alert", "assert_page_text", "assert_page_text_absent", "assert_http_status", "assert_print", "click_with_failure", "assert_path", "assert_link_path", "select_option", "phase", "use_actor", "prepare_fixture", "advance_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_json_count", "assert_fixture_count", "remember_revision", "assert_revision_unchanged"]},
                 "path": {"type": ["string", "null"], "description": "Same-origin pathname only. Omit query strings and URL fragments. For navigate, assert_path and assert_link_path all other operand fields are null."},
                 "save_as": {"type": ["string", "null"]},
                 "json_pointer": {"type": ["string", "null"]},
@@ -34,8 +34,11 @@
                 "locator": {
                   "type": ["object", "null"],
                   "additionalProperties": false,
-                  "required": ["role", "name", "label"],
+                  "required": ["role", "name", "label", "within_dialog", "within_account", "within_navigation"],
                   "properties": {
+                    "within_dialog": {"type": ["string", "null"]},
+                    "within_account": {"type": ["string", "null"]},
+                    "within_navigation": {"type": ["string", "null"]},
                     "role": {"type": ["string", "null"], "enum": ["button", "link", "textbox", "heading", "checkbox", "radio", "combobox", "option", "tab", "menuitem", "alert", "status", "dialog", "region", "switch", "spinbutton", "searchbox", null]},
                     "name": {"type": ["string", "null"]},
                     "label": {"type": ["string", "null"]}

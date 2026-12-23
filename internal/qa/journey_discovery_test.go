@@ -275,7 +275,7 @@ func TestReviewDiscoveredJourney(t *testing.T) {
 	gap := qa.SetupJourney{Name: "Pay", ExpectedOutcome: "A receipt appears", SourceRefs: []string{"R1.J3"}, MissingSetup: []string{"A test payment account"}}
 	source := qa.SourceSurvey{SourceID: src.ID, Ref: "main", Role: "frontend", Provider: "github", Repository: src.Repository, Status: "live", CommitSHA: src.CheckedCommit,
 		Journeys: []qa.InferredJourney{{Name: "Find", Paths: []string{"search.ts"}}, {Name: "Shopping bag", Paths: []string{"cart.ts"}}, {Name: "Payment", Paths: []string{"pay.ts"}}}}
-	proposal := qa.Proposal{Questions: []string{"Who can pay?"}, Scenarios: []qa.ScenarioInput{first, second}, WholeApp: &qa.WholeAppPlan{ReusedChecks: 1, Adapted: []qa.AdaptedCheck{{Index: 1, FromCheck: first.Name}},
+	proposal := qa.Proposal{Evidence: &qa.PlanEvidence{ProposedData: []string{"Unrelated account"}}, Questions: []string{"Who can pay?"}, Scenarios: []qa.ScenarioInput{first, second}, WholeApp: &qa.WholeAppPlan{ReusedChecks: 1, Adapted: []qa.AdaptedCheck{{Index: 1, FromCheck: first.Name}},
 		NeedsSetup: []qa.SetupJourney{gap}, Coverage: [][]string{{"R1.J1"}, {"R1.J2"}}, Sources: []qa.SourceSurvey{source}}}
 	if err := store.FinishJourneyScan(ctx, job, &proposal, ""); err != nil {
 		t.Fatal(err)
@@ -309,6 +309,9 @@ func TestReviewDiscoveredJourney(t *testing.T) {
 		t.Fatal("missing review", err)
 	}
 	selected := page.Turns[0].Proposal
+	if selected.Evidence == nil || len(selected.Evidence.ProposedData) > 0 {
+		t.Fatal("the scoped plan inherited an unrelated account profile")
+	}
 	if len(selected.Questions) != 0 || len(selected.WholeApp.SharedQuestions) != 1 || selected.WholeApp.SharedQuestions[0] != proposal.Questions[0] {
 		t.Fatal("the single review should keep shared questions in context only")
 	}

@@ -73,6 +73,12 @@ func (s *Store) OpenJourneyDiscovery(ctx context.Context, project, version, item
 	}
 	// The discovery report may hold other unreviewed partial checks.
 	// Only the selected scenarios belong in chat or an approval.
+	// Setup may have prepared new checks since the initial scan. A single
+	// journey cannot inherit another journey’s test-data label. The selected
+	// steps identify the exact installed profiles to show during approval.
+	if plan.Evidence != nil {
+		plan.Evidence.ProposedData = nil
+	}
 	plan.WholeApp.Preparation = nil
 	plan.WholeApp.ScanOrigin = &JourneyScanOrigin{Version: version, Item: item}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("journey-discovery:"+version+":"+item)))

@@ -112,12 +112,12 @@ func TestPlanningUsesProjectEvidence(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return nil, err
 		}
-		for _, want := range []string{prompt, source, "approved_access_steps", "My workspace", ref, "/customer-home", `"name":"Customer sign-in","status":"passed"`, `"name":"Order count after login","status":"failed"`, "Eligible buyers"} {
+		for _, want := range []string{prompt, source, "approved_access_steps", "My workspace", ref, "/customer-home", `"name":"Customer sign-in","status":"passed"`, `"name":"Order count after login","status":"failed"`, "Eligible buyers", "Project reviewers", "QA_TEST_REVIEWER_EMAIL"} {
 			if !strings.Contains(body.Input, want) {
 				t.Errorf("request %d missing %q", calls, want)
 			}
 		}
-		for _, forbidden := range []string{"Foreign sign-in", "Draft sign-in", "Unrelated status", "Review the design", "private runner details", fill, private, "Other environment", "Unused profile"} {
+		for _, forbidden := range []string{"Foreign sign-in", "Draft sign-in", "Unrelated status", "Review the design", "private runner details", fill, private, "Other environment", "Unused profile", "Foreign reviewers", "QA_TEST_FOREIGN_EMAIL"} {
 			if strings.Contains(body.Input, forbidden) {
 				t.Errorf("request %d included %q", calls, forbidden)
 			}
@@ -148,6 +148,8 @@ func TestPlanningUsesProjectEvidence(t *testing.T) {
 		{ID: fixture, Name: "Eligible buyers", Origins: []string{target}, SecretRefs: []string{"QA_TEST_REGISTERED"}},
 		{ID: "wrong", Name: "Other environment", Origins: []string{"http://localhost:4444"}},
 		{ID: "unused", Name: "Unused profile", Origins: []string{target}},
+		{ID: "local", Name: "Project reviewers", ProjectID: app.ID, Origins: []string{target}, SecretRefs: []string{"QA_TEST_REVIEWER_EMAIL"}, Accounts: []qa.TemporaryAccount{{Alias: "reviewer", Role: "operations"}}},
+		{ID: "foreign", Name: "Foreign reviewers", ProjectID: other.ID, Origins: []string{target}, SecretRefs: []string{"QA_TEST_FOREIGN_EMAIL"}, Accounts: []qa.TemporaryAccount{{Alias: "foreign", Role: "operations"}}},
 	}
 	task, err := store.CreateTask(ctx, app.ID, qa.TaskInput{Title: "Sign in", JourneyName: "Login", Prompt: prompt, RequestID: strings.Repeat("a", 32)})
 	if err != nil {

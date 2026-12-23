@@ -70,7 +70,7 @@ func (s *Store) UpdateSetupProgress(ctx context.Context, project, id, message st
 	return err
 }
 
-func (s *Store) FinishResolvedRun(ctx context.Context, project, task, id, target string, p Proposal) (ChatTurn, error) {
+func (s *Store) FinishResolvedRun(ctx context.Context, project, task, id, target string, p Proposal, profiles []FixtureProfile) (ChatTurn, error) {
 	var empty ChatTurn
 	if len(p.Scenarios) != 1 || len(p.Questions) != 0 || p.SavedFlowID == "" {
 		return empty, ErrInvalid
@@ -104,7 +104,7 @@ func (s *Store) FinishResolvedRun(ctx context.Context, project, task, id, target
 	if _, err = tx.Exec(ctx, "UPDATE journeys SET saved_plan=$1 WHERE project_id=$2 AND id=$3 AND saved_plan IS NULL", first, project, p.SavedFlowID); err != nil {
 		return empty, err
 	}
-	approval, err := s.approveTaskTx(ctx, tx, project, task, TaskApprovalInput{BaseURL: target, TurnID: id, Drafts: []ReviewedDraft{{Index: 0, ScenarioInput: p.Scenarios[0]}}})
+	approval, err := s.approveTaskTx(ctx, tx, project, task, TaskApprovalInput{FixtureProfiles: profiles, BaseURL: target, TurnID: id, Drafts: []ReviewedDraft{{Index: 0, ScenarioInput: p.Scenarios[0]}}})
 	if err != nil {
 		return empty, err
 	}

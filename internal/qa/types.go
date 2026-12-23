@@ -42,13 +42,21 @@ type Step struct {
 
 // ElementLocator uses exact accessible names; it never accepts CSS or script.
 type ElementLocator struct {
-	WithinDialog string `json:"within_dialog,omitempty"`
-	Role         string `json:"role,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Label        string `json:"label,omitempty"`
+	WithinNavigation string `json:"within_navigation,omitempty"`
+	WithinAccount    string `json:"within_account,omitempty"`
+	WithinDialog     string `json:"within_dialog,omitempty"`
+	Role             string `json:"role,omitempty"`
+	Name             string `json:"name,omitempty"`
+	Label            string `json:"label,omitempty"`
 }
 
 func (l ElementLocator) Valid() bool {
+	if l.WithinNavigation != "" && (l.Role != "link" || l.WithinAccount != "" || l.WithinDialog != "" || !validLocatorName(l.WithinNavigation)) {
+		return false
+	}
+	if l.WithinAccount != "" && (l.WithinDialog != "" || !bindingName.MatchString(l.WithinAccount)) {
+		return false
+	}
 	if l.WithinDialog != "" && !validLocatorName(l.WithinDialog) {
 		return false
 	}
@@ -80,6 +88,12 @@ func (s Step) validTarget() bool {
 func (s Step) TargetName() string {
 	if s.Locator != nil {
 		suffix := ""
+		if s.Locator.WithinNavigation != "" {
+			suffix = " in navigation “" + s.Locator.WithinNavigation + "”"
+		}
+		if s.Locator.WithinAccount != "" {
+			suffix = " in the temporary account row for “" + s.Locator.WithinAccount + "”"
+		}
 		if s.Locator.WithinDialog != "" {
 			suffix = " in dialog “" + s.Locator.WithinDialog + "”"
 		}
@@ -262,7 +276,7 @@ func ValidateScenario(in ScenarioInput) (ScenarioInput, error) {
 
 func validateStep(s Step) error {
 	switch s.Action {
-	case "phase", "use_actor", "prepare_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_json_count", "remember_revision", "assert_revision_unchanged", "assert_path", "assert_link_path":
+	case "phase", "use_actor", "prepare_fixture", "advance_fixture", "cleanup_fixture", "capture_id", "capture_json", "assert_json", "assert_json_number", "assert_json_count", "assert_fixture_count", "remember_revision", "assert_revision_unchanged", "assert_path", "assert_link_path":
 		return validateJourneyStep(s)
 	}
 	if s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {
@@ -287,7 +301,7 @@ func validateStep(s Step) error {
 		if s.Path != "" || !s.validTarget() || s.Value != nil || s.SecretEnv != nil {
 			return errors.New("action requires only one valid target")
 		}
-	case "assert_alert", "assert_page_text":
+	case "assert_alert", "assert_page_text", "assert_page_text_absent":
 		if !scalarTargetOnly(s) || s.Path != "" || s.Value == nil || strings.TrimSpace(*s.Value) == "" || len(*s.Value) > 4000 || !validObservationText(*s.Value, 4000) {
 			return fmt.Errorf("%s requires only a nonempty exact message in value", s.Action)
 		}
@@ -298,6 +312,17 @@ func validateStep(s Step) error {
 	case "click_with_failure":
 		if !s.validTarget() || !safeStepPath(s.Path) || s.SecretEnv != nil || s.Value == nil || (*s.Value != "network" && *s.Value != "503") {
 			return errors.New("click_with_failure requires one control, a same-origin request path and network or 503")
+		}
+	case "assert_metric", "assert_text_count":
+		if s.Path != "" || s.SecretEnv != nil || s.Locator == nil || s.Locator.Label == "" || !s.validTarget() || s.Locator.WithinAccount != "" || s.Locator.WithinDialog != "" || s.Value == nil || !validLocatorName(*s.Value) {
+			return errors.New("use only locator.label and a value for the metric or text count")
+		}
+		if s.Action == "assert_text_count" && !arraySize.MatchString(*s.Value) {
+			return errors.New("expected an exact number of visible text matches between 0 and 99999")
+		}
+	case "assert_input_limit":
+		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || *s.Value == "0" || !arraySize.MatchString(*s.Value) {
+			return errors.New("a character limit requires one text field and a positive integer up to 99999")
 		}
 	case "assert_option_unavailable":
 		if s.Path != "" || !s.validTarget() || s.Value == nil || s.SecretEnv != nil || !validLocatorName(*s.Value) {

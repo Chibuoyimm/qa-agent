@@ -125,7 +125,7 @@ func journeyApproval(ctx context.Context, tx pgx.Tx, project, target string, p P
 	return ids, err
 }
 
-func missingJourneyFixtures(drafts []ScenarioInput, target string, profiles []FixtureProfile) []string {
+func missingJourneyFixtures(drafts []ScenarioInput, project, target string, profiles []FixtureProfile) []string {
 	var missing []string
 	for _, d := range drafts {
 		for _, step := range d.Steps {
@@ -133,7 +133,9 @@ func missingJourneyFixtures(drafts []ScenarioInput, target string, profiles []Fi
 				continue
 			}
 			id := *step.Value
-			found := slices.ContainsFunc(profiles, func(p FixtureProfile) bool { return p.ID == id && slices.Contains(p.Origins, target) })
+			found := slices.ContainsFunc(profiles, func(p FixtureProfile) bool {
+				return p.ID == id && p.Available(project, target) && p.ValidateReferences(d.Steps) == nil
+			})
 			message := fmt.Sprintf("Register the %s test data profile for %s.", id, target)
 			if !found && !slices.Contains(missing, message) {
 				missing = append(missing, message)
@@ -253,7 +255,7 @@ func (s *Store) prepareJourneyRun(ctx context.Context, tx pgx.Tx, project, task,
 			drafts = append(drafts, sc.ScenarioInput)
 		}
 	}
-	if reply.JourneySetup = missingJourneyFixtures(drafts, target, profiles); len(reply.JourneySetup) > 0 {
+	if reply.JourneySetup = missingJourneyFixtures(drafts, project, target, profiles); len(reply.JourneySetup) > 0 {
 		return reply, nil
 	}
 	if len(approved) == 0 {

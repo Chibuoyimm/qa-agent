@@ -65,15 +65,17 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 		in.Context += "\nLive browser exploration failed. Use the other evidence to draft checks. Do not claim this deployment was verified."
 	}
 	for _, profile := range a.FixtureProfiles {
-		if !slices.Contains(profile.Origins, project.BaseURL) {
+		if !profile.Available(project.ID, project.BaseURL) {
 			continue
 		}
 		profile.Origins = []string{project.BaseURL}
 		evidence.Profiles = append(evidence.Profiles, profile.Name)
-		// A matching approval can supply setup per check. A single journey
-		// still needs explicit selection or the separate setup resolver.
+		// An installed roster is scoped to this project and target. Other
+		// routines still require prior use or explicit selection. Respect the
+		// single journey option to use existing app data.
 		used := slices.ContainsFunc(checks, func(c qa.PriorCheck) bool { return c.FixtureID == profile.ID })
-		if in.ResolveSetup || (used && !in.Journey && in.FixtureID == "") {
+		roster := len(profile.Accounts) > 0 && profile.ProjectID == project.ID
+		if in.ResolveSetup || ((used || roster) && !in.Journey && !in.SignIn && in.FixtureID == "") {
 			in.SetupProfiles = append(in.SetupProfiles, profile)
 		}
 	}
@@ -84,7 +86,7 @@ func (a *API) addProjectEvidence(ctx context.Context, projectID string, in *plan
 		}
 		in.Context += "\nAvailable installed setup profiles (public metadata): " + string(meta)
 		if !in.ResolveSetup {
-			in.Context += "\nThese profiles have been used in approved checks for this project. They are eligible to propose only for checks that need their test data. No account is created until approval. Include preparation and cleanup in each check that needs the profile. Use its references only inside that check."
+			in.Context += "\nThese profiles are installed for this project or used by an earlier approved check. Propose one only when the check requires its data. Use the least privileged roles that satisfy the outcome. No account is created until approval. Include preparation and cleanup in each check that needs the profile. Use its references only inside that check."
 		}
 	} else if len(evidence.Profiles) > 0 && in.FixtureID == "" && !in.WholeApp {
 		in.Context += "\nTest data profiles are available but not selected for this request. Use test_data if one is needed."

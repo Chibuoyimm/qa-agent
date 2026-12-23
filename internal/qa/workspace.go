@@ -336,9 +336,10 @@ type ReviewedDraft struct {
 	ScenarioInput
 }
 type TaskApprovalInput struct {
-	BaseURL string          `json:"base_url,omitempty"`
-	TurnID  string          `json:"turn_id"`
-	Drafts  []ReviewedDraft `json:"drafts"`
+	FixtureProfiles []FixtureProfile `json:"-"`
+	BaseURL         string           `json:"base_url,omitempty"`
+	TurnID          string           `json:"turn_id"`
+	Drafts          []ReviewedDraft  `json:"drafts"`
 }
 
 func (s *Store) ApproveTask(ctx context.Context, projectID, taskID string, in TaskApprovalInput) (TaskApproval, error) {
@@ -425,6 +426,9 @@ func (s *Store) approveTaskTx(ctx context.Context, tx pgx.Tx, projectID, taskID 
 	for _, draft := range in.Drafts {
 		if draft.Index >= len(turn.Proposal.Scenarios) {
 			return TaskApproval{}, ErrInvalid
+		}
+		if missing := missingJourneyFixtures([]ScenarioInput{draft.ScenarioInput}, projectID, checkedTarget.BaseURL, in.FixtureProfiles); len(missing) > 0 {
+			return TaskApproval{}, fmt.Errorf("%w: check %d needs a test data profile available for this project and target", ErrInvalid, draft.Index+1)
 		}
 		original := turn.Proposal.Scenarios[draft.Index]
 		if draft.ExpectedOutcome != original.ExpectedOutcome && slices.Equal(assertionKeys(draft.Steps), assertionKeys(original.Steps)) {

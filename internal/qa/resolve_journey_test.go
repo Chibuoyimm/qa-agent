@@ -33,14 +33,14 @@ func TestResolvedRunScopeAndReplay(t *testing.T) {
 	draft := qa.ScenarioInput{Name: "Checkout", ExpectedOutcome: "Cart total is visible", Steps: []qa.Step{{Action: "navigate", Path: "/"}, {Action: "assert_visible", TestID: "cart-total"}}}
 	p := qa.Proposal{SavedFlowID: journey, FlowVersion: turn.ID, Scenarios: []qa.ScenarioInput{draft}}
 	p.Questions = []string{"Which staging target?"}
-	if _, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, project.BaseURL, p); !errors.Is(err, qa.ErrInvalid) {
+	if _, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, project.BaseURL, p, nil); !errors.Is(err, qa.ErrInvalid) {
 		t.Fatalf("queued despite missing setup: %v", err)
 	}
 	p.Questions = nil
-	if _, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, "http://localhost:9999", p); !errors.Is(err, qa.ErrConflict) {
+	if _, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, "http://localhost:9999", p, nil); !errors.Is(err, qa.ErrConflict) {
 		t.Fatalf("target changed: %v", err)
 	}
-	got, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, project.BaseURL, p)
+	got, err := store.FinishResolvedRun(ctx, project.ID, task.ID, turn.ID, project.BaseURL, p, nil)
 	if err != nil || got.RunID == "" {
 		t.Fatalf("queue: %v", err)
 	}

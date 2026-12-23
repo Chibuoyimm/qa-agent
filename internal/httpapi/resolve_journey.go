@@ -117,7 +117,7 @@ func (a *API) resolveJourneyChat(w http.ResponseWriter, r *http.Request, req cha
 		if req.Resolve.ReviewOnly {
 			turn, err = a.store.FinishChat(ctx, project, turn.ID, "Setup is ready for review. No checks have run.", &result)
 		} else {
-			turn, err = a.store.FinishResolvedRun(ctx, project, taskID, turn.ID, target.BaseURL, result)
+			turn, err = a.store.FinishResolvedRun(ctx, project, taskID, turn.ID, target.BaseURL, result, a.FixtureProfiles)
 		}
 	}
 	if err != nil {

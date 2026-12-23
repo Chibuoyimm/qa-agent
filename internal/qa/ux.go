@@ -23,7 +23,7 @@ func validateUXNotes(notes []UXNote, steps []ExecutionStepResult) error {
 			return fmt.Errorf("%w: UX note requires a completed browser action", ErrInvalid)
 		}
 		switch step.Action {
-		case "click", "click_with_failure", "assert_print", "assert_page_text", "assert_visible", "assert_text", "assert_invalid", "assert_control_state", "assert_option_unavailable", "assert_alert", "assert_path", "assert_link_path", "assert_absent":
+		case "click", "click_with_failure", "assert_print", "assert_page_text", "assert_page_text_absent", "assert_visible", "assert_text", "assert_invalid", "assert_control_state", "assert_input_limit", "assert_metric", "assert_text_count", "assert_option_unavailable", "assert_alert", "assert_path", "assert_link_path", "assert_absent":
 		default:
 			return fmt.Errorf("%w: unsupported browser step for a UX note", ErrInvalid)
 		}

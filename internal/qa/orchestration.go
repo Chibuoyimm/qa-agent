@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -46,9 +47,17 @@ func safeStepPath(value string) bool {
 }
 func scalarTargetOnly(s Step) bool { return s.TestID == "" && s.Locator == nil && s.SecretEnv == nil }
 
+func validCountPath(path string) bool {
+	return strings.HasPrefix(path, "/") && bindingName.MatchString(path[1:])
+}
+
 func validateJourneyStep(s Step) error {
 	switch s.Action {
-	case "phase", "use_actor", "prepare_fixture", "cleanup_fixture":
+	case "assert_fixture_count":
+		if !scalarTargetOnly(s) || !validCountPath(s.Path) || s.Value == nil || !arraySize.MatchString(*s.Value) || s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {
+			return errors.New("an account count requires a named count and a fixed whole number from 0 to 99999")
+		}
+	case "phase", "use_actor", "prepare_fixture", "advance_fixture", "cleanup_fixture":
 		if !scalarTargetOnly(s) || s.Path != "" || s.Value == nil || strings.TrimSpace(*s.Value) == "" || len(*s.Value) > 200 || s.SaveAs != "" || s.JSONPointer != "" || s.ValueRef != "" {
 			return errors.New("journey control requires only its name in value")
 		}
@@ -102,6 +111,27 @@ func validateJourneyStep(s Step) error {
 
 var decimalLiteral = regexp.MustCompile(`^[+-]?[0-9]{1,100}(\.[0-9]{1,100})?$`)
 
+func fixtureBinding(key string) bool {
+	return strings.HasPrefix(key, "fixture_") && len(key) > len("fixture_") && bindingName.MatchString(key)
+}
+
+func fixtureReferences(step Step) []string {
+	var refs []string
+	if fixtureBinding(step.ValueRef) {
+		refs = append(refs, step.ValueRef)
+	}
+	value := step.Path
+	if step.Action == "fill" && step.Value != nil {
+		value = *step.Value
+	}
+	for _, match := range bindingToken.FindAllStringSubmatch(value, -1) {
+		if fixtureBinding(match[1]) {
+			refs = append(refs, match[1])
+		}
+	}
+	return refs
+}
+
 // Bindings are declared in plan order and cannot change approved business values.
 func validateBindings(steps []Step) error {
 	known := map[string]bool{"run_id": true}
@@ -112,7 +142,31 @@ func validateBindings(steps []Step) error {
 	revisions := map[record]int{}
 	actor, interaction := "default", -1
 	fixture := ""
+	advanced := false
 	for i, step := range steps {
+		if step.Action == "advance_fixture" {
+			if fixture == "" || advanced {
+				return errors.New("advance temporary accounts only once after preparation")
+			}
+			if !slices.ContainsFunc(steps[i+1:], func(s Step) bool { return strings.HasPrefix(s.Action, "assert_") }) {
+				return errors.New("verify a result after advancing temporary accounts")
+			}
+			advanced = true
+		}
+		if step.Action == "assert_fixture_count" && fixture == "" {
+			return errors.New("a temporary record count needs a prepared account profile")
+		}
+		if step.Locator != nil && step.Locator.WithinAccount != "" && fixture == "" {
+			return errors.New("an account row needs an approved account profile")
+		}
+		if fixture != "" {
+			if fixtureBinding(step.SaveAs) {
+				return errors.New("fixture identifiers are read-only")
+			}
+			for _, key := range fixtureReferences(step) {
+				known[key] = true
+			}
+		}
 		values := []string{step.Path}
 		if step.Action == "fill" && step.Value != nil {
 			values = append(values, *step.Value)
@@ -145,7 +199,7 @@ func validateBindings(steps []Step) error {
 			}
 		}
 		switch step.Action {
-		case "click", "click_with_failure", "assert_print", "select_option", "fill":
+		case "click", "click_with_failure", "assert_print", "select_option", "fill", "advance_fixture":
 			interaction = i
 		case "remember_revision", "assert_revision_unchanged":
 			key := record{actor, step.Path, step.JSONPointer}

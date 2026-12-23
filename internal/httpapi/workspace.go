@@ -83,6 +83,7 @@ func (a *API) approveTask(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
+	in.FixtureProfiles = a.FixtureProfiles
 	approval, err := a.store.ApproveTask(r.Context(), r.PathValue("id"), r.PathValue("task_id"), in)
 	if err != nil {
 		a.fail(w, err)

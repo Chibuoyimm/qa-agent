@@ -321,6 +321,54 @@ func TestTaskDiscoveryScopeAndRetry(t *testing.T) {
 	}
 }
 
+func TestTaskTemporaryAccountsAreScopedAtApproval(t *testing.T) {
+	ctx := t.Context()
+	_, db := testStore(t)
+	const target, other = "http://localhost:4174", "http://localhost:4175"
+	store := qa.NewStore(db, map[string]bool{target: true, other: true})
+	project, err := store.CreateProject(ctx, qa.ProjectInput{Name: "Identity", BaseURL: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.CreateTask(ctx, project.ID, qa.TaskInput{RequestID: strings.Repeat("a", 32), Prompt: "Test review", Title: "Review", JourneyName: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, _, err := store.BeginTaskChat(ctx, project.ID, task.ID, strings.Repeat("b", 32), "Test review", "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := qa.FixtureProfile{ID: "local_review", ProjectID: project.ID, Origins: []string{target}, Accounts: []qa.TemporaryAccount{{Alias: "member", Role: "customer", Verification: "pending", Status: "active"}}}
+	draft := qa.ScenarioInput{Name: "Review", ExpectedOutcome: "Reviewer can open the account", Steps: []qa.Step{
+		{Action: "prepare_fixture", Value: &profile.ID},
+		{Action: "navigate", Path: "/staff"},
+		{Action: "assert_visible", Locator: &qa.ElementLocator{WithinAccount: "member", Role: "button", Name: "Review"}},
+		{Action: "cleanup_fixture", Value: &profile.ID},
+	}}
+	if _, err = store.FinishChat(ctx, project.ID, turn.ID, "Review", &qa.Proposal{Scenarios: []qa.ScenarioInput{draft}}); err != nil {
+		t.Fatal(err)
+	}
+	in := qa.TaskApprovalInput{TurnID: turn.ID, Drafts: []qa.ReviewedDraft{{Index: 0, ScenarioInput: draft}}}
+	for _, test := range []struct {
+		target   string
+		profiles []qa.FixtureProfile
+	}{
+		{target, nil}, {other, []qa.FixtureProfile{profile}},
+		{target, []qa.FixtureProfile{{ID: profile.ID, ProjectID: strings.Repeat("c", 32), Origins: profile.Origins, Accounts: profile.Accounts}}},
+		{target, []qa.FixtureProfile{{ID: profile.ID, ProjectID: project.ID, Origins: profile.Origins, Accounts: []qa.TemporaryAccount{{Alias: "other"}}}}},
+	} {
+		in.BaseURL, in.FixtureProfiles = test.target, test.profiles
+		if _, err = store.ApproveTask(ctx, project.ID, task.ID, in); !errors.Is(err, qa.ErrInvalid) {
+			t.Fatalf("accepted incompatible test setup: %v", err)
+		}
+	}
+	in.BaseURL, in.FixtureProfiles = target, []qa.FixtureProfile{profile}
+	approval, err := store.ApproveTask(ctx, project.ID, task.ID, in)
+	if err != nil || len(approval.ScenarioIDs) != 1 {
+		t.Fatal("matching account setup did not approve", err)
+	}
+}
+
 func TestOutcomeEditCannotApproveUnchangedAssertions(t *testing.T) {
 	store, _ := testStore(t)
 	ctx := context.Background()
