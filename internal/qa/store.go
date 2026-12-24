@@ -239,9 +239,12 @@ func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids 
 // Every new run, including rechecks, takes the current project's opt-in
 // at creation. A recheck never inherits permission from its source.
 func insertRunSnapshot(ctx context.Context, tx pgx.Tx, run Run) (Run, error) {
-	for _, c := range run.Scenarios {
+	for i, c := range run.Scenarios {
 		if c.editTarget != "" && c.editTarget != run.BaseURL {
 			return Run{}, fmt.Errorf("%w: this revision needs approval on this target", ErrConflict)
+		}
+		if run.SourceRunID == "" && c.JourneyID != "" && c.JourneyVersion == 0 {
+			run.Scenarios[i].JourneyVersion = 1
 		}
 	}
 	snapshot, err := json.Marshal(run.Scenarios)

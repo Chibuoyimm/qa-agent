@@ -30,3 +30,4 @@ CREATE TABLE IF NOT EXISTS journey_edits (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS journey_open_edits ON journey_edits(journey_id,base_url,created_at DESC) WHERE state='draft';
+CREATE UNIQUE INDEX IF NOT EXISTS journey_edit_parent ON journey_edits((document->>'parent')) WHERE document->>'parent' IS NOT NULL;

@@ -184,7 +184,9 @@ func (s *Store) ListTasks(ctx context.Context, projectID string, forRunHistory b
     SELECT c.created_at,CASE
     WHEN c.status='pending' THEN 'planning' WHEN c.status='error' THEN 'retry'
     WHEN c.run_id IS NOT NULL THEN 'result'
-    WHEN c.proposal->'edit' IS NOT NULL THEN COALESCE((SELECT CASE WHEN d.state='draft' THEN 'review' WHEN d.run_id IS NOT NULL THEN 'result' ELSE 'draft' END FROM journey_edits d WHERE d.id=c.id),'answer')
+    WHEN c.proposal->'edit' IS NOT NULL THEN COALESCE((SELECT CASE WHEN d.state='draft' THEN 'edit' WHEN d.run_id IS NOT NULL THEN 'result'
+      WHEN d.state='approved' THEN 'saved' WHEN d.state='discarded' THEN 'discarded' ELSE 'revised' END FROM journey_edits d
+      WHERE d.id=c.proposal->'edit'->>'draft_id' AND d.project_id=c.project_id),'answer')
     WHEN c.journey_setup IS NOT NULL THEN 'setup'
     WHEN jsonb_array_length(NULLIF(c.proposal->'questions','null'::jsonb))>0 THEN 'answer'
     WHEN jsonb_array_length(NULLIF(c.proposal->'scenarios','null'::jsonb))>0 THEN 'review'
@@ -271,7 +273,7 @@ func (s *Store) DiscoverTask(ctx context.Context, projectID, id string, in TaskD
 	if in.SetupScenarioID != "" {
 		var scenario Scenario
 		var raw []byte
-		err := tx.QueryRow(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at FROM scenarios WHERE id=$1 AND project_id=$2`, in.SetupScenarioID, projectID).Scan(&scenario.ID, &scenario.ProjectID, &scenario.Name, &scenario.Description, &scenario.ExpectedOutcome, &scenario.Approved, &raw, &scenario.CreatedAt)
+		err := tx.QueryRow(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at FROM scenarios WHERE id=$1 AND project_id=$2 AND NOT superseded AND (edit_target IS NULL OR edit_target=$3)`, in.SetupScenarioID, projectID, baseURL).Scan(&scenario.ID, &scenario.ProjectID, &scenario.Name, &scenario.Description, &scenario.ExpectedOutcome, &scenario.Approved, &raw, &scenario.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Discovery{}, ErrInvalid
 		}

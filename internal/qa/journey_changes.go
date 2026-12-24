@@ -15,10 +15,12 @@ type JourneyCheck struct {
 }
 
 type StepChange struct {
-	From   int   `json:"from,omitempty"`
-	To     int   `json:"to,omitempty"`
-	Before *Step `json:"before,omitempty"`
-	After  *Step `json:"after,omitempty"`
+	FromActor string `json:"from_actor,omitempty"`
+	ToActor   string `json:"to_actor,omitempty"`
+	From      int    `json:"from,omitempty"`
+	To        int    `json:"to,omitempty"`
+	Before    *Step  `json:"before,omitempty"`
+	After     *Step  `json:"after,omitempty"`
 }
 
 type CheckChange struct {
@@ -34,56 +36,70 @@ type JourneyChanges struct {
 	RemovedAssertions int           `json:"removed_assertions"`
 }
 
-func sameStep(a, b Step) bool {
-	return (ScenarioInput{Steps: []Step{a}}).SameSteps(ScenarioInput{Steps: []Step{b}})
+// The same assertion in a different actor's browser checks a different outcome.
+func assertionActors(steps []Step) []string {
+	actors := make([]string, len(steps))
+	current := ""
+	for i, step := range steps {
+		if step.Action == "use_actor" && step.Value != nil {
+			current = *step.Value
+		}
+		if strings.HasPrefix(step.Action, "assert_") {
+			actors[i] = current
+		}
+	}
+	return actors
 }
 
-// Align unchanged steps before comparing replacements. Inserting a step near
-// the beginning of a 200-step journey should produce one line in review.
+// Align unchanged steps first. Within changed regions, prefer matching the
+// same action, so adding one assertion never disguises removal of another.
 func stepChanges(before, after []Step) []StepChange {
 	n, m := len(before), len(after)
-	common := make([][]int, n+1)
-	for i := n; i >= 0; i-- {
-		common[i] = make([]int, m+1)
-		if i == n {
-			continue
+	oldActors, newActors := assertionActors(before), assertionActors(after)
+	exact := n + m + 1
+	weight := func(i, j int) int {
+		if before[i].Action != after[j].Action {
+			return 0
 		}
+		if oldActors[i] == newActors[j] && before[i].Equal(after[j]) {
+			return exact
+		}
+		return 1
+	}
+	score := make([][]int, n+1)
+	score[n] = make([]int, m+1)
+	for i := n - 1; i >= 0; i-- {
+		score[i] = make([]int, m+1)
 		for j := m - 1; j >= 0; j-- {
-			if sameStep(before[i], after[j]) {
-				common[i][j] = 1 + common[i+1][j+1]
-			} else {
-				common[i][j] = max(common[i+1][j], common[i][j+1])
-			}
+			score[i][j] = max(score[i+1][j], score[i][j+1], weight(i, j)+score[i+1][j+1])
 		}
 	}
 	changes := []StepChange{}
 	i, j := 0, 0
 	for i < n || j < m {
-		if i < n && j < m && sameStep(before[i], after[j]) {
+		var c StepChange
+		switch {
+		case i < n && j < m && weight(i, j) > 0 && score[i][j] == weight(i, j)+score[i+1][j+1]:
+			if weight(i, j) == exact {
+				i++
+				j++
+				continue
+			}
+			c.From, c.Before = i+1, &before[i]
+			c.To, c.After = j+1, &after[j]
+			if oldActors[i] != newActors[j] {
+				c.FromActor, c.ToActor = oldActors[i], newActors[j]
+			}
 			i++
 			j++
-			continue
+		case j == m || (i < n && score[i+1][j] >= score[i][j+1]):
+			c.From, c.Before = i+1, &before[i]
+			i++
+		default:
+			c.To, c.After = j+1, &after[j]
+			j++
 		}
-		start, end := i, j
-		for (i < n || j < m) && !(i < n && j < m && sameStep(before[i], after[j])) {
-			if j == m || (i < n && common[i+1][j] >= common[i][j+1]) {
-				i++
-			} else {
-				j++
-			}
-		}
-		for start < i || end < j {
-			var c StepChange
-			if start < i {
-				c.From, c.Before = start+1, &before[start]
-				start++
-			}
-			if end < j {
-				c.To, c.After = end+1, &after[end]
-				end++
-			}
-			changes = append(changes, c)
-		}
+		changes = append(changes, c)
 	}
 	return changes
 }
@@ -158,7 +174,7 @@ func ApplyJourneyEdits(input []JourneyCheck, ops []EditOperation) ([]JourneyChec
 				changedOutcome = true
 				continue
 			}
-			if op.Step < 1 || op.Step > len(c.Steps) || perStep[op.Step].Op != "" {
+			if _, duplicate := perStep[op.Step]; op.Step < 1 || op.Step > len(c.Steps) || duplicate {
 				return nil, fmt.Errorf("%w: ambiguous or invalid step in check %d", ErrInvalid, i+1)
 			}
 			perStep[op.Step] = op

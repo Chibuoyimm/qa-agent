@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -79,6 +80,9 @@ func appendToVersion(ctx context.Context, tx pgx.Tx, journey, target string, che
 	}
 	if err != nil {
 		return err
+	}
+	if len(v.Checks)+len(checks) > 50 {
+		return fmt.Errorf("%w: a journey can contain up to 50 checks", ErrInvalid)
 	}
 	v.VersionSummary = VersionSummary{Number: v.Number + 1, Summary: "Approved additional checks"}
 	v.Checks = append(v.Checks, checks...)
@@ -253,4 +257,57 @@ func checkIDs(checks []JourneyCheck) []string {
 		ids[i] = c.ID
 	}
 	return ids
+}
+
+// A reviewer can save a single check from a larger approved plan without
+// duplicating it in "Run all". Once the owner changes it, keep the separately
+// saved journey runnable with its own copy of the original approval.
+func preserveSavedSelections(ctx context.Context, tx pgx.Tx, project, journey, target string, retiring []string) error {
+	if len(retiring) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT j.id FROM journeys j
+		WHERE j.project_id=$1 AND j.id<>$2 AND j.saved_plan->>'item' LIKE 'ready:%'
+		AND EXISTS(SELECT FROM task_approvals a WHERE a.turn_id=j.saved_plan->>'turn_id'
+			AND a.scenario_ids ?| $3 AND (a.base_url=$4 OR a.base_url IS NULL))
+		AND NOT EXISTS(SELECT FROM journey_versions v WHERE v.journey_id=j.id AND v.base_url=$4)
+		ORDER BY j.id FOR UPDATE`, project, journey, retiring, target)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		v, err := baselineVersion(ctx, tx, project, id, target, true)
+		if err != nil {
+			return err
+		}
+		if v.Number != 1 || len(v.Checks) != 1 || !slices.Contains(retiring, v.Checks[0].ID) {
+			continue
+		}
+		if err := insertEditedCheck(ctx, tx, project, id, target, &v.Checks[0]); err != nil {
+			return err
+		}
+		if err := insertVersion(ctx, tx, id, target, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertEditedCheck(ctx context.Context, tx pgx.Tx, project, journey, target string, c *JourneyCheck) error {
+	id, err := newID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO scenarios(id,project_id,journey_id,name,description,expected_outcome,steps,approved,edit_target)
+        VALUES($1,$2,$3,$4,$5,$6,$7,true,$8)`, id, project, journey, c.Name, c.Description, c.ExpectedOutcome, c.Steps, target)
+	if err != nil {
+		return err
+	}
+	c.ID = id
+	c.Approved = true
+	return nil
 }

@@ -30,6 +30,7 @@ type SetupResolution struct {
 
 // Proposal is an unapproved draft, shared by generation and conversation history.
 type Proposal struct {
+	Edit                *EditReceipt        `json:"edit,omitempty"`
 	Evidence            *PlanEvidence       `json:"evidence,omitempty"`
 	SetupActions        []string            `json:"setup_actions,omitempty"`
 	Resolution          *SetupResolution    `json:"resolution,omitempty"`

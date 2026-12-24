@@ -125,17 +125,19 @@ type ScenarioInput struct {
 // SameSteps compares the executable definitions, including the values behind
 // optional fields. Equal selectors can come from separate JSON documents.
 func (s ScenarioInput) SameSteps(other ScenarioInput) bool {
+	return slices.EqualFunc(s.Steps, other.Steps, Step.Equal)
+}
+
+func (a Step) Equal(b Step) bool {
 	equalText := func(a, b *string) bool { return a == b || a != nil && b != nil && *a == *b }
-	return slices.EqualFunc(s.Steps, other.Steps, func(a, b Step) bool {
-		if !equalText(a.Value, b.Value) || !equalText(a.SecretEnv, b.SecretEnv) {
-			return false
-		}
-		if a.Locator != b.Locator && (a.Locator == nil || b.Locator == nil || *a.Locator != *b.Locator) {
-			return false
-		}
-		a.Value, a.SecretEnv, a.Locator = b.Value, b.SecretEnv, b.Locator
-		return a == b
-	})
+	if !equalText(a.Value, b.Value) || !equalText(a.SecretEnv, b.SecretEnv) {
+		return false
+	}
+	if a.Locator != b.Locator && (a.Locator == nil || b.Locator == nil || *a.Locator != *b.Locator) {
+		return false
+	}
+	a.Value, a.SecretEnv, a.Locator = b.Value, b.SecretEnv, b.Locator
+	return a == b
 }
 
 type Scenario struct {

@@ -185,7 +185,7 @@ func (s *Store) CreateDiscovery(ctx context.Context, projectID string, in Discov
 		var scenario Scenario
 		var steps []byte
 		err := s.db.QueryRow(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at
-			FROM scenarios WHERE project_id=$1 AND id=$2`, projectID, in.SetupScenarioID).
+			FROM scenarios WHERE project_id=$1 AND id=$2 AND NOT superseded AND (edit_target IS NULL OR edit_target=(SELECT base_url FROM projects WHERE id=$1))`, projectID, in.SetupScenarioID).
 			Scan(&scenario.ID, &scenario.ProjectID, &scenario.Name, &scenario.Description, &scenario.ExpectedOutcome,
 				&scenario.Approved, &steps, &scenario.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
