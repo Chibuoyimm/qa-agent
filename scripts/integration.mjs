@@ -13,6 +13,7 @@ import { verifyChatGPTUI } from './chatgpt-ui-proof.mjs';
 import { verifyProvidersUI } from './providers-ui-proof.mjs';
 import { verifyOpenCodeUI } from './opencode-ui-proof.mjs';
 import { verifyChatUI } from './chat-ui-proof.mjs';
+import { verifyJourneyEdits } from './journey-edit-proof.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const key = `${Date.now()}-${randomBytes(3).toString('hex')}`;
@@ -498,6 +499,7 @@ try {
         SELECT data->>'id',data->>'project_id',data->>'task_id','synthetic-inference',data->>'prompt',COALESCE(data->>'status','completed'),COALESCE(data->>'reply','Review the proposed checks.'),data->'proposal',data->'failure'
         FROM (SELECT convert_from(decode('${hex}','hex'),'UTF8')::jsonb data) fixture`]);
     }, (projectID, repository, role) => seedSnapshot({project_id:projectID, repository, role, commit_sha:sourceRevision, paths:['sample/README.md']})));
+    observations.push(await verifyJourneyEdits(page, api, templates[0], goodURL, waitRun, apiToken));
     assert.deepEqual(errors, [], 'AI proposal flow must not throw browser errors');
     assert.equal(await page.evaluate(token => JSON.stringify({...localStorage,...sessionStorage}).includes(token), apiToken), false, 'Operator token must not enter browser storage');
     await page.reload();
