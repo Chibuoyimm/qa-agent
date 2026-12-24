@@ -179,8 +179,27 @@ func (s *Store) attachRunContext(ctx context.Context, project string, runs []Run
 				runs[i].Scopes = append(runs[i].Scopes, p.scope(selected))
 			}
 		}
+		runs[i].HistoricalPlanScopes = historicalPlanScopes(runs[i])
 	}
 	return nil
+}
+
+// An omission in a source plan may be included by another plan or a newer
+// journey version in the same suite. Only describe gaps as current when the
+// run represents that one plan.
+func historicalPlanScopes(run Run) bool {
+	if len(run.Scopes) != 1 {
+		return len(run.Scopes) > 1
+	}
+	if run.SavedJourneyID != "" {
+		return true
+	}
+	for _, scenario := range run.Scenarios {
+		if scenario.JourneyVersion > 0 && scenario.TaskID != run.Scopes[0].TaskID {
+			return true
+		}
+	}
+	return false
 }
 
 // ExplainRun records the observed evidence, without dispatching a model or worker.
@@ -213,20 +232,28 @@ func (s *Store) ExplainRun(ctx context.Context, project, task, id, prompt, runID
 			}
 			break
 		}
-		lines = append(lines, sc.Name+" — "+label+". Expected outcome · "+sc.ExpectedOutcome)
+		name := sc.Name
+		if sc.JourneyVersion > 0 {
+			name += fmt.Sprintf(" · version %d", sc.JourneyVersion)
+		}
+		lines = append(lines, name+" — "+label+". Expected outcome · "+sc.ExpectedOutcome)
 		for _, note := range notes {
 			lines = append(lines, fmt.Sprintf("UX note · Step %d · %s", note.Step, note.summary()))
 		}
 	}
-	for _, scope := range run.Scopes {
-		if scope.UnknownSelection {
-			lines = append(lines, "The original selection was not recorded.")
-		}
-		if len(scope.NeedsSetup) > 0 {
-			lines = append(lines, "Needed setup in the plan · "+strings.Join(scope.NeedsSetup, " · "))
-		}
-		if len(scope.Omitted) > 0 {
-			lines = append(lines, "Outside this run · "+strings.Join(scope.Omitted, " · "))
+	if run.HistoricalPlanScopes {
+		lines = append(lines, "The original plans are available in Results. Their setup and selection notes describe earlier approvals.")
+	} else {
+		for _, scope := range run.Scopes {
+			if scope.UnknownSelection {
+				lines = append(lines, "The original selection was not recorded.")
+			}
+			if len(scope.NeedsSetup) > 0 {
+				lines = append(lines, "Needed setup in the plan · "+strings.Join(scope.NeedsSetup, " · "))
+			}
+			if len(scope.Omitted) > 0 {
+				lines = append(lines, "Outside this run · "+strings.Join(scope.Omitted, " · "))
+			}
 		}
 	}
 	// Report the latest attempt's coverage separately from tracked issues.

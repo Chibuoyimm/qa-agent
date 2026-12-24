@@ -182,24 +182,25 @@ type Run struct {
 	// Derived at claim time, outside the immutable approved scenarios.
 	PriorityScreenSteps map[string][]int `json:"priority_screen_steps,omitempty"`
 
-	ScreenReviews  []ScreenReview   `json:"screen_reviews,omitempty"`
-	ScreenIssues   []ScreenIssue    `json:"screen_issues,omitempty"`
-	SavedJourneyID string           `json:"saved_journey_id,omitempty"`
-	Scopes         []PlanScope      `json:"plan_scopes,omitempty"`
-	Release        *RunDeployment   `json:"release,omitempty"`
-	TaskID         string           `json:"task_id,omitempty"`
-	SourceRunID    string           `json:"source_run_id,omitempty"`
-	ID             string           `json:"id"`
-	ProjectID      string           `json:"project_id"`
-	BaseURL        string           `json:"base_url"`
-	Mode           string           `json:"mode"`
-	Status         string           `json:"status"`
-	Gate           string           `json:"gate"`
-	Scenarios      []Scenario       `json:"scenarios"`
-	Results        []ScenarioResult `json:"results"`
-	CreatedAt      time.Time        `json:"created_at"`
-	StartedAt      *time.Time       `json:"started_at,omitempty"`
-	FinishedAt     *time.Time       `json:"finished_at,omitempty"`
+	ScreenReviews        []ScreenReview   `json:"screen_reviews,omitempty"`
+	ScreenIssues         []ScreenIssue    `json:"screen_issues,omitempty"`
+	SavedJourneyID       string           `json:"saved_journey_id,omitempty"`
+	Scopes               []PlanScope      `json:"plan_scopes,omitempty"`
+	HistoricalPlanScopes bool             `json:"historical_plan_scopes,omitempty"`
+	Release              *RunDeployment   `json:"release,omitempty"`
+	TaskID               string           `json:"task_id,omitempty"`
+	SourceRunID          string           `json:"source_run_id,omitempty"`
+	ID                   string           `json:"id"`
+	ProjectID            string           `json:"project_id"`
+	BaseURL              string           `json:"base_url"`
+	Mode                 string           `json:"mode"`
+	Status               string           `json:"status"`
+	Gate                 string           `json:"gate"`
+	Scenarios            []Scenario       `json:"scenarios"`
+	Results              []ScenarioResult `json:"results"`
+	CreatedAt            time.Time        `json:"created_at"`
+	StartedAt            *time.Time       `json:"started_at,omitempty"`
+	FinishedAt           *time.Time       `json:"finished_at,omitempty"`
 }
 
 type RunInput struct {

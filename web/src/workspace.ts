@@ -137,6 +137,10 @@ export function shortTitle(prompt: string) {
   return (end > prefix.length / 2 ? prefix.slice(0, end) : prefix).trimEnd() + '…'
 }
 export function runTitle(run: Run, tasks: TestingTask[], journeys: Journey[]) {
+  if (run.historical_plan_scopes && run.scenarios.length > 1) {
+    const ids = new Set(run.scenarios.map(s => s.journey_id))
+    if (!ids.has(undefined) && ids.size > 1) return 'Approved checks across ' + ids.size + ' journeys'
+  }
   const task = tasks.find(t => t.id === run.task_id)
   return journeys.find(j => j.id === task?.journey_id)?.name || task?.title || run.scenarios[0]?.name || 'App checks'
 }
@@ -150,7 +154,7 @@ export function compareRuns(original: Run, next: Run) {
   return ids.map(id => {
     const before = completionLabel(original, id)
     const after = completionLabel(next, id)
-    const changed = before === 'failed' && after === 'passed' ? 'Fixed' : before === 'failed' && after === 'failed' ? 'Still failing' : before === 'passed' && after === 'failed' ? 'New failure' : after === 'passed' ? 'Passing' : after === 'failed' ? 'Failing' : 'Unverified'
+    const changed = before === 'failed' && after === 'passed' ? 'Now passing' : before === 'failed' && after === 'failed' ? 'Still failing' : before === 'passed' && after === 'failed' ? 'New failure' : after === 'passed' ? 'Passing' : after === 'failed' ? 'Failing' : 'Unverified'
     return { id, name: next.scenarios.find(s => s.id === id)?.name || original.scenarios.find(s => s.id === id)!.name, before: before ?? 'Not completed', after: after ?? 'Not completed', changed }
   })
 }
@@ -215,6 +219,7 @@ export function requestsWholeApp(prompt: string) {
 }
 
 export function scopeLabel(run: Run) {
+  if (run.historical_plan_scopes) return ''
   const gaps = run.plan_scopes?.flatMap(scope => scope.needs_setup ?? []) ?? []
   const omitted = run.plan_scopes?.flatMap(scope => scope.omitted ?? []) ?? []
   const label = [

@@ -319,7 +319,7 @@ export async function verifyWorkspaceUI(page, api, templates, goodURL, badURL, w
   const nextID=new URLSearchParams(page.url().split('?')[1]).get('run');
   const next=await api(`/api/runs/${nextID}`);
   await page.getByText('What changed?',{exact:true}).waitFor();
-  await page.getByText('Fixed',{exact:true}).waitFor();
+  await page.getByText('Now passing',{exact:true}).waitFor();
   await page.locator('.report-check').filter({hasText:templates[0].name}).locator('summary').first().click();
   await page.getByText('Original finding',{exact:true}).waitFor();
   assert.equal(next.source_run_id,first.id);

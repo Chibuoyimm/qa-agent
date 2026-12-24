@@ -390,7 +390,7 @@ test('comparison distinguishes fixed, new failures, still failing and missing pr
  const {compareRuns}=await import('./workspace.ts')
  const before={id:'one',created_at:'1',scenarios:['a','b','c','d'].map(id=>scenario(id)),results:[{scenario_id:'a',status:'failed'},{scenario_id:'b',status:'passed'},{scenario_id:'c',status:'failed'},{scenario_id:'d',status:'failed'}]} as Run
  const after={...before,id:'two',source_run_id:'one',created_at:'2',results:[{scenario_id:'a',status:'passed'},{scenario_id:'b',status:'failed'},{scenario_id:'c',status:'failed'}]} as Run
- assert.deepEqual(compareRuns(before,after).map(r=>r.changed),['Fixed','New failure','Still failing','Unverified'])
+ assert.deepEqual(compareRuns(before,after).map(r=>r.changed),['Now passing','New failure','Still failing','Unverified'])
  const third={...after,id:'three',source_run_id:'two',created_at:'3'}
  assert.equal(groupRuns([third,after,before]).length,1)
  assert.equal(groupRuns([third,after,before])[0].length,3)
@@ -493,6 +493,14 @@ test('tracking one setup item preserves other gaps, exclusions and earlier repor
   assert.deepEqual(remaining.needs_setup, ['Cancel order'])
   assert.deepEqual(remaining.omitted, ['Delivery'])
   assert.equal(scopeLabel({plan_scopes:[plan]} as Run), '2 journeys needed setup · 1 check left out · Cancel order')
+})
+
+test('separately approved journeys keep original plan gaps out of current results', async () => {
+  const {scopeLabel, runTitle} = await import('./workspace.ts')
+  const run = { historical_plan_scopes:true, plan_scopes:[{needs_setup:['Sign in'],omitted:['Withdraw']}],
+    scenarios:[{journey_id:'a',name:'Sign in'}, {journey_id:'b',name:'Withdraw'}] } as Run
+  assert.equal(scopeLabel(run), '')
+  assert.equal(runTitle(run, [], []), 'Approved checks across 2 journeys')
 })
 
 test('individual reviews and the full scan share items without hiding other scans or hand-written plans', async () => {

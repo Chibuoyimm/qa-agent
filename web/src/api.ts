@@ -138,6 +138,7 @@ export type Run = {
   screen_issues?: ScreenIssue[]
   saved_journey_id?: string
   plan_scopes?: PlanScope[]
+  historical_plan_scopes?: boolean
   release?: Pick<Release, "id" | "deployment_key" | "repositories">
   task_id?: string
   source_run_id?: string

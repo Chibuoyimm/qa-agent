@@ -4,7 +4,7 @@ import ScreenReviewPanel from './ScreenReviewPanel'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Lightbulb, RefreshCw, Square, Image, Video } from 'lucide-react'
 import { api, formatDate, isActive, newRequestID, type Artifact, type FindingReview, type Project, type Run, type Scenario, type ScenarioResult } from './api'
-import { errorText, runCounts, compareRuns, completionLabel, checkCount, stepLabel } from './workspace'
+import { errorText, runCounts, compareRuns, completionLabel, checkCount, stepLabel, scopeLabel } from './workspace'
 import { uxCopy, uxCount, uxLabel } from './uxNotes'
 
 function Evidence({ token, run, scenario, artifact, index }: { token: string; run: Run; scenario: Scenario; artifact: Artifact; index: number }) {
@@ -110,6 +110,22 @@ function FailureSummary({scenario,result,run,token}:{scenario:Scenario;result:Sc
   </>
 }
 
+function RecheckChanges({ original, run }: {original: Run; run: Run}) {
+  const rows = compareRuns(original, run)
+  const unchanged = rows.filter(row => row.before === 'passed' && row.after === 'passed')
+  const collapse = unchanged.length > 4
+  const visible = collapse ? rows.filter(row => row.before !== 'passed' || row.after !== 'passed') : rows
+  const item = (row: typeof rows[number]) => <article key={row.id}>
+    <strong>{row.name}</strong>
+    <span>{row.before} → {row.after}</span>
+    <span className={'pill pill-' + (row.after === 'passed' ? 'passed' : row.after === 'failed' ? 'failed' : 'neutral')}>{row.changed}</span>
+  </article>
+  return <div className="comparison-list">
+    {visible.map(item)}
+    {collapse && <details><summary>{checkCount(unchanged.length)} passed both times</summary>{unchanged.map(item)}</details>}
+  </div>
+}
+
 export default function RunReport({ token, project, id, onBack, onOpenRun, onInvestigate, onChanged, snapshotHref, title }: { token: string; project: Project; id: string; onBack: () => void; onOpenRun: (id: string) => void; onInvestigate: (run: Run) => void; onChanged: () => void; title?: string; snapshotHref: (id: string) => string }) {
   const [run, setRun] = useState<Run | null>(null)
   const [original, setOriginal] = useState<Run | null>(null)
@@ -191,14 +207,19 @@ export default function RunReport({ token, project, id, onBack, onOpenRun, onInv
   const issueScenario = run?.scenarios.find(s => s.id === issue?.scenario_id)
   const issueReview = reviews.find(review => review.scenario_id === issue?.scenario_id)
   const counts = run ? runCounts(run) : null
-  const partial = run?.plan_scopes?.some(p => p.needs_setup.length || p.omitted?.length || p.unknown_selection)
+  const partial = run && scopeLabel(run)
+  const statusLine = run?.historical_plan_scopes && counts && run.scenarios.length > 1
+    ? [checkCount(run.scenarios.length), counts.passed + ' passed', counts.failed && counts.failed + ' failed',
+        counts.blocked + counts.error && (counts.blocked + counts.error) + ' unverified',
+        counts.incomplete && counts.incomplete + ' unfinished'].filter(Boolean).join(' · ')
+    : run && checkCount(run.scenarios.length) + ' · ' + run.status
   const reportTitle = run?.scenarios.length===1 ? run.scenarios[0].name : title || 'App checks'
   const visualReview = run && <ScreenReviewPanel key={run.id} token={token} run={run} project={project} onRecheck={showRecheckDialog} onRecorded={() => setRevision(value => value + 1)} />
   return <div className="flow-page run-report"><button className="link-button back-link" onClick={onBack}><ArrowLeft size={15} />All results</button>{error && <div className="error-banner" role="alert">{error}<button className="link-button" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}{!run && !error && <p>Loading results…</p>}{run && counts && <><div className="page-heading"><div><div className="eyebrow">{run.source_run_id ? 'RECHECK RESULTS' : 'TEST RESULTS'}{partial && ' · SELECTED CHECKS'}</div>
       <h1 tabIndex={-1} ref={reportHeading}>{partial && run.scenarios.length>1 ? 'Partial coverage' : reportTitle}</h1>
-      {partial && run.scenarios.length>1 && <p>{run.scenarios.slice(0,3).map(sc=>sc.name).join(' · ')}{run.scenarios.length>3 && ' …'}</p>}<h2 className="run-status-title">{checkCount(run.scenarios.length)} · {run.status}</h2><p>{run.base_url} · {formatDate(run.created_at)}</p><p className="release-decision"><strong>{run.mode === 'blocking' ? 'Blocking check' : 'Advisory check'}</strong> · {run.mode==='advisory' ? 'Report only' : run.gate === 'fail' ? 'Release blocked' : run.gate === 'warn' ? 'Release warning' : run.gate === 'pass' ? 'Gate passed' : 'Decision pending'}</p></div><span className={`pill pill-${run.status}`}>{run.status}</span></div><RunScope run={run}/>
+      {partial && run.scenarios.length>1 && <p>{run.scenarios.slice(0,3).map(sc=>sc.name).join(' · ')}{run.scenarios.length>3 && ' …'}</p>}<h2 className="run-status-title">{statusLine}</h2><p>{run.base_url} · {formatDate(run.created_at)}</p><p className="release-decision"><strong>{run.mode === 'blocking' ? 'Blocking check' : 'Advisory check'}</strong> · {run.mode==='advisory' ? 'Report only' : run.gate === 'fail' ? 'Release blocked' : run.gate === 'warn' ? 'Release warning' : run.gate === 'pass' ? 'Gate passed' : 'Decision pending'}</p></div><span className={`pill pill-${run.status}`}>{run.status}</span></div><RunScope run={run}/>
     {!issue && <><UXNotes run={run} token={token}/>{visualReview}</>}
-    {run.source_run_id && <section className="flow-card run-comparison"><h2>What changed?</h2>{comparisonError && <p role="alert">{comparisonError}</p>}{!original && !comparisonError && <p>Loading the original run…</p>}{original && <><div className="comparison-targets"><p><strong>Before</strong><br />{original.base_url}<br />{formatDate(original.created_at)}</p><p><strong>This recheck</strong><br />{run.base_url}<br />{formatDate(run.created_at)}</p></div><p>The original approved expectations and steps are unchanged.</p><div className="comparison-list">{compareRuns(original,run).map(row=><article key={row.id}><strong>{row.name}</strong><span>{row.before} → {row.after}</span><span className={`pill pill-${row.changed==='Fixed'?'passed':row.after==='failed'?'failed':'neutral'}`}>{row.changed}</span></article>)}</div></>}</section>}
+    {run.source_run_id && <section className="flow-card run-comparison"><h2>What changed?</h2>{comparisonError && <p role="alert">{comparisonError}</p>}{!original && !comparisonError && <p>Loading the original run…</p>}{original && <><div className="comparison-targets"><p><strong>Before</strong><br />{original.base_url}<br />{formatDate(original.created_at)}</p><p><strong>This recheck</strong><br />{run.base_url}<br />{formatDate(run.created_at)}</p></div><p>The original approved expectations and steps are unchanged.</p><RecheckChanges original={original} run={run}/></>}</section>}
     {issue && issueScenario && <section className="flow-card primary-finding" data-status={run.status === 'cancelled' ? 'cancelled' : issue.status}>
       <FailureSummary scenario={issueScenario} result={issue} run={run} token={token}/>
       {!isActive(run.status) && run.status !== 'cancelled' && <details className="review-disclosure"><summary>Review this finding</summary><Finding key={issue.scenario_id + (issueReview?.updated_at || '')} token={token} run={run} result={issue} initial={issueReview}/></details>}

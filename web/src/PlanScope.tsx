@@ -61,18 +61,18 @@ export function PlanGaps({ scope, project, coverage = false }: { scope: PlanScop
 export default function RunScope({ run, compact = false }: { run: Run; compact?: boolean }) {
   const scopes = run.plan_scopes ?? []
   if (!scopes.length)
-    return run.task_id && !compact ? (
+    return run.task_id && !compact && !run.scenarios.some(c => c.journey_version) ? (
       <p className="muted">Original plan scope unavailable. Only the checks listed here are recorded for this run.</p>
     ) : null
   if (compact) {
     const caption = scopeLabel(run)
     return caption ? <p className="scope-caption">{caption}</p> : null
   }
-  return (
+  const plans = (
     <>
       {scopes.map((scope) => (
         <div key={scope.turn_id} className="scope-record">
-          <PlanGaps scope={scope} project={run.project_id} />
+          <PlanGaps scope={scope} project={run.project_id} coverage={run.historical_plan_scopes}/>
           <details>
             <summary>Plan and sources · {scope.title}</summary>
             <p>Browser target · {run.base_url}</p>
@@ -91,4 +91,10 @@ export default function RunScope({ run, compact = false }: { run: Run; compact?:
       ))}
     </>
   )
+  if (!run.historical_plan_scopes) return plans
+  return <details className="flow-card">
+    <summary>{scopes.length === 1 ? 'Original plan and sources' : scopes.length + ' original plans and sources'}</summary>
+    <p>These notes describe each plan when it was approved. Other plans and later edits may cover items listed here.</p>
+    {plans}
+  </details>
 }
