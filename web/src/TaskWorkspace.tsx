@@ -1,5 +1,7 @@
 import { savedPlanItem, scopeLabel } from './workspace'
 import RunScope from './PlanScope'
+import { JourneyEditReply, VersionHistory } from './JourneyEdits'
+import type { JourneyEdit, EditFollowUp } from './api'
 import { useEffect, useRef, useState } from 'react'
 import { GlassKnot } from './Scenery'
 import RequestHistory from './RequestHistory'
@@ -11,7 +13,7 @@ import PlanningRecovery from './PlanningRecovery'
 import PlanEvidence from './PlanEvidence'
 import AiProposals from './AiProposals'
 import ReviewPlan, { type PlanRunSettings } from './ReviewPlan'
-import { api, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
+import { api, type EditRequest, type AiProposalResponse, type Step, type SaveJourneyResult, type JourneyChoice, type SourceSurvey, type ProjectSource, formatDate, isActive, newRequestID, type ChatPage, type ChatTurn, type Discovery, type Journey, type Project, type Run, type Scenario, type TestingTask } from './api'
 import { noProjectRepositories, errorText, runCounts, checkCount, shortTitle, stepLabel } from './workspace'
 import { uxSummary } from './uxNotes'
 import { reviewCaptures, reviewSummary } from './screenReview'
@@ -62,7 +64,7 @@ export function RunCard({ token, id, onOpen }: { token: string; id: string; onOp
   return <section className="flow-card run-summary"><div className="flow-row"><strong>{run ? `${checkCount(run.scenarios.length)} selected` : 'Loading run…'}</strong><span className={`pill pill-${run?.status ?? 'queued'}`}>{run?.status ?? 'loading'}</span></div>{counts && <p>{counts.passed} passed · {counts.failed} failed · {counts.blocked + counts.error} unverified · {counts.incomplete} unfinished</p>}{run && <><RunScope run={run} compact/>{notes && <p className="ux-caption">{notes}</p>}<p className="muted">{run.base_url}</p><JourneyProgress run={run}/></>}{error && <p role="alert">{error}</p>}<button className="link-button" onClick={() => onOpen(id)}>Open results and evidence <ArrowRight size={15} /></button></section>
 }
 
-export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, focusPlan, token, project, taskId, draftKey, journeys, scenarios, onTask, onChanged, onOpenRun, initialRunContext, attachedRun, onContextUsed, configRevision, initialJourney = '', defaultSetup = '', signIns = [], accessVerified, sourceToReview, onFindSource, onAIReady, onSettings, onAISettings }: { runs: Run[]; start: RequestMode; onStart: (mode: RequestMode) => void; onRepos: () => void; visible:boolean; focusPlan:string; token: string; project: Project; taskId: string; draftKey: string; journeys: Journey[]; scenarios: Scenario[]; onTask: (id: string, keepAttachment?: boolean) => void; onChanged: () => void; onOpenRun: (id: string) => void; initialRunContext: string; attachedRun: Run | null; accessVerified: boolean; sourceToReview: string; onFindSource: (prompt:string, connect?:boolean) => void; onContextUsed: () => void; configRevision: number; initialJourney?: string; defaultSetup?: string; signIns?: Scenario[]; onAIReady: (ready: 'ready' | 'per_request' | 'unavailable') => void; onSettings: () => void; onAISettings: () => void }) {
+export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, focusPlan, token, project, taskId, draftKey, journeys, scenarios, onTask, onChanged, onOpenRun, initialRunContext, attachedRun, onContextUsed, configRevision, initialJourney = '', initialEdit = '', onCancelEdit, defaultSetup = '', signIns = [], accessVerified, sourceToReview, onFindSource, onAIReady, onSettings, onAISettings }: { runs: Run[]; start: RequestMode; onStart: (mode: RequestMode) => void; onRepos: () => void; visible:boolean; focusPlan:string; token: string; project: Project; taskId: string; draftKey: string; journeys: Journey[]; scenarios: Scenario[]; onTask: (id: string, keepAttachment?: boolean) => void; onChanged: () => void; onOpenRun: (id: string) => void; initialRunContext: string; attachedRun: Run | null; accessVerified: boolean; sourceToReview: string; onFindSource: (prompt:string, connect?:boolean) => void; onContextUsed: () => void; configRevision: number; initialJourney?: string; initialEdit?: string; onCancelEdit: () => void; defaultSetup?: string; signIns?: Scenario[]; onAIReady: (ready: 'ready' | 'per_request' | 'unavailable') => void; onSettings: () => void; onAISettings: () => void }) {
   const [tasks, setTasks] = useState<TestingTask[]>([])
   const [task, setTask] = useState<TestingTask | null>(null)
   const [turns, setTurns] = useState<ChatTurn[]>([])
@@ -90,6 +92,21 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const answeredTurn = useRef('')
   const selectedJourney = journeys.find(j => j.id === initialJourney)
   const selectedJourneyName = selectedJourney?.name
+  const [editContext, setEditContext] = useState<{scope: string; request: EditRequest; name: string} | null>(null)
+  const editing = editContext?.scope === draftKey ? editContext :
+    !taskId && initialEdit && initialJourney ? {
+      name: selectedJourneyName ?? 'Saved journey',
+      request: {journey_id: initialJourney, parent: initialEdit === 'new' ? undefined : initialEdit}
+    } : null
+  function editJourney(request: EditRequest, name: string, prompt = '') {
+    setPreparing(null)
+    setEditContext({scope:draftKey, request, name})
+    setPrefill({text:prompt, id:Date.now()})
+    showReply('chat')
+  }
+  useEffect(() => {
+    if (initialEdit && !taskId && visible) setFocusReply('chat')
+  }, [initialEdit, taskId, visible, initialJourney])
   useEffect(() => { setJourney(initialJourney);setJourneyName('');setPrefill(undefined);setChatForTurn('');setFocusReply(null) }, [initialJourney, taskId])
   const [journeyName, setJourneyName] = useState('')
   const [explore, setExplore] = useState(true)
@@ -165,9 +182,11 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
     let id = ''
     try {
       const input = JSON.parse(String(options.body)) as Record<string, unknown>
-      id = await ensureTask(prompt, options.signal ?? undefined, Boolean(input.whole_app || input.explain_run))
-      if (activeFlow && !input.explain_run && !(input.resolve_and_run as {reference?:string} | undefined)?.reference) input.saved_flow_id = activeFlow.id
-      if (explore && !input.explain_run && !input.resolve_and_run && !input.whole_app && !input.fixture_id && !input.discovery_id) {
+      id = await ensureTask(prompt, options.signal ?? undefined, Boolean(input.edit_journey || input.whole_app || input.explain_run))
+      if (input.edit_journey && !taskId) setEditContext({scope:'qa-task-draft:' + project.id + ':' + id,
+        request:input.edit_journey as EditRequest, name:editing?.name ?? 'Saved journey'})
+      if (activeFlow && !input.edit_journey && !input.explain_run && !(input.resolve_and_run as {reference?:string} | undefined)?.reference) input.saved_flow_id = activeFlow.id
+      if (explore && !input.edit_journey && !input.explain_run && !input.resolve_and_run && !input.whole_app && !input.fixture_id && !input.discovery_id) {
         setProgress('Exploring up to 3 pages to find paths and controls…')
         let discovery = await api<Discovery>(token, `${root}/tasks/${id}/discovery`, { method: 'POST', signal: options.signal, body: JSON.stringify({ start_path: '/', max_pages: 3, ...(setup ? { setup_scenario_id: setup } : {}) }) })
         if (discovery.status === 'error' || discovery.status === 'cancelled') discovery = await api<Discovery>(token, `${root}/tasks/${id}/discovery`, { method: 'POST', signal: options.signal, body: JSON.stringify({ start_path: '/', max_pages: 3, refresh: true, ...(setup ? { setup_scenario_id: setup } : {}) }) })
@@ -213,12 +232,15 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
         setScan({sources,current:sources.length})
         input.survey_batch = batch
       }
-      setProgress(input.explain_run ? 'Reading the recorded result…' : input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Checking repositories, app access and previous tests…')
+      setProgress(input.edit_journey ? 'Reading the journey, setup and previous tests to draft changes…' : input.explain_run ? 'Reading the recorded result…' : input.resolve_and_run ? 'Reading connected repositories and matching setup to this journey…' : input.whole_app ? 'Combining repository journeys into one plan…' : 'Checking repositories, app access and previous tests…')
       const retryKey = JSON.stringify([id, input, initialRunContext])
       const requestID = input.resolve_and_run && journeyRetry.current?.key === retryKey ? journeyRetry.current.id : newRequestID()
       if (input.resolve_and_run) journeyRetry.current = {key:retryKey, id:requestID}
       const response = await api<ChatTurn>(token, `${root}/tasks/${id}/chat`, { ...options, body: JSON.stringify({ ...input, request_id: requestID, ...(initialRunContext && !input.resolve_and_run ? { run_context_id: initialRunContext } : {}) }) })
-      if (input.explain_run) setJourneyReply(response.id)
+      if (response.proposal?.edit) {
+        setEditContext(null)
+        setJourneyReply(response.id)
+      } else if (input.explain_run) setJourneyReply(response.id)
       else if (canAnswer && currentTask.current === id) answeredTurn.current = response.id
       if (input.resolve_and_run) { journeyRetry.current = null; onChanged() }
       if (activeFlow && (response.proposal?.scenarios.length || response.proposal?.resolution)) setPreparing(null)
@@ -299,10 +321,20 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
     } catch (err) { setError(errorText(err)) }
   }
   const latest = turns[turns.length-1]
+  const [lastEdit, setLastEdit] = useState<JourneyEdit>()
+  const openDraft = lastEdit?.state === 'draft' && !lastEdit.stale && latest?.proposal?.edit?.draft_id === lastEdit.id ? lastEdit : undefined
+  const editReply = latest?.proposal?.edit
+  let followUpEdit: EditFollowUp | undefined
+  if (openDraft) {
+    followUpEdit = {request:{journey_id:openDraft.journey_id, parent:openDraft.id}, name:openDraft.document.name, turn:openDraft.id}
+  } else if (editReply?.journey_id && !editReply.draft_id && editReply.tools?.includes('ask_user')) {
+    followUpEdit = {request:{journey_id:editReply.journey_id, parent:editReply.parent, reply_to:latest.id},
+      name:editReply.name ?? 'this journey', turn:latest.id, question:true}
+  }
   const questionCount = latest?.proposal?.questions.length ?? 0
   const canAnswer = Boolean(questionCount && latest?.status === 'completed' && !latest.run_id &&
     !latest.proposal?.resolution && !latest.proposal?.saved_flow_id && !activeFlow && !initialRunContext)
-  const inlineAnswers = canAnswer && chatForTurn !== latest.id
+  const inlineAnswers = !editing && canAnswer && chatForTurn !== latest.id
   function showReply(mode: 'chat' | 'answers') {
     setChatForTurn(mode === 'chat' ? latest?.id ?? '' : '')
     setFocusReply(mode)
@@ -341,10 +373,12 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
   const pendingSetup = setupItems.filter(({saved}) => !saved || saved.saved_state === 'setup').map(({item}) => item)
   const readyForReview = setupItems.flatMap(({saved}) => saved?.saved_state === 'review' ? [saved] : [])
   const currentDecision = latest?.proposal?.questions.length || latest?.proposal?.setup_actions?.length || latest?.status==='error' || latest?.status==='pending' ? latest :
-    [...turns].reverse().find(t=>t.run_id || t.proposal?.scenarios.length || t.proposal?.whole_app || t.journey_setup)
+    [...turns].reverse().find(t=>t.run_id || t.proposal?.edit || t.proposal?.scenarios.length || t.proposal?.whole_app || t.journey_setup)
   const selection = currentDecision?.proposal?.scenarios.length ?? 0
   const reviewChecks = selection > 0 && !currentDecision?.proposal?.questions.length
   const decisionLabel = currentDecision?.status==='pending' ? 'Preparing your plan' : currentDecision?.status==='error' ? 'Planning needs attention'
+    : currentDecision?.proposal?.edit ? currentDecision.proposal.edit.choices?.length ? 'Choose a journey' :
+      currentDecision.proposal.edit.draft_id ? 'Journey changes' : 'More details needed'
     : currentDecision?.proposal?.questions.length ? questionCount === 1 ? 'Waiting for your answer' : 'Waiting for your answers'
     : currentDecision?.proposal?.setup_actions?.length ? selection ? checkCount(selection) + ' ready · Some setup needed' : 'Setup required'
     : currentDecision?.journey_setup ? 'Setup required' : currentDecision?.run_id ? latestRun ?
@@ -514,7 +548,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
           <h1 ref={workspaceHeading} tabIndex={-1}>
             {home
               ? 'Plan a test'
-              : journeys.find((item) => item.id === task?.journey_id)?.name ||
+              : latest?.proposal?.edit?.name ||
+                journeys.find((item) => item.id === task?.journey_id)?.name ||
                 task?.title ||
                 selectedJourneyName ||
                 (initialRunContext ? 'Discuss this result' : 'Test request')}
@@ -568,7 +603,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
           </div>
         )}
         {loading && <p role="status">Loading saved conversation…</p>}
-        {currentDecision && (
+        {currentDecision && !currentDecision.proposal?.edit && (
           <section ref={summary} tabIndex={-1} className="request-summary" aria-label="Current request">
             <div className="flow-row">
               <div>
@@ -636,11 +671,12 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
               )}
           </section>
         )}
-        {!taskId && selectedJourney?.saved_plan && (
+        {!taskId && selectedJourney && !editing && (selectedJourney.saved_plan || approvedChecks.some(c => c.journey_id === selectedJourney.id)) && (
           <section className="request-summary">
             <div className="eyebrow">SAVED JOURNEY</div>
             <h2>{selectedJourney.name}</h2>
-            <p>{selectedJourney.saved_plan.expected_outcome}</p>
+            {selectedJourney.version ? <p>Version {selectedJourney.version} · {checkCount(approvedChecks.filter(c => c.journey_id === selectedJourney.id).length)}</p>
+              : selectedJourney.saved_plan && <p>{selectedJourney.saved_plan.expected_outcome}</p>}
             <div className="journey-actions">
               {selectedJourney.saved_state === 'setup' ? (
                 <button
@@ -667,22 +703,24 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     }).catch((err) => setError(errorText(err)))
                   }
                 >
-                  {selectedJourney.saved_state === 'approved' ? 'Run saved checks' : 'Review checks'}
+                  {selectedJourney.saved_state === 'approved' || !selectedJourney.saved_plan ? 'Run saved checks' : 'Review checks'}
                 </button>
               )}
-              <a
+              {selectedJourney.saved_plan && <a
                 className="link-button"
                 href={`#/test?project=${project.id}&task=${selectedJourney.saved_plan.task_id}&plan=${selectedJourney.saved_plan.turn_id}`}
               >
                 Original plan
-              </a>
-              <button
+              </a>}
+              {selectedJourney.saved_state === 'setup' ? <button
                 className="link-button"
                 disabled={busy}
                 onClick={() => prepareFlow(selectedJourney.id, 'Revise the ' + selectedJourney.name + ' journey. ')}
               >
                 Revise plan
-              </button>
+              </button> : <button className="link-button" disabled={busy} onClick={() => editJourney({journey_id:selectedJourney.id}, selectedJourney.name)}>Edit journey</button>}
+              <VersionHistory token={token} projectId={project.id} journeyId={selectedJourney.id} pending={selectedJourney.pending_edits}
+                onEdit={editJourney} onChanged={onChanged} onOpenRun={onOpenRun}/>
             </div>
           </section>
         )}
@@ -696,7 +734,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
             const previous = Boolean(
               latestDraft && turn.sequence < latestDraft.sequence &&
               (turn.proposal?.questions.length || turn.proposal?.setup_actions?.length || turn.prompt === latestDraft.prompt) &&
-              !turn.proposal?.whole_app && !turn.proposal?.resolution && !turn.proposal?.saved_flow_id &&
+              !turn.proposal?.edit && !turn.proposal?.whole_app && !turn.proposal?.resolution && !turn.proposal?.saved_flow_id &&
               !turn.run_id && !task?.approvals.some(approval => approval.turn_id === turn.id)
             )
             const Reply = previous ? 'details' : 'div'
@@ -740,7 +778,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                     turn.proposal.scenarios.length ? 'View earlier plan and questions' : 'View earlier questions'
                   }</summary>}
                   <div className="chat-agent-label">
-                    {turn.proposal?.scenarios.length && !turn.run_id ? (
+                    {turn.proposal?.edit ? <><History size={17}/><strong>Journey edit</strong></> : turn.proposal?.scenarios.length && !turn.run_id ? (
                       <>
                         <ClipboardList aria-hidden="true" size={17} />
                         <strong>Test plan</strong>
@@ -764,7 +802,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                       onSettings={onAISettings}
                     />
                   ) : (
-                    !firstPlan && !(inlineAnswers && turn === latest) && <p>{turn.reply || (turn.status === 'pending' ? 'Preparing your test plan…' : '')}</p>
+                    !turn.proposal?.edit?.draft_id && !firstPlan && !(inlineAnswers && turn === latest) && <p>{turn.reply || (turn.status === 'pending' ? 'Working on your request…' : '')}</p>
                   )}
                   {turn.journey_setup && (
                     <section aria-label="Required setup">
@@ -793,12 +831,15 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                       </button>
                     </section>
                   )}
-                  {turn.saved_journey_id && (
+                  {turn.saved_journey_id && !turn.proposal?.edit && (
                     <a className="link-button" href={`#/coverage?project=${project.id}&journey=${turn.saved_journey_id}`}>
                       View saved journey in Coverage
                     </a>
                   )}
-                  {turn.proposal && (
+                  {turn.proposal?.edit && <JourneyEditReply token={token} projectId={project.id} turnId={turn.id} revision={revision}
+                    proposal={turn.proposal} receipt={turn.proposal.edit} prompt={turn.prompt} onChanged={() => { if (taskId) void refresh(taskId).catch(err => setError(errorText(err))) }}
+                    onDraftState={turn === latest ? setLastEdit : undefined} onOpenRun={onOpenRun} onEdit={editJourney}/>}
+                  {turn.proposal && !turn.proposal.edit && (
                     <>
                       {turn.proposal.resolution && <SetupSources resolution={turn.proposal.resolution} />}
                       <WholeAppReview proposal={turn.proposal} turnId={turn.id} />
@@ -999,6 +1040,15 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
             </button>
           </div>
         )}
+        {editing && !busy && <div className="je-attached">
+          <div><small>{editing.request.parent ? 'Requesting changes to a draft' : 'Editing a saved journey'}</small>
+            <strong>{editing.name}</strong></div>
+          <button className="link-button" onClick={() => {
+            setEditContext(null)
+            setPrefill(undefined)
+            if (initialEdit) onCancelEdit()
+          }}>Cancel edit</button>
+        </div>}
         <div ref={composer} className={home ? 'test-builder' : 'continue-request'}>
           {home && (
             <RequestModes
@@ -1052,6 +1102,8 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                 options,
                 customOptions: Boolean(journey || journeyName || setup !== defaultSetup || !explore || mode !== 'advisory'),
                 prefill,
+                editJourney: editing?.request,
+                followUpEdit,
                 setupQuestion,
                 reviewOnly: activeFlow?.reviewOnly,
                 currentRun: initialRunContext ? attachedRun : latestRun,
@@ -1061,7 +1113,7 @@ export default function TaskWorkspace({ runs, start, onStart, onRepos, visible, 
                 draftKey,
                 runContextId: initialRunContext,
                 sourceToReview,
-                initialPrompt:
+                initialPrompt: editing ? undefined :
                   home && start === 'whole'
                     ? 'Test the whole app end to end'
                     : !taskId && selectedJourneyName

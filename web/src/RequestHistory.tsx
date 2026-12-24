@@ -20,6 +20,14 @@ function requestState(task: TestingTask, runs: Run[]) {
   switch (task.latest_action) {
     case 'draft':
       return { label: 'Draft', Icon: FilePenLine }
+    case 'edit':
+      return { label: 'Review changes', Icon: FilePenLine, tone: 'waiting' }
+    case 'saved':
+      return { label: 'Version saved', Icon: CircleCheck }
+    case 'revised':
+      return { label: 'Draft revised', Icon: FilePenLine }
+    case 'discarded':
+      return { label: 'Discarded', Icon: CircleSlash }
     case 'planning':
       return { label: 'Preparing plan', Icon: LoaderCircle }
     case 'retry':

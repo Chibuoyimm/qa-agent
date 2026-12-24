@@ -1,11 +1,37 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { shortTitle, requestsWholeApp, coverageGroups, coverageSummary, groupRuns, runJourneyID, runCounts, requiresPlanRevision, scenarioInput, journeyStages, planAnswerPrompt, stepLabel, assertionKey } from './workspace.ts'
-import { runJourneyReference, saveJourneyReference, validateScenario } from './api.ts'
+import { editJourneyRequest, continuesJourneyEdit, runJourneyReference, saveJourneyReference, validateScenario } from './api.ts'
 import type { CoverageData, JourneyDiscovery, Run, Scenario, ScreenIssue, SourceSurvey, Step } from './api.ts'
 import { discoveryItems, isTracked, preparationActivity, preparationTitle } from './journeyDiscovery.ts'
 import { uxCopy, uxLabel, uxCount, uxSummary } from './uxNotes.ts'
 import { initialSelection, issueGroups, lastSuccessfulReview, orderedFindings, recheckCoverage, reviewCaptures, reviewedImages, reviewSummary, reviewConnections, sourceLabel } from './screenReview.ts'
+
+test('explicit edits draft changes while independent run, copy and plan messages keep their own actions', () => {
+  assert.deepEqual(editJourneyRequest('Edit the offer acceptance journey to test a notification.'), {reference:'offer acceptance'})
+  assert.deepEqual(editJourneyRequest('Could you please update our saved “Checkout” flow and run it?'), {reference:'Checkout'})
+  assert.deepEqual(editJourneyRequest('Remove the withdrawal step from the cancellation journey'), {})
+  assert.deepEqual(editJourneyRequest('Change the expected error message for an invalid password.'), {})
+  assert.deepEqual(editJourneyRequest('In the checkout journey, also verify the success receipt.'), {reference:'checkout'})
+  assert.deepEqual(editJourneyRequest('I’d like to edit the signup flow'), {reference:'signup'})
+  for (const message of ['Add a new journey for checkout', 'Run the payment journey', 'Save this journey', 'Add payment as a new journey', 'Can we test sign in?', 'Revise the check “Sign in”. The required outcome is now happy.', 'How do I edit this journey?']) {
+    assert.equal(editJourneyRequest(message), undefined)
+  }
+})
+
+test('open drafts and clarification replies keep scope without hijacking unrelated commands', () => {
+  assert(continuesJourneyEdit('Also check for a receipt.'))
+  assert(continuesJourneyEdit('Can we also check for a receipt?'))
+  assert(continuesJourneyEdit('Change the expected error message to “An account is required.”'))
+  assert(!continuesJourneyEdit('Change the expected error message for an invalid password.'))
+  assert(!continuesJourneyEdit('Could you edit the checkout journey?'))
+  assert(continuesJourneyEdit('Instead use the current account.'))
+  assert(continuesJourneyEdit('The new message is “This offer expired”.', true))
+  assert(!continuesJourneyEdit('The new message is “This offer expired”.'))
+  for (const message of ['Run the checkout journey', 'Save the refund journey', 'Edit the checkout journey', 'Test sign in', 'Run all approved checks', 'Why did it fail?']) {
+    assert(!continuesJourneyEdit(message, true), message)
+  }
+})
 
 test('preparation explains long requests and stops reporting elapsed time while paused', () => {
   const current = {status:'working' as const, activity:'Reviewing steps', total:3, finished:1, ready:1, partial:0}

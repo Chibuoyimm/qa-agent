@@ -33,6 +33,7 @@ export type Project = {
 }
 
 export type Scenario = ScenarioInput & {
+  journey_version?: number
   journey_id?: string
   task_id?: string
   id: string
@@ -362,6 +363,7 @@ export type SetupJourney = {
   source_refs: string[]
 }
 export type AiProposalResponse = {
+  edit?: EditReceipt
   evidence?: {
     sources: SetupSource[] | null
     checks: {name: string; status?: string}[] | null
@@ -732,9 +734,93 @@ export function saveJourneyReference(prompt: string): string | null {
     .replace(/\s+(?:journey|flow|workflow|check)(?:\s+separately)?$/i, '')
     .replace(/^(?:the|this|that|my)\b\s*/i, '').replace(/^["“']|["”']$/g, '').trim()
 }
-export type Journey = { saved_state?: "setup" | "approved" | "review"; saved_plan?: JourneyPlan; id: string; project_id: string; name: string; created_at: string }
+export type Journey = { version?: number; pending_edits?: number; saved_state?: "setup" | "approved" | "review"; saved_plan?: JourneyPlan; id: string; project_id: string; name: string; created_at: string }
+export type EditRequest = {journey_id?: string; parent?: string; reference?: string; reply_to?: string}
+export type EditReceipt = {
+  journey_id?: string
+  name?: string
+  draft_id?: string
+  parent?: string
+  choices?: {item: string; name: string}[]
+  tools: string[]
+}
+export type JourneyCheck = ScenarioInput & {key: string; id?: string}
+type VersionSummary = {number: number; summary: string; created_at: string; restored_from?: number}
+export type JourneyVersion = VersionSummary & {checks: JourneyCheck[]}
+export type JourneyHistory = {
+  journey_id: string
+  name: string
+  target: string
+  base: string
+  current: JourneyVersion
+  versions: VersionSummary[]
+  drafts: {id: string; summary: string; created_at: string}[]
+}
+export type JourneyChanges = {
+  checks: {
+    key: string
+    change: 'added' | 'removed' | 'modified'
+    steps: {from?: number; to?: number; before?: Step; after?: Step; from_actor?: string; to_actor?: string}[]
+  }[]
+  unchanged: number
+  changed_assertions: number
+  removed_assertions: number
+}
+export type JourneyEdit = {
+  id: string
+  journey_id: string
+  task_id?: string
+  target: string
+  state: 'draft' | 'revised' | 'discarded' | 'approved'
+  revised_by?: string
+  stale?: boolean
+  version?: number
+  run_id?: string
+  created_at: string
+  document: {
+    name: string
+    summary: string
+    base: string
+    before: JourneyVersion
+    checks: JourneyCheck[]
+    restored_from?: number
+    parent?: string
+  }
+  changes: JourneyChanges
+}
+
+// A named edit is a draft request, even when it mentions running the result.
+// With no clear name, let the assistant find candidates in this project.
+export function editJourneyRequest(prompt: string): EditRequest | undefined {
+  const text = prompt.trim().replace(/\s+/g, ' ').replace(/^(?:(?:could|can|would) (?:you|we)|i(?: want|['’]d like) to) /i, '')
+  if (/\bas (?:a |an )?(?:new )?(?:journey|flow)\b/i.test(text) || /^(?:please )?add (?:a |another |new )+(?:journey|flow)\b/i.test(text)) return
+  const scoped = text.match(/^(?:for|in|on|within) (?:(?:the|my|our|saved) )*(.{1,180}?) (?:journey|flow)[,.:]? (?:please )?(?:also )?(?:edit|update|modify|revise|change|replace|remove|insert|add|drop|adjust|extend|check|verify)\b/i)
+  if (scoped) return {reference:scoped[1].replace(/^["“']|["”']$/g, '')}
+  const name = text.match(/^(?:please )?(?:edit|update|modify|revise|change) (?:(?:the|my|our|saved) )*(.{1,180}?) (?:journey|flow)\b/i)?.[1]
+  if (name && !/\b(?:for|in|of|to|on|from|step|expectation|message|check)\b/i.test(name)) {
+    return {reference: name.replace(/^["“']|["”']$/g, '')}
+  }
+  if (/^(?:please )?(?:edit|update|modify|revise|change|replace|remove|insert|add|drop|adjust|extend)\b/i.test(text)
+      && (/\b(?:journey|flow)\b/i.test(text) || /^(?:please )?\w+ (?:the )?(?:expected (?:error )?(?:message|text|outcome|value|result)|assertion)\b/i.test(text))) return {}
+}
+export type EditFollowUp = {request: EditRequest; name: string; turn: string; question?: boolean}
+
+// A plain reply can complete a clarification. Independent commands should
+// still work even while the last draft is open.
+export function continuesJourneyEdit(prompt: string, question = false) {
+  const text = prompt.trim().replace(/^(?:(?:can|could|would) (?:we|you)|i(?: want|['’]d like) to)\s+/i, '')
+  // A replacement value belongs to the open draft. A named journey or
+  // "for invalid password" needs a separate lookup and selection.
+  if (/^(?:please )?(?:change|update|replace) (?:the )?expected (?:error )?(?:message|text|value|result|outcome) (?:to|with)\b/i.test(text)
+      && !/\b(?:journey|flow)\b/i.test(text)) return true
+  if (editJourneyRequest(text) || chatRunCommand(text) || runJourneyReference(text) !== null ||
+    saveJourneyReference(text) !== null || setupRunReference(text) !== null || resultQuestion(text)) return false
+  if (/^(?:please )?(?:also|instead|keep|leave|remove|replace|add|drop|change|adjust|use|update|make|only|don['’]t|include|exclude|insert)\b/i.test(text)) return true
+  return question && !/^(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:test|run|rerun|start|cancel|stop|check|create|save|plan|draft)\b/i.test(text)
+}
+
 export type TaskApproval = { turn_id: string; scenario_ids: string[] }
-export type TestingTask = { updated_at?:string; latest_action?:'draft'|'planning'|'retry'|'result'|'setup'|'answer'|'review'; id: string; project_id: string; journey_id: string; title: string; request: string; discovery_id?: string; created_at: string; approvals: TaskApproval[] }
+export type TestingTask = { updated_at?:string; latest_action?:'draft'|'planning'|'retry'|'result'|'setup'|'answer'|'review'|'edit'|'saved'|'revised'|'discarded'; id: string; project_id: string; journey_id: string; title: string; request: string; discovery_id?: string; created_at: string; approvals: TaskApproval[] }
 export type CoverageCheck = { saved_journey_ids?: string[]; run_status?: RunStatus; last_verified?: {run_id: string; base_url: string; finished_at: string; status: "passed" | "failed"}; scenario: Scenario; result: ScenarioResult; run_id: string; base_url: string; finished_at: string }
 export type CoverageData = { plans?: PlanScope[]; targets?: string[]; journeys: Journey[]; checks: CoverageCheck[]; scenarios: Scenario[] }
 export type FindingReview = { scenario_id: string; status: string; owner: string; reason: string; updated_at?: string }

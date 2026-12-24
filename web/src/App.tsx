@@ -25,7 +25,7 @@ const settingsIcons = {
   'App & access': KeyRound, 'AI connections': Cpu, Repositories: GitBranch,
   'App exploration': Globe2, Releases: Rocket, 'Earlier conversations': History,
 }
-type Route = { page: Page; start: RequestMode; project: string; task: string; run: string; journey: string; context: string; draftRun: string; setting: Setting; snapshot: string; discovered: boolean }
+type Route = { page: Page; start: RequestMode; project: string; task: string; run: string; journey: string; edit: string; context: string; draftRun: string; setting: Setting; snapshot: string; discovered: boolean }
 
 function readRoute(): Route {
   const [path, query] = location.hash.slice(1).split('?')
@@ -43,6 +43,7 @@ function readRoute(): Route {
     start: !task && !journey && !draftRun && (start === 'whole' || start === 'approved') ? start : 'new',
     project: params.get('project') || '', task, journey, context, draftRun, setting,
     discovered: page === 'coverage' && params.get('view') === 'discovered',
+    edit: journey && !task ? params.get('edit') || '' : '',
     run: params.get('run') || '',
     snapshot: page === 'settings' && setting === 'Repositories' ? params.get('snapshot') || '' : '',
   }
@@ -50,7 +51,7 @@ function readRoute(): Route {
 
 function routeHash(route: Route) {
   const params = new URLSearchParams()
-  for (const key of ['project', 'task', 'run', 'context', 'journey'] as const) {
+  for (const key of ['project', 'task', 'run', 'context', 'journey', 'edit'] as const) {
     if (route[key]) params.set(key, route[key])
   }
   if (route.start !== 'new') params.set('start', route.start)
@@ -103,7 +104,7 @@ export default function App() {
   const [sourceRequest, setSourceRequest] = useState<{scope: string; prompt: string; connect?:boolean} | null>(null)
   let draftId: string = route.start
   if (route.task) draftId = route.task
-  else if (route.journey) draftId = 'journey:' + route.journey
+  else if (route.journey) draftId = 'journey:' + route.journey + (route.edit ? ':edit:' + route.edit : '')
   else if (route.draftRun) draftId = 'run:' + route.draftRun
   const draftKey = `qa-task-draft:${route.project}:${draftId}`
   const currentSearch = !route.snapshot && sourceRequest?.scope === draftKey ? sourceRequest : null
@@ -115,7 +116,7 @@ export default function App() {
   function navigate(patch: Partial<Route>) {
     if (route.page === 'settings' && patch.page && patch.page !== 'settings') setConfigRevision(value => value + 1)
     const changingScope = patch.project !== undefined || patch.task !== undefined || patch.journey !== undefined
-    const next = { ...readRoute(), ...(changingScope ? { context: '', draftRun: '', start: 'new' as const } : {}), ...patch }
+    const next = { ...readRoute(), ...(changingScope ? { edit: '', context: '', draftRun: '', start: 'new' as const } : {}), ...patch }
     if (next.page !== 'settings' || next.setting !== 'Repositories' || patch.project !== undefined) next.snapshot = ''
     location.hash = routeHash(next)
     setRoute(next)
@@ -136,7 +137,7 @@ export default function App() {
       setProjects(values); setLoaded(true)
       setRoute(previous => {
         if (values.some(item => item.id === previous.project) || !values.length) return previous
-        const next: Route = { ...previous, project: values[0].id, start:'new', context: '', draftRun: '', task: '', run: '', journey: '', setting: 'App & access', snapshot: '' }
+        const next: Route = { ...previous, project: values[0].id, start:'new', context: '', draftRun: '', task: '', run: '', journey: '', edit: '', setting: 'App & access', snapshot: '' }
         history.replaceState(null, '', routeHash(next))
         return next
       })
@@ -420,6 +421,8 @@ export default function App() {
                 }}
                 configRevision={configRevision}
                 initialJourney={route.journey}
+                initialEdit={route.edit}
+                onCancelEdit={() => navigate({edit:''})}
                 accessVerified={Boolean(access?.discovery_id)}
                 defaultSetup={access?.setup_scenario_id}
                 signIns={access?.sign_ins?.filter((s) => s.id !== access.requested_setup || s.id === access.setup_scenario_id)}
@@ -443,7 +446,7 @@ export default function App() {
                 revision={revision}
                 onChanged={changed}
                 onOpenRun={openRun}
-                onTest={(journey) => navigate({ page: 'test', task: '', run: '', journey })}
+                onTest={(journey, edit) => navigate({ page: 'test', task: '', run: '', journey, edit: edit || '' })}
               />
             )}
             {route.page === 'results' &&

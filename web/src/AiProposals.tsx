@@ -5,7 +5,7 @@ import {
   LockKeyhole, RefreshCw, ShieldCheck, SlidersHorizontal, ChevronDown, Sparkles, Square, X,
 } from 'lucide-react'
 import { useTestProfiles, TemporaryAccounts } from './TemporaryAccounts'
-import { api, ApiError, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput } from './api'
+import { api, ApiError, type EditRequest, type EditFollowUp, editJourneyRequest, continuesJourneyEdit, ambiguousScope, resultQuestion, type Run, type ProjectSource, setupRunReference, chatRunCommand, runJourneyReference, saveJourneyReference, providerName, type ChatRunAction, type AiProvider, type AiConfig, type AiProposalResponse, type ChatGptLogin, type ChatGptModel, type ChatGptProfile, type ChatGptStatus, type OpenCodeStatus, type ScenarioInput } from './api'
 import { noProjectRepositories, requestsWholeApp } from './workspace'
 import { OpenCodeConnection } from './OpenCodeConnection'
 import { SnapshotBrowser } from './SnapshotBrowser'
@@ -25,6 +25,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 type ConversationComposer = {
+  followUpEdit?: EditFollowUp
+  editJourney?: EditRequest
   planReply?: PlanReply
   answeringInChat?: boolean
   home?: boolean
@@ -95,9 +97,15 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const [dismissedQuestion,setDismissedQuestion] = useState('')
   const [scopeOverride,setScopeOverride]=useState<boolean|null>(null)
   const [interpretation,setInterpretation]=useState<'new'|'approved'|'draft'|null>(null)
-  const clarify=Boolean(!planReply && conversation?.taskContext && !conversation.wholeMode && !conversation.preparingJourney && ambiguousScope(prompt))
+  const [dismissedEdit, setDismissedEdit] = useState('')
+  const follow = conversation?.followUpEdit
+  const replyToEdit = follow && dismissedEdit !== follow.turn && !conversation?.editJourney &&
+    !requestsWholeApp(prompt) && !ambiguousScope(prompt) && continuesJourneyEdit(prompt, follow.question)
+  const editing = !planReply && conversation && !conversation.wholeMode && !conversation.preparingJourney
+    ? conversation.editJourney ?? (replyToEdit ? follow.request : editJourneyRequest(prompt)) : undefined
+  const clarify=Boolean(!editing && !planReply && conversation?.taskContext && !conversation.wholeMode && !conversation.preparingJourney && ambiguousScope(prompt))
   const undecided=clarify && !interpretation
-  const wholeApp = Boolean(!planReply && conversation?.taskContext && !conversation.preparingJourney &&
+  const wholeApp = Boolean(!editing && !planReply && conversation?.taskContext && !conversation.preparingJourney &&
     (conversation.wholeMode || (clarify ? interpretation==='new' : scopeOverride ?? requestsWholeApp(prompt))))
   const [journey,setJourney]=useState(false)
   const [fixtureId,setFixtureId]=useState('')
@@ -286,9 +294,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   useEffect(() => { onReady?.(configured && chosenModelAvailable && credentialMode === 'byok' ? 'per_request' : configured && credentialReady && chosenModelAvailable ? 'ready' : 'unavailable') }, [onReady, configured, credentialMode, credentialReady, chosenModelAvailable])
   useEffect(() => { if (!conversation?.prefill) return; setInterpretation(null); setScopeOverride(null); setMessage(conversation.prefill.text); if (conversation.preparingJourney) setJourney(!conversation.reviewOnly); setConsent(false); setRequestError(''); document.getElementById(fieldID('ai-chat-message'))?.focus(); document.getElementById(fieldID('ai-chat-message'))?.scrollIntoView({behavior: 'smooth', block: 'center'}) }, [conversation?.prefill?.id])
   const reference = !planReply && conversation?.saveJourney ? saveJourneyReference(prompt) : null
-  const setupReference = !planReply && conversation?.taskContext && !conversation.wholeMode ? setupRunReference(prompt) : null
+  const setupReference = !editing && !planReply && conversation?.taskContext && !conversation.wholeMode ? setupRunReference(prompt) : null
   const question = conversation?.setupQuestion
-  const replyingToSetup = Boolean(question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && reference===null && !clarify && !resultQuestion(prompt) && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
+  const replyingToSetup = Boolean(!editing && question && dismissedQuestion !== question.turn && !conversation?.preparingJourney && setupReference === null && reference===null && !clarify && !resultQuestion(prompt) && !runJourneyReference(prompt) && !chatRunCommand(prompt) && !requestsWholeApp(prompt) && !/\?|\b(?:do not|don['’]t|stop|cancel|never|instead)\b/i.test(prompt))
   const reviewOnly=Boolean(conversation?.reviewOnly || (replyingToSetup && question?.reviewOnly))
   const resolving = reviewOnly || setupReference !== null || replyingToSetup
   // For ordinary messages, the user sends the selected context by submitting the draft.
@@ -313,7 +321,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   },[token,projectId,projectDraft,configRevision,sourceRetry])
   const runReference = !planReply && conversation?.runJourney && !resolving ? runJourneyReference(prompt) : null
   // Answers are planning input even when they quote a command such as "run all approved checks".
-  const command = planReply || conversation?.wholeMode || resolving || interpretation==='draft' ? null :
+  const command = editing || planReply || conversation?.wholeMode || resolving || interpretation==='draft' ? null :
     conversation?.resultID && resultQuestion(prompt) ? 'explain' :
     clarify ? interpretation==='approved' ? 'all_approved' : null : runReference !== null ? 'run_journey' : reference !== null ? 'save_journey' : conversation ? chatRunCommand(prompt) : null
   const noSources=Boolean(inspecting && !command && (wholeApp || resolving) && (sources?.length===0 || sourceError))
@@ -323,10 +331,11 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
   const scope = wholeApp ? 'Whole app' : journey ? 'Complete journey' : 'Focused checks'
   const availableFixtures = fixtures.filter(f => !targetOrigin || f.origins.includes(targetOrigin))
   const fixture = availableFixtures.find(f => f.id === fixtureId)
-  const usesData = !command && !resolving && (wholeApp || journey)
+  const usesData = !editing && !command && !resolving && (wholeApp || journey)
   const missingFixture = !emptyRequest && usesData && Boolean(fixtureId) && !fixture
   const canGenerate = !answerDraft.tooLong && !missingFixture && !noApproved && !undecided && !waitingForSources && !noSources && !conversation?.disabled && !generating && Boolean(command || canDraft)
   function actionCopy() {
+    if (editing) return ['Draft changes', 'Review the changes before saving or running this journey.']
     if (planReply) return [planReply.hasChecks ? 'Update plan' : 'Draft plan', '']
     if (command==='explain') return ['Explain result', 'Uses the recorded evidence only. No model call or test run.']
     if (reviewOnly) return ['Prepare for review', 'Review before running. No test data will be created.']
@@ -524,7 +533,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
         method: 'POST',
         signal: abort.signal,
         headers: credentialMode === 'byok' ? { 'X-QA-Provider-Key': transientKey, ...(provider === 'anthropic' && transientWorkspace ? { 'X-QA-Anthropic-Workspace': transientWorkspace } : {}) } : undefined,
-        body: JSON.stringify(signInSearch ? { ...connection, refs: Object.fromEntries(signInSearch.sources.map(s => [s.id, s.ref])) } : { ...connection, ...(resolving ? {resolve_and_run:{review_only:reviewOnly,reference:conversation?.reviewOnly ? '' : setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), journey: journey && !wholeApp, fixture_id: !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
+        body: JSON.stringify(signInSearch ? { ...connection, refs: Object.fromEntries(signInSearch.sources.map(s => [s.id, s.ref])) } : { ...connection, ...(resolving ? {resolve_and_run:{review_only:reviewOnly,reference:conversation?.reviewOnly ? '' : setupReference ?? (question?.journey ? '' : prompt.trim()),target:targetOrigin}, ...(replyingToSetup && question?.journey ? {saved_flow_id:question.journey} : {})} : {}), ...(wholeApp && !resolving ? {whole_app:true} : {}), edit_journey: editing, journey: !editing && journey && !wholeApp, fixture_id: !editing && !resolving && (journey || wholeApp) ? fixtureId : '', prompt: prompt.trim(), context: context.trim(), repository_snapshot_ids: snapshotIds, ...(discoveryId ? { discovery_id: discoveryId } : {}) }),
       }
       if (signInSearch) {
         await signInSearch.send(options)
@@ -1210,6 +1219,10 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               if (conversation && event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
             }}
           >
+            {editing && replyToEdit && <div className="flow-row">
+              <span>{follow.question ? 'Replying about ' : 'Updating the draft for '}{follow.name}</span>
+              <button type="button" className="link-button" onClick={() => setDismissedEdit(follow.turn)}>Start a separate plan</button>
+            </div>}
             {replyingToSetup && (
               <div className="flow-row">
                 <span>Replying about {question?.name || 'the missing setup'}</span>
@@ -1238,7 +1251,9 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                   maxLength={4000}
                   rows={3}
                   placeholder={
-                    replyingToSetup
+                    editing
+                      ? editing.reply_to ? 'Reply about this journey…' : editing.parent ? 'What should change in this draft?' : 'Describe what to add, remove or change in the journey…'
+                      : replyingToSetup
                       ? 'Add the missing details…'
                       : conversation.answeringInChat
                         ? 'Answer the questions or tell me what to change…'
@@ -1375,7 +1390,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
               </div>
             )}
             {!conversation && modelSettings}
-            {conversation && !planReply && !emptyRequest && !undecided && !resolving && !command && (!clarify || !noSources) && (
+            {conversation && !editing && !planReply && !emptyRequest && !undecided && !resolving && !command && (!clarify || !noSources) && (
               <details className="plan-options">
                 <summary>
                   <SlidersHorizontal size={15} aria-hidden="true" />
@@ -1572,7 +1587,7 @@ export default function AiProposals({ token, projectId, onClose, onReview, conve
                     <>
                       {sourceSettings}
                       {!conversation.taskContext && modelSettings}
-                      {conversation.options && (
+                      {!editing && conversation.options && (
                         <details className="composer-options" name={toolGroup} ref={modelOptions}>
                           <summary>
                             <SlidersHorizontal size={16} aria-hidden="true" />

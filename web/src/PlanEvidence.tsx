@@ -36,7 +36,7 @@ export default function PlanEvidence({ proposal, onAccess, onRepos }: {
           <ChevronDown size={15} aria-hidden="true" />
         </summary>
         <div className="evidence-details">
-          <strong>Context used for this plan</strong>
+          <strong>Context used for this {proposal.edit ? 'edit' : 'plan'}</strong>
           {!sources.length && !snapshots.length && !proposal.whole_app && !proposal.resolution && <p>No repositories connected.</p>}
           {sources.map(source => (
             <details key={source.provider + '/' + source.repository}>
@@ -54,7 +54,7 @@ export default function PlanEvidence({ proposal, onAccess, onRepos }: {
               <p>Approved checks and their last recorded results on this app</p>
               <ul>{checks.map((check, i) => <li key={i}>{check.name} · <strong>{check.status || 'No recent result'}</strong></li>)}</ul>
             </>
-          ) : <p>No matching approved checks found.</p>}
+          ) : <p>{proposal.edit ? 'No recent results found for this journey.' : 'No matching approved checks found.'}</p>}
         </div>
       </details>
       {warnings && (

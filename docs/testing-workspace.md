@@ -19,6 +19,19 @@ Open **Coverage → Discovered**. Expand a journey to inspect the expected outco
 - Choose **Review & run** for one journey or **Review full plan** to select several. Check the target and expected outcomes before approval.
 - Choose **Save** to keep a journey under **Tracked journeys**. For a journey that needs setup, **Save & prepare** opens the saved journey so you can ask QA Agent to prepare it.
 
+## Edit a saved journey
+
+In **Test**, ask for a change in a new or existing conversation. For example, “Edit the checkout journey to check the receipt after payment.” If several journeys match, choose one. You can also go to **Coverage → Tracked journeys**, expand a journey and choose **Edit journey**. Its name appears next to the message box. **Edit manually** opens the check editor without using a model.
+
+QA Agent reads the current checks, looks at available setup and recent results, and searches connected repositories for relevant evidence. Expand **How QA Agent handled this request** to see what it used. If it needs a decision, reply in the same conversation. For example, seeing a queued email cannot establish whether it reached an inbox. The agent can ask about a test mailbox or another way to observe delivery.
+
+1. Review the changes. Added, changed and removed steps are shown separately. Repeated text changes are grouped with their step numbers. Expand **Full proposed journey** to see everything that will run. Text entered into a field stays hidden until you choose **Show entered text**.
+2. Use **Request changes** or type a follow-up such as “Also check the order number.” **Edit manually** lets you adjust checks and individual steps. You can reopen an unfinished draft under **Version history → Pending review**.
+3. If any existing assertion changes or disappears, confirm that you reviewed the effect on the expected behavior. A new version saved by someone else makes your open draft stale. Start from the latest version to avoid overwriting their work.
+4. **Approve & save** makes the version current. **Approve & run** also queues the journey on the displayed target with the selected release policy. **Discard** leaves the approved checks as they were.
+
+**Version history** lets you compare any two saved versions. **Review restore** opens a draft of an earlier version. Approving that draft creates another version and preserves the intervening versions and their results. A newly requested journey or approved suite uses the current checks. **Recheck for fixes** uses the original run’s exact steps and expectations. Reports show the recorded version for each check. Runs that predate version tracking retain their original snapshots without an inferred version number.
+
 ## Test a journey
 
 1. In **Test**, describe the behavior in your own words and choose **Draft plan**. In one-time key mode, enter the key for this request. **Find relevant source** is optional.
@@ -94,6 +107,10 @@ Add important journeys before writing checks to make gaps visible. A journey wit
 ## API additions
 
 - Project-scoped `journeys`, `coverage`, and `tasks` endpoints
+- Migration 024 adds journey versions and review drafts. Use the existing project or task chat endpoint with an edit prompt and the usual model credentials. The optional `edit_journey` object can specify `journey_id`, `parent` for a draft revision, or `reply_to` for a clarification. The server handles model tool requests inside that project. The model can propose edits but cannot approve, run, or restore them.
+- `GET /api/projects/{id}/journeys/{journey}/versions` returns the current checks, base identifier, version summaries and pending drafts. `GET /api/projects/{id}/journeys/{journey}/compare?from=1&to=2` returns both snapshots and the computed changes. The existing approval is version 1 until the first change. An unapproved journey starts at 0.
+- `POST /api/projects/{id}/journeys/{journey}/edits` accepts a unique `request_id`, the current `base`, `summary`, and ordered `checks`. Preserve each existing check’s `key`. A new check has an empty key. Use `parent` to refine a draft. To restore, send `request_id`, `base` and the earlier number as `restore`.
+- `GET /api/projects/{id}/journey-edits/{edit}` reads the review. Send an operator-authorized `POST` to its `/discard` path with `{}`, or to `/approve` with `run`, `mode` and `reviewed_assertions`. The server checks changed or removed assertions, the current base, setup and target before committing the version and optional run together. Retrying the same approval returns the same receipt.
 - `GET /api/projects/{id}/access` reads the saved default verification; `POST` with `discovery_id` saves a completed, same-project browser observation. It stores no credentials. A discovery started with `save_access_default` records verification intent immediately. The newest requested successful check becomes the default when it completes. Migration 010 adds pending verification metadata.
 - Task-scoped `discovery`, `chat`, `approve`, and `runs` endpoints
 - Run-scoped `recheck`, `reviews`, and authenticated `artifacts/{scenario_id}/{index}` endpoints

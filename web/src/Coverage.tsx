@@ -1,14 +1,15 @@
+import { VersionHistory } from './JourneyEdits'
 import { SectionArt } from './Scenery'
 import { PlanGaps } from './PlanScope'
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, GitBranch, LoaderCircle, Plus, RefreshCw } from 'lucide-react'
+import { MessageSquareText, ArrowRight, GitBranch, LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import { useJourneyDiscovery } from './DiscoverySettings'
 import { discoveryURL, preparationTitle } from './journeyDiscovery'
 import DiscoveredJourneys from './DiscoveredJourneys'
 import { api, formatDate, type CoverageData, type Project } from './api'
 import { coverageGroups, coverageSummary, checkOutcome, checkOutcomes, untrackedGaps, errorText, stepLabel } from './workspace'
 
-export default function Coverage({ token, project, revision, discovered, selectedJourney, onChanged, onOpenRun, onTest }: { token: string; project: Project; revision: number; discovered: boolean; selectedJourney?: string; onChanged: () => void; onOpenRun: (id: string) => void; onTest: (journey: string) => void }) {
+export default function Coverage({ token, project, revision, discovered, selectedJourney, onChanged, onOpenRun, onTest }: { token: string; project: Project; revision: number; discovered: boolean; selectedJourney?: string; onChanged: () => void; onOpenRun: (id: string) => void; onTest: (journey: string, edit?: string) => void }) {
   const [data, setData] = useState<CoverageData | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -249,6 +250,8 @@ export default function Coverage({ token, project, revision, discovered, selecte
                       {group.scenarios.length
                         ? `${group.attempted} of ${group.scenarios.length} ${group.scenarios.length === 1 ? 'check' : 'checks'} attempted`
                         : 'No checks defined'}
+                      {!!group.version && ' · Version ' + group.version}
+                      {!!group.pending_edits && <span className="je-pending">{group.pending_edits} pending review</span>}
                     </small>
                   </span>
                   <span className={`pill ${group.executed ? 'pill-neutral' : 'pill-pending'}`}>
@@ -263,9 +266,14 @@ export default function Coverage({ token, project, revision, discovered, selecte
                             : 'Untested'}
                   </span>
                 </summary>
+                {group.id && (!target || target === project.base_url) && <div className="je-actions je-coverage">
+                  <button className="link-button" onClick={() => onTest(group.id, 'new')}><MessageSquareText size={15}/> Edit journey</button>
+                  <VersionHistory manualAction token={token} projectId={project.id} journeyId={group.id} pending={group.pending_edits}
+                    onChanged={onChanged} onOpenRun={onOpenRun} onEdit={request => onTest(group.id, request.parent ?? 'new')}/>
+                </div>}
                 {group.saved_plan && (
                   <div className="saved-journey-plan">
-                    <strong>Expected outcome</strong>
+                    <strong>{group.version ? 'Original plan outcome' : 'Expected outcome'}</strong>
                     <p>{group.saved_plan.expected_outcome}</p>
                     {Boolean(group.saved_plan.missing_setup?.length) && (
                       <>
@@ -283,7 +291,7 @@ export default function Coverage({ token, project, revision, discovered, selecte
                     )}
                     {Boolean(group.saved_plan.steps?.length) && (
                       <details>
-                        <summary>{group.saved_plan.steps!.length} draft steps</summary>
+                        <summary>{group.saved_plan.steps!.length} {group.version ? 'original' : 'draft'} steps</summary>
                         <ol>
                           {group.saved_plan.steps!.map((step, i) => (
                             <li key={i}>{stepLabel(step)}</li>
@@ -303,7 +311,7 @@ export default function Coverage({ token, project, revision, discovered, selecte
                   <button className="link-button journey-test" onClick={() => onTest(group.id)}>
                     {group.saved_state === 'setup'
                       ? 'Finish setup'
-                      : group.saved_state === 'approved'
+                      : group.saved_state === 'approved' || group.scenarios.some(s => s.approved)
                         ? 'Run saved checks'
                         : group.saved_state === 'review'
                           ? 'Review checks'

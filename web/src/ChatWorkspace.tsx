@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, MessageSquare, Play, RefreshCw, ShieldCheck, Square } from 'lucide-react'
 import AiProposals from './AiProposals'
+import { JourneyEditReply } from './JourneyEdits'
+import type { EditRequest } from './api'
 import PlanEvidence from './PlanEvidence'
 import PlanningRecovery from './PlanningRecovery'
 import { uxSummary } from './uxNotes'
@@ -57,6 +59,7 @@ export default function ChatWorkspace({ token, project, scenarios, onReview, onO
   onReview: (input: ScenarioInput) => void; onOpenRun: (id: string) => void; onRunQueued: () => void
 }) {
   const [turns, setTurns] = useState<ChatTurn[]>([])
+  const [editing, setEditing] = useState<{request:EditRequest; name:string}>()
   const [prefill, setPrefill] = useState<{text: string; id: number}>()
   const [loading, setLoading] = useState(true)
   const [hasOlder, setHasOlder] = useState(false)
@@ -106,7 +109,10 @@ export default function ChatWorkspace({ token, project, scenarios, onReview, onO
     try {
       const input = JSON.parse(options.body as string) as Record<string, unknown>
       const turn = await api<ChatTurn>(token, `/api/projects/${encodeURIComponent(project.id)}/chat`, { ...options, body: JSON.stringify({ ...input, request_id: requestID() }) })
-      if (alive.current) setTurns(previous => [...previous.filter(item => item.id !== turn.id), turn].sort((a, b) => a.sequence - b.sequence))
+      if (alive.current) {
+        setTurns(previous => [...previous.filter(item => item.id !== turn.id), turn].sort((a, b) => a.sequence - b.sequence))
+        if (turn.proposal?.edit) setEditing(undefined)
+      }
     } catch (err) {
       if (alive.current) await refresh().catch(refreshError => setError(message(refreshError)))
       throw err
@@ -155,7 +161,14 @@ export default function ChatWorkspace({ token, project, scenarios, onReview, onO
           <div className="chat-user-message"><small>You · {formatDate(turn.created_at)}</small><p>{turn.prompt}</p></div>
           <div className="chat-agent-message"><div className="chat-agent-label"><MessageSquare size={16} /><strong>QA Agent</strong>{turn.proposal && <small>{providerName(turn.proposal.provider)} · {turn.proposal.model}</small>}</div>
             {turn.status === 'error' ? <PlanningRecovery turn={turn} disabled={busy} onRetry={text => setPrefill({text, id: Date.now()})} /> : turn.status === 'pending' ? <p><LoaderCircle size={15} className="spin" />Working on your request…</p> : <p>{turn.reply}</p>}
-            {turn.proposal && <>
+            {turn.proposal?.edit && (turn.task_id
+              ? <a className="link-button" href={'#/test?project=' + project.id + '&task=' + turn.task_id + '&plan=' + turn.id}>Open journey edit <ArrowRight size={14}/></a>
+              : <JourneyEditReply token={token} projectId={project.id} turnId={turn.id} revision={turns.length}
+                  prompt={turn.prompt} proposal={turn.proposal} receipt={turn.proposal.edit} onChanged={onRunQueued}
+                  onOpenRun={onOpenRun} onEdit={(request, name, text = '') => {
+                    setEditing({request, name}); setPrefill({text, id:Date.now()})
+                  }}/>)}
+            {turn.proposal && !turn.proposal.edit && <>
               {turn.proposal.evidence && <PlanEvidence proposal={turn.proposal} />}
               {turn.proposal.questions.length > 0 && <div className="chat-questions"><strong>Details I need</strong><ol>{turn.proposal.questions.map((question, i) => <li key={i}>{question}</li>)}</ol></div>}
               {turn.proposal.scenarios.map((draft, i) => <section className="chat-draft" key={i}><span className="approval-label is-unapproved">DRAFT · REVIEW REQUIRED</span><h3>{draft.name}</h3><p>{draft.expected_outcome}</p><div><small>{draft.steps.length} browser steps</small><button className="button button-outline" onClick={() => onReview({ ...draft, approved: false })}>Review check <ArrowRight size={14} /></button></div></section>)}
@@ -170,7 +183,8 @@ export default function ChatWorkspace({ token, project, scenarios, onReview, onO
       <div ref={bottom} />
     </div>
     {savedHere.length > 0 && <div className="chat-saved"><strong>Reviewed checks saved</strong>{savedHere.map(scenario => <div key={scenario.id}><span>{scenario.name} · {scenario.approved ? 'approved' : 'awaiting approval'}</span>{scenario.approved && <button className="link-button" disabled={busy} onClick={() => runFromButton(`Run ${scenario.name}`, 'selected', undefined, [scenario.id])}>Run this check <Play size={13} /></button>}</div>)}</div>}
-    <AiProposals token={token} projectId={project.id} onClose={() => {}} onReview={onReview} conversation={{ prefill, draftKey: `qa-legacy-chat-draft:${project.id}`, disabled: busy || loading, send, command: (prompt, action, signal) => launch(prompt, action, signal) }} />
+    {editing && <div className="je-attached"><strong>Editing {editing.name}</strong><button className="link-button" onClick={() => setEditing(undefined)}>Cancel edit</button></div>}
+    <AiProposals token={token} projectId={project.id} onClose={() => {}} onReview={onReview} conversation={{ editJourney:editing?.request, prefill, draftKey: `qa-legacy-chat-draft:${project.id}`, disabled: busy || loading, send, command: (prompt, action, signal) => launch(prompt, action, signal) }} />
     <p className="chat-storage-note">Conversation history is saved for this project. App context and transient provider keys are not saved in chat. Keep passwords and connection keys out of messages.</p>
   </div>
 }
