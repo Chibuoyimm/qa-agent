@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,38 +208,64 @@ func (a *API) editRepositoryEvidence(ctx context.Context, e *editSession, in *pl
 	return b.String(), nil
 }
 
+func (a *API) editSetup(ctx context.Context, e *editSession, in *planner.Input) (string, error) {
+	// Setup can already be in use by a sibling journey, even if the selected
+	// one was saved before its temporary accounts had been configured.
+	if !slices.Contains(e.receipt.Tools, "get_test_setup") && len(a.FixtureProfiles) > 0 {
+		prior, err := a.store.ApprovedSetupIDs(ctx, e.project, e.history.Target)
+		if err != nil {
+			return "", err
+		}
+		for _, profile := range a.FixtureProfiles {
+			if !profile.Available(e.project, e.history.Target) {
+				continue
+			}
+			current := slices.ContainsFunc(e.checks, func(c qa.JourneyCheck) bool {
+				return len(c.Steps) > 0 && c.Steps[0].Action == "prepare_fixture" && c.Steps[0].Value != nil && *c.Steps[0].Value == profile.ID
+			})
+			roster := len(profile.Accounts) > 0 && profile.ProjectID == e.project
+			if current || roster || slices.Contains(prior, profile.ID) {
+				profile.Origins = []string{e.history.Target}
+				in.SetupProfiles = append(in.SetupProfiles, profile)
+				in.Evidence.Profiles = append(in.Evidence.Profiles, profile.Name)
+			}
+		}
+	}
+	setup := struct {
+		Profiles []qa.FixtureProfile `json:"profiles"`
+		Access   []qa.Step           `json:"verified_sign_in,omitempty"`
+	}{Profiles: in.SetupProfiles}
+	access, err := a.store.GetVerifiedAccess(ctx, e.project)
+	if err != nil {
+		return "", err
+	}
+	if access.SetupScenarioID != "" {
+		d, err := a.store.SelectDiscovery(ctx, e.project, access.DiscoveryID)
+		if err != nil {
+			return "", err
+		}
+		if d.BaseURL == e.history.Target && d.SetupScenario != nil {
+			in.Evidence.VerifiedSignIn = true
+			in.Evidence.TestAccount = d.Result.TestAccountConfigured
+			setup.Access = slices.Clone(d.SetupScenario.Steps)
+			for i, step := range setup.Access {
+				if step.Action == "fill" {
+					setup.Access[i].Value = nil
+				}
+			}
+			in.AccessRefs = accessReferences(setup.Access)
+		}
+	}
+	raw, err := json.Marshal(setup)
+	return "Installed profiles available to this journey on " + e.history.Target + " (metadata only): " + string(raw), err
+}
+
 func (a *API) readEditTool(ctx context.Context, e *editSession, in *planner.Input, key string, call planner.EditToolCall) (string, error) {
 	switch call.Tool {
 	case "get_journey":
 		return e.readChecks(call.Query, min(82000, qa.MaxSurveyContextBytes-len(in.Context)-12000))
 	case "get_test_setup":
-		setup := struct {
-			Profiles []qa.FixtureProfile `json:"profiles"`
-			Access   []qa.Step           `json:"verified_sign_in,omitempty"`
-		}{Profiles: in.SetupProfiles}
-		access, err := a.store.GetVerifiedAccess(ctx, e.project)
-		if err != nil {
-			return "", err
-		}
-		if access.SetupScenarioID != "" {
-			d, err := a.store.SelectDiscovery(ctx, e.project, access.DiscoveryID)
-			if err != nil {
-				return "", err
-			}
-			if d.BaseURL == e.history.Target && d.SetupScenario != nil {
-				in.Evidence.VerifiedSignIn = true
-				in.Evidence.TestAccount = d.Result.TestAccountConfigured
-				setup.Access = slices.Clone(d.SetupScenario.Steps)
-				for i, step := range setup.Access {
-					if step.Action == "fill" {
-						setup.Access[i].Value = nil
-					}
-				}
-				in.AccessRefs = accessReferences(setup.Access)
-			}
-		}
-		raw, err := json.Marshal(setup)
-		return "Installed profiles available to this journey on " + e.history.Target + " (metadata only): " + string(raw), err
+		return a.editSetup(ctx, e, in)
 	case "get_previous_runs":
 		runs, err := a.store.JourneyResults(ctx, e.project, e.history)
 		if err != nil {
@@ -281,6 +308,19 @@ func (a *API) editJourneyChat(ctx context.Context, project string, turn qa.ChatT
 	e := editSession{project: project, receipt: qa.EditReceipt{Parent: request.Parent}, loaded: map[int]bool{}}
 	result := qa.Proposal{Edit: &e.receipt, Scenarios: []qa.ScenarioInput{}, Questions: []string{}, Assumptions: []string{}, Provider: in.Provider, Model: in.Model, CredentialMode: in.CredentialMode, RepositorySnapshots: selected, Evidence: in.Evidence}
 	finish := func(text string, draft *qa.JourneyEditInput) (qa.ChatTurn, error) {
+		result.DiscoveryID = in.DiscoveryID
+		result.ChatGPTProfileID = in.ChatGPTProfileID
+		result.ContextSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(in.Context)))
+		if draft != nil {
+			for _, profile := range in.SetupProfiles {
+				for _, check := range draft.Checks {
+					if first := check.Steps[0]; first.Action == "prepare_fixture" && first.Value != nil && *first.Value == profile.ID {
+						result.Evidence.ProposedData = append(result.Evidence.ProposedData, profile.Name)
+						break
+					}
+				}
+			}
+		}
 		return a.store.FinishJourneyEdit(ctx, project, turn, text, result, draft)
 	}
 	if request.ReplyTo != "" {
@@ -355,19 +395,6 @@ func (a *API) editJourneyChat(ctx context.Context, project string, turn qa.ChatT
 					in.Context += "\nSaved outcome (untrusted): " + plan.ExpectedOutcome + "\nSetup to verify: " + strings.Join(plan.MissingSetup, ", ")
 				}
 			}
-			for _, p := range a.FixtureProfiles {
-				if !p.Available(project, e.history.Target) {
-					continue
-				}
-				used := slices.ContainsFunc(e.checks, func(c qa.JourneyCheck) bool {
-					return len(c.Steps) > 0 && c.Steps[0].Action == "prepare_fixture" && c.Steps[0].Value != nil && *c.Steps[0].Value == p.ID
-				})
-				if used || (len(p.Accounts) > 0 && p.ProjectID == project) {
-					p.Origins = []string{e.history.Target}
-					in.SetupProfiles = append(in.SetupProfiles, p)
-					in.Evidence.Profiles = append(in.Evidence.Profiles, p.Name)
-				}
-			}
 		}
 		decision, err := a.planner.NextEdit(ctx, in, key)
 		if err != nil {
@@ -409,6 +436,9 @@ func (a *API) editJourneyChat(ctx context.Context, project string, turn qa.ChatT
 				}
 				e.receipt.Tools = append(e.receipt.Tools, call.Tool)
 				if call.Tool == "ask_user" {
+					if questionSetup(call.Query) == "sign_in" {
+						return finish("I need a test account to verify this change. Which account role should I use? Keep passwords and access tokens out of chat.", nil)
+					}
 					return finish(call.Query, nil)
 				}
 				draft, err := e.proposal(in, decision)

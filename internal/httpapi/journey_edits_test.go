@@ -35,6 +35,13 @@ func verifyJourneyEditHTTP(t *testing.T, store *qa.Store) {
 	if err = store.AssignJourney(ctx, project.ID, check.ID, task.JourneyID); err != nil {
 		t.Fatal(err)
 	}
+	profile := "approved_orders"
+	_, err = store.CreateScenario(ctx, project.ID, qa.ScenarioInput{Name: "Other project check", ExpectedOutcome: "Can view orders", Approved: true, Steps: []qa.Step{
+		{Action: "prepare_fixture", Value: &profile}, {Action: "navigate", Path: "/orders"}, {Action: "assert_path", Path: "/orders"}, {Action: "cleanup_fixture", Value: &profile},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	p, err := planner.New("fixture", "", transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -53,6 +60,9 @@ func verifyJourneyEditHTTP(t *testing.T, store *qa.Store) {
 		case 1:
 			output = `{"calls":[{"tool":"get_journey","query":""},{"tool":"get_test_setup","query":""},{"tool":"get_previous_runs","query":""}],"operations":[]}`
 		case 2:
+			if !strings.Contains(input.Input, profile) || strings.Contains(input.Input, "unrelated_setup") {
+				t.Fatal("did not limit setup to approved, available project profiles")
+			}
 			if !strings.Contains(input.Input, "Order missing") || !strings.Contains(input.Input, "Most recent outcomes") {
 				t.Fatal("missing tool reply")
 			}
@@ -72,7 +82,9 @@ func verifyJourneyEditHTTP(t *testing.T, store *qa.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := httpapi.New(store, p, repository.New(nil), "operator", "worker", slog.New(slog.NewTextHandler(io.Discard, nil))).Handler()
+	app := httpapi.New(store, p, repository.New(nil), "operator", "worker", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	app.FixtureProfiles = []qa.FixtureProfile{{ID: profile, Name: "Prepare orders", Origins: []string{project.BaseURL}}, {ID: "unrelated_setup", Name: "Unused routine", Origins: []string{project.BaseURL}}}
+	handler := app.Handler()
 	request := func(method, route, token, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/projects/"+project.ID+route, strings.NewReader(body))
@@ -133,7 +145,7 @@ func verifyJourneyEditHTTP(t *testing.T, store *qa.Store) {
 		t.Fatal("missing prior request", err)
 	}
 	checks, err := store.ListScenarios(ctx, project.ID)
-	if err != nil || len(checks) != 1 || *checks[0].Steps[1].Value != literal || *checks[0].Steps[2].Value != "No order found" {
+	if err != nil || len(checks) != 2 || checks[1].JourneyID != task.JourneyID || *checks[1].Steps[1].Value != literal || *checks[1].Steps[2].Value != "No order found" {
 		t.Fatal("incorrect active checks", err)
 	}
 	request("GET", "/journeys/"+task.JourneyID+"/compare?from=1&to=2", "operator", "", 200)

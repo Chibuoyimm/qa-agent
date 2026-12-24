@@ -520,6 +520,21 @@ type PriorJourneyResult struct {
 	Findings   []string  `json:"screen_findings,omitempty"`
 }
 
+// Read just the setup names for the active project and deployment. The
+// browser inputs of unrelated checks are never part of the model context.
+func (s *Store) ApprovedSetupIDs(ctx context.Context, project, target string) ([]string, error) {
+	var ids []string
+	err := s.db.QueryRow(ctx, `SELECT ARRAY(
+		SELECT DISTINCT s.steps->0->>'value' FROM scenarios s
+		WHERE s.project_id=$1 AND s.approved AND NOT s.access_only AND NOT s.superseded
+			AND s.steps->0->>'action'='prepare_fixture' AND s.steps->0->>'value' IS NOT NULL
+			AND (s.edit_target IS NULL OR s.edit_target=$2)
+			AND (s.task_id IS NULL OR EXISTS(SELECT FROM task_approvals a
+				WHERE a.task_id=s.task_id AND a.scenario_ids ? s.id AND a.base_url=$2))
+		ORDER BY 1)`, project, target).Scan(&ids)
+	return ids, err
+}
+
 // Share only the recorded outcome and relevant review summaries. Raw worker
 // messages, screenshots, entered values and private review notes stay local.
 func (s *Store) JourneyResults(ctx context.Context, project string, h JourneyHistory) ([]PriorJourneyResult, error) {
