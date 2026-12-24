@@ -47,6 +47,7 @@ type setupRunRequest struct {
 	Target     string `json:"target"`
 }
 type chatProposalInput struct {
+	Edit        *editRequest     `json:"edit_journey,omitempty"`
 	ExplainRun  string           `json:"explain_run,omitempty"`
 	Resolve     *setupRunRequest `json:"resolve_and_run,omitempty"`
 	SurveyBatch string           `json:"survey_batch,omitempty"`
@@ -73,6 +74,13 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256(encoded)
 	fingerprint := hex.EncodeToString(digest[:])
 	taskID := r.PathValue("task_id")
+	if request.Edit == nil && request.SavedFlowID == "" && request.Resolve == nil && request.ExplainRun == "" && !request.WholeApp {
+		request.Edit = parseEditRequest(request.Prompt)
+	}
+	if request.Edit != nil && (!request.Consent || request.Resolve != nil || request.ExplainRun != "" || request.WholeApp || request.SavedFlowID != "" || request.FixtureID != "" || len(request.Edit.Reference) > 400) {
+		a.fail(w, qa.ErrInvalid)
+		return
+	}
 	if request.ExplainRun != "" {
 		if taskID == "" || request.Resolve != nil || request.WholeApp || request.SavedFlowID != "" {
 			a.fail(w, qa.ErrInvalid)
@@ -102,7 +110,7 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 	focus := request.Prompt
 	browserUnavailable := false
 	repeatWholeApp := false
-	if taskID != "" {
+	if taskID != "" && request.Edit == nil {
 		task, err := a.store.GetTask(r.Context(), r.PathValue("id"), taskID)
 		if err != nil {
 			a.fail(w, err)
@@ -234,6 +242,17 @@ func (a *API) chatProposal(w http.ResponseWriter, r *http.Request) {
 			a.logger.Error("close interrupted chat request", "error", err)
 		}
 	}()
+	if request.Edit != nil {
+		turn, err = a.editJourneyChat(r.Context(), projectID, turn, *request.Edit, in, key, sources)
+		if err != nil {
+			planningErr = err
+			a.fail(w, err)
+			return
+		}
+		finished = true
+		writeJSON(w, 200, turn)
+		return
+	}
 	page, err := a.store.ListTaskChat(r.Context(), projectID, taskID, 0)
 	if err != nil {
 		planningErr = err
