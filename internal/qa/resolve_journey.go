@@ -32,12 +32,12 @@ func (s *Store) SetupJourney(ctx context.Context, project string, task TestingTa
 			id = task.JourneyID
 		}
 	}
-	items, err := savedCandidates(ctx, tx, project)
+	items, err := journeyCandidates(ctx, tx, project, false)
 	if err != nil {
 		return "", "", err
 	}
 	if task.JourneyID != "" && !slices.ContainsFunc(items, func(c journeyCandidate) bool { return c.Item == task.JourneyID }) {
-		items = append(items, journeyCandidate{journeyChoice: journeyChoice{Item: task.JourneyID, Name: currentName}})
+		items = append(items, journeyCandidate{JourneyChoice: JourneyChoice{Item: task.JourneyID, Name: currentName}})
 	}
 	if id != "" {
 		if slices.ContainsFunc(items, func(c journeyCandidate) bool { return c.Item == id }) {

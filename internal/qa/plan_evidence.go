@@ -96,7 +96,7 @@ func (s *Store) planningChecks(ctx context.Context, project Project, terms []str
 		SELECT DISTINCT ON (CASE WHEN $4 THEN lower(s.name) ELSE s.id END)
 			s.id,s.name,s.description,s.expected_outcome,s.steps,s.created_at,latest.status
 		FROM scenarios s LEFT JOIN latest ON latest.scenario_id=s.id
-		WHERE s.project_id=$1 AND s.approved AND NOT s.access_only
+		WHERE s.project_id=$1 AND s.approved AND NOT s.access_only AND NOT s.superseded AND (s.edit_target IS NULL OR s.edit_target=$2)
 			AND (NOT $4 OR s.task_id IS NULL OR EXISTS (
 				SELECT FROM task_approvals a WHERE a.task_id=s.task_id AND a.scenario_ids ? s.id
 					AND (a.base_url=$2 OR (a.base_url IS NULL AND latest.scenario_id IS NOT NULL))

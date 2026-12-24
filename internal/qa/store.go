@@ -122,7 +122,7 @@ func (s *Store) ListScenarios(ctx context.Context, projectID string) ([]Scenario
 		return nil, ErrNotFound
 	}
 	rows, err := s.db.Query(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at,COALESCE(journey_id,''),COALESCE(task_id,'')
-		FROM scenarios WHERE project_id=$1 AND NOT access_only ORDER BY created_at,id`, projectID)
+		FROM scenarios WHERE project_id=$1 AND NOT access_only AND NOT superseded AND (edit_target IS NULL OR edit_target=(SELECT base_url FROM projects WHERE id=$1)) ORDER BY created_at,id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +198,8 @@ func createRunTx(ctx context.Context, tx pgx.Tx, id, projectID, baseURL string, 
 }
 
 func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids []string) ([]Scenario, error) {
-	rows, err := tx.Query(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at,COALESCE(journey_id,''),COALESCE(task_id,'')
-		FROM scenarios WHERE project_id=$1 AND NOT access_only AND id=ANY($2) FOR SHARE`, projectID, ids)
+	rows, err := tx.Query(ctx, `SELECT id,project_id,name,description,expected_outcome,approved,steps,created_at,COALESCE(journey_id,''),COALESCE(task_id,''), COALESCE((SELECT max(v.version) FROM journey_versions v JOIN projects p ON p.id=$1 AND p.base_url=v.base_url WHERE v.journey_id=s.journey_id),0),COALESCE(edit_target,'')
+        FROM scenarios s WHERE project_id=$1 AND NOT access_only AND NOT superseded AND id=ANY($2) FOR SHARE`, projectID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids 
 	for rows.Next() {
 		var sc Scenario
 		var raw []byte
-		if err := rows.Scan(&sc.ID, &sc.ProjectID, &sc.Name, &sc.Description, &sc.ExpectedOutcome, &sc.Approved, &raw, &sc.CreatedAt, &sc.JourneyID, &sc.TaskID); err != nil {
+		if err := rows.Scan(&sc.ID, &sc.ProjectID, &sc.Name, &sc.Description, &sc.ExpectedOutcome, &sc.Approved, &raw, &sc.CreatedAt, &sc.JourneyID, &sc.TaskID, &sc.JourneyVersion, &sc.editTarget); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -239,6 +239,11 @@ func approvedRunScenarios(ctx context.Context, tx pgx.Tx, projectID string, ids 
 // Every new run, including rechecks, takes the current project's opt-in
 // at creation. A recheck never inherits permission from its source.
 func insertRunSnapshot(ctx context.Context, tx pgx.Tx, run Run) (Run, error) {
+	for _, c := range run.Scenarios {
+		if c.editTarget != "" && c.editTarget != run.BaseURL {
+			return Run{}, fmt.Errorf("%w: this revision needs approval on this target", ErrConflict)
+		}
+	}
 	snapshot, err := json.Marshal(run.Scenarios)
 	if err != nil {
 		return Run{}, err

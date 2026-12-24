@@ -15,12 +15,14 @@ import (
 )
 
 type Journey struct {
-	SavedState string       `json:"saved_state,omitempty"`
-	SavedPlan  *JourneyPlan `json:"saved_plan,omitempty"`
-	ID         string       `json:"id"`
-	ProjectID  string       `json:"project_id"`
-	Name       string       `json:"name"`
-	CreatedAt  time.Time    `json:"created_at"`
+	Version      int          `json:"version,omitempty"`
+	PendingEdits int          `json:"pending_edits,omitempty"`
+	SavedState   string       `json:"saved_state,omitempty"`
+	SavedPlan    *JourneyPlan `json:"saved_plan,omitempty"`
+	ID           string       `json:"id"`
+	ProjectID    string       `json:"project_id"`
+	Name         string       `json:"name"`
+	CreatedAt    time.Time    `json:"created_at"`
 }
 type TaskApproval struct {
 	TurnID      string   `json:"turn_id"`
@@ -78,7 +80,7 @@ func (s *Store) ListJourneys(ctx context.Context, projectID string) ([]Journey, 
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `SELECT j.id,j.project_id,j.name,j.created_at,j.saved_plan,
- CASE WHEN j.saved_plan IS NULL THEN ''
+ CASE WHEN v.version IS NOT NULL THEN 'approved' WHEN j.saved_plan IS NULL THEN ''
  WHEN rev.id IS NULL AND j.saved_plan->>'item' LIKE 'setup:%' THEN 'setup'
  WHEN rev.id IS NOT NULL AND COALESCE(jsonb_array_length(NULLIF(rev.proposal->'scenarios','null'::jsonb)),0)=0 THEN 'setup'
  WHEN EXISTS (
@@ -86,8 +88,10 @@ func (s *Store) ListJourneys(ctx context.Context, projectID string) ([]Journey, 
  WHERE c.project_id=j.project_id AND a.base_url=p.base_url AND (
  (rev.id IS NULL AND c.id=j.saved_plan->>'turn_id' AND split_part(j.saved_plan->>'item',':',2)::int=ANY(a.draft_indices))
  OR (c.proposal->>'saved_flow_id'=j.id AND c.proposal->>'flow_version'=COALESCE(rev.id,j.saved_plan->>'turn_id'))
- )) THEN 'approved' ELSE 'review' END
+ )) THEN 'approved' ELSE 'review' END,COALESCE(v.version,0),
+ (SELECT count(*) FROM journey_edits d WHERE d.journey_id=j.id AND d.base_url=p.base_url AND d.state='draft')
  FROM journeys j JOIN projects p ON p.id=j.project_id
+ LEFT JOIN LATERAL (SELECT version FROM journey_versions jv WHERE jv.journey_id=j.id AND jv.base_url=p.base_url ORDER BY version DESC LIMIT 1) v ON true
  LEFT JOIN LATERAL (SELECT id,proposal FROM chat_turns WHERE project_id=j.project_id AND proposal->>'saved_flow_id'=j.id
  AND proposal->>'flow_version'=id AND status='completed' ORDER BY sequence DESC LIMIT 1) rev ON j.saved_plan IS NOT NULL
  WHERE j.project_id=$1 ORDER BY j.created_at,j.id`, projectID)
@@ -98,7 +102,7 @@ func (s *Store) ListJourneys(ctx context.Context, projectID string) ([]Journey, 
 	list := []Journey{}
 	for rows.Next() {
 		var j Journey
-		if err := rows.Scan(&j.ID, &j.ProjectID, &j.Name, &j.CreatedAt, &j.SavedPlan, &j.SavedState); err != nil {
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.Name, &j.CreatedAt, &j.SavedPlan, &j.SavedState, &j.Version, &j.PendingEdits); err != nil {
 			return nil, err
 		}
 		list = append(list, j)
@@ -180,6 +184,7 @@ func (s *Store) ListTasks(ctx context.Context, projectID string, forRunHistory b
     SELECT c.created_at,CASE
     WHEN c.status='pending' THEN 'planning' WHEN c.status='error' THEN 'retry'
     WHEN c.run_id IS NOT NULL THEN 'result'
+    WHEN c.proposal->'edit' IS NOT NULL THEN COALESCE((SELECT CASE WHEN d.state='draft' THEN 'review' WHEN d.run_id IS NOT NULL THEN 'result' ELSE 'draft' END FROM journey_edits d WHERE d.id=c.id),'answer')
     WHEN c.journey_setup IS NOT NULL THEN 'setup'
     WHEN jsonb_array_length(NULLIF(c.proposal->'questions','null'::jsonb))>0 THEN 'answer'
     WHEN jsonb_array_length(NULLIF(c.proposal->'scenarios','null'::jsonb))>0 THEN 'review'
@@ -421,6 +426,16 @@ func (s *Store) approveTaskTx(ctx context.Context, tx pgx.Tx, projectID, taskID 
 	if turn.Proposal.SavedFlowID != "" {
 		journeyID = turn.Proposal.SavedFlowID
 	}
+	if journeyID != "" {
+		var owner string
+		if err := tx.QueryRow(ctx, "SELECT project_id FROM journeys WHERE id=$1 AND project_id=$2 FOR UPDATE", journeyID, projectID).Scan(&owner); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return TaskApproval{}, ErrNotFound
+			}
+			return TaskApproval{}, err
+		}
+	}
+	additions := map[string][]JourneyCheck{}
 	indices := make([]int32, 0, len(in.Drafts))
 	approval := TaskApproval{TurnID: in.TurnID, ScenarioIDs: []string{}}
 	for _, draft := range in.Drafts {
@@ -458,8 +473,14 @@ func (s *Store) approveTaskTx(ctx context.Context, tx pgx.Tx, projectID, taskID 
 		if err != nil {
 			return TaskApproval{}, err
 		}
+		additions[group] = append(additions[group], JourneyCheck{Key: id, ID: id, ScenarioInput: draft.ScenarioInput})
 		indices = append(indices, int32(draft.Index))
 		approval.ScenarioIDs = append(approval.ScenarioIDs, id)
+	}
+	for group, checks := range additions {
+		if err := appendToVersion(ctx, tx, group, checkedTarget.BaseURL, checks); err != nil {
+			return TaskApproval{}, err
+		}
 	}
 	idsRaw, err = json.Marshal(approval.ScenarioIDs)
 	if err != nil {
@@ -530,7 +551,9 @@ func (s *Store) CoverageForTarget(ctx context.Context, projectID, target string)
  ) SELECT snapshot,l.result,l.id,l.base_url,l.finished_at,l.status,v.proof,n.journeys
  FROM latest l LEFT JOIN verified v USING(scenario_id) LEFT JOIN named n USING(scenario_id)
  CROSS JOIN LATERAL jsonb_array_elements(l.scenarios) snapshot
- WHERE snapshot->>'id'=l.scenario_id`, projectID, target)
+ WHERE snapshot->>'id'=l.scenario_id AND NOT EXISTS (
+ SELECT FROM scenarios s WHERE s.id=l.scenario_id AND (s.superseded OR (s.edit_target IS NOT NULL AND s.edit_target<>(SELECT base_url FROM projects WHERE id=$1)))
+ )`, projectID, target)
 	if err != nil {
 		return Coverage{}, err
 	}
@@ -574,12 +597,51 @@ func (s *Store) CoverageForTarget(ctx context.Context, projectID, target string)
 
 // Assigning a journey changes organization, never a frozen run definition.
 func (s *Store) AssignJourney(ctx context.Context, projectID, scenarioID, journeyID string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE scenarios SET journey_id=$3 WHERE id=$1 AND project_id=$2 AND NOT access_only AND EXISTS(SELECT 1 FROM journeys WHERE id=$3 AND project_id=$2)`, scenarioID, projectID, journeyID)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
+	defer tx.Rollback(ctx)
+	var target string
+	err = tx.QueryRow(ctx, `SELECT p.base_url FROM projects p JOIN journeys j ON j.project_id=p.id WHERE p.id=$1 AND j.id=$2 FOR UPDATE OF p,j`, projectID, journeyID).Scan(&target)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	var previous string
+	var approved bool
+	err = tx.QueryRow(ctx, `SELECT COALESCE(journey_id,''),approved FROM scenarios WHERE id=$1 AND project_id=$2 AND NOT access_only AND NOT superseded FOR UPDATE`, scenarioID, projectID).Scan(&previous, &approved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if previous == journeyID {
+		return nil
+	}
+	if previous != "" {
+		var versioned bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM journey_versions WHERE journey_id=$1)`, previous).Scan(&versioned); err != nil {
+			return err
+		}
+		if versioned {
+			return fmt.Errorf("%w: use Edit journey to remove versioned checks", ErrInvalid)
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE scenarios SET journey_id=$2 WHERE id=$1`, scenarioID, journeyID); err != nil {
+		return err
+	}
+	if approved {
+		sc, err := approvedRunScenarios(ctx, tx, projectID, []string{scenarioID})
+		if err != nil {
+			return err
+		}
+		if err = appendToVersion(ctx, tx, journeyID, target, []JourneyCheck{{Key: scenarioID, ID: scenarioID, ScenarioInput: sc[0].ScenarioInput}}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }

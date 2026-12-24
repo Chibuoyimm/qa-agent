@@ -49,18 +49,18 @@ type SaveJourneyInput struct {
 	Item      string `json:"item,omitempty"`
 }
 
-type journeyChoice struct {
+type JourneyChoice struct {
 	Item string `json:"item"`
 	Name string `json:"name"`
 }
 type SaveJourneyResult struct {
 	Turn       *ChatTurn       `json:"turn,omitempty"`
 	PlanTurnID string          `json:"plan_turn_id,omitempty"`
-	Choices    []journeyChoice `json:"choices,omitempty"`
+	Choices    []JourneyChoice `json:"choices,omitempty"`
 }
 
 type journeyCandidate struct {
-	journeyChoice
+	JourneyChoice
 	plan    JourneyPlan
 	aliases []string
 }
@@ -74,12 +74,12 @@ func planCandidates(t ChatTurn) []journeyCandidate {
 		if p.WholeApp != nil && i < len(p.WholeApp.Coverage) {
 			plan.SourceRefs = p.WholeApp.Coverage[i]
 		}
-		items = append(items, journeyCandidate{journeyChoice: journeyChoice{key, s.Name}, plan: plan})
+		items = append(items, journeyCandidate{JourneyChoice: JourneyChoice{key, s.Name}, plan: plan})
 	}
 	if p.WholeApp != nil {
 		for i, s := range p.WholeApp.NeedsSetup {
 			key := fmt.Sprintf("setup:%d", i)
-			items = append(items, journeyCandidate{journeyChoice: journeyChoice{key, s.Name}, plan: JourneyPlan{TaskID: t.TaskID, TurnID: t.ID, Item: key, ExpectedOutcome: s.ExpectedOutcome, MissingSetup: s.MissingSetup, SourceRefs: s.SourceRefs}})
+			items = append(items, journeyCandidate{JourneyChoice: JourneyChoice{key, s.Name}, plan: JourneyPlan{TaskID: t.TaskID, TurnID: t.ID, Item: key, ExpectedOutcome: s.ExpectedOutcome, MissingSetup: s.MissingSetup, SourceRefs: s.SourceRefs}})
 		}
 	}
 	aliases := map[string]string{}
@@ -255,7 +255,7 @@ func (s *Store) SavePlanJourney(ctx context.Context, project, task string, in Sa
 			// An unmatched description always needs confirmation before saving.
 			result.PlanTurnID = src.ID
 			for _, m := range matches {
-				result.Choices = append(result.Choices, m.journeyChoice)
+				result.Choices = append(result.Choices, m.JourneyChoice)
 			}
 			return result, nil
 		}

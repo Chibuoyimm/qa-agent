@@ -23,13 +23,15 @@ type RunJourneyInput struct {
 
 // Resolve names against the saved selection's own source references. Unrelated
 // items in its original whole-app plan must never participate in this lookup.
-func savedCandidates(ctx context.Context, tx pgx.Tx, project string) ([]journeyCandidate, error) {
+func journeyCandidates(ctx context.Context, tx pgx.Tx, project string, tracked bool) ([]journeyCandidate, error) {
 	rows, err := tx.Query(ctx, `SELECT j.id,j.name,ARRAY(
   SELECT flow->>'name' FROM jsonb_array_elements(NULLIF(c.proposal #> '{whole_app,sources}','null'::jsonb)) WITH ORDINALITY src(source,i)
   CROSS JOIN LATERAL jsonb_array_elements(NULLIF(source->'journeys','null'::jsonb)) WITH ORDINALITY listed(flow,k)
   WHERE (j.saved_plan->'source_refs') ? format('R%s.J%s',i,k))
-  FROM journeys j JOIN chat_turns c ON c.id=j.saved_plan->>'turn_id' AND c.project_id=j.project_id
-  WHERE j.project_id=$1 ORDER BY j.name,j.id`, project)
+  FROM journeys j LEFT JOIN chat_turns c ON c.id=j.saved_plan->>'turn_id' AND c.project_id=j.project_id
+  WHERE j.project_id=$1 AND (j.saved_plan IS NOT NULL OR ($2 AND EXISTS(
+ SELECT FROM scenarios s WHERE s.journey_id=j.id AND s.project_id=j.project_id AND s.approved AND NOT s.access_only AND NOT s.superseded)))
+ ORDER BY j.name,j.id`, project, tracked)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +77,7 @@ func journeyDraft(ctx context.Context, tx pgx.Tx, project, journey string) (Prop
 	var saved JourneyPlan
 	var original *ScenarioInput
 	err = tx.QueryRow(ctx, `SELECT j.saved_plan,CASE WHEN j.saved_plan->>'item' LIKE 'ready:%' THEN
- (c.proposal->'scenarios')->split_part(j.saved_plan->>'item',':',2)::int END FROM journeys j JOIN chat_turns c ON c.id=j.saved_plan->>'turn_id' AND c.project_id=j.project_id WHERE j.project_id=$1 AND j.id=$2`, project, journey).Scan(&saved, &original)
+ (c.proposal->'scenarios')->split_part(j.saved_plan->>'item',':',2)::int END FROM journeys j LEFT JOIN chat_turns c ON c.id=j.saved_plan->>'turn_id' AND c.project_id=j.project_id WHERE j.project_id=$1 AND j.id=$2`, project, journey).Scan(&saved, &original)
 	if err != nil {
 		return p, nil, -1, err
 	}
@@ -186,7 +188,7 @@ func (s *Store) RunSavedJourney(ctx context.Context, project, task string, in Ru
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	items, err := savedCandidates(ctx, tx, project)
+	items, err := journeyCandidates(ctx, tx, project, true)
 	if err != nil {
 		return out, err
 	}
@@ -205,7 +207,7 @@ func (s *Store) RunSavedJourney(ctx context.Context, project, task string, in Ru
 				matches = items
 			}
 			for _, m := range matches {
-				out.Choices = append(out.Choices, m.journeyChoice)
+				out.Choices = append(out.Choices, m.JourneyChoice)
 			}
 			return out, nil
 		}
@@ -227,6 +229,28 @@ func (s *Store) RunSavedJourney(ctx context.Context, project, task string, in Ru
 
 func (s *Store) prepareJourneyRun(ctx context.Context, tx pgx.Tx, project, task, target, mode string, flow journeyCandidate, profiles []FixtureProfile) (ChatTurn, error) {
 	reply := ChatTurn{SavedJourneyID: flow.Item}
+	var saved bool
+	err := tx.QueryRow(ctx, `SELECT saved_plan IS NOT NULL FROM journeys WHERE project_id=$1 AND id=$2 FOR SHARE`, project, flow.Item).Scan(&saved)
+	if err != nil {
+		return reply, err
+	}
+	current, err := storedVersion(ctx, tx, flow.Item, target, 0)
+	if errors.Is(err, ErrNotFound) && !saved {
+		current, err = baselineVersion(ctx, tx, project, flow.Item, target, false)
+	}
+	if err == nil {
+		if len(current.Checks) == 0 {
+			return reply, fmt.Errorf("%w: no checks are approved on this target", ErrConflict)
+		}
+		checks, err := approvedRunScenarios(ctx, tx, project, checkIDs(current.Checks))
+		if err != nil {
+			return reply, err
+		}
+		return s.queueJourney(ctx, tx, project, task, target, mode, flow, profiles, checks)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return reply, err
+	}
 	p, requirements, index, err := journeyDraft(ctx, tx, project, flow.Item)
 	if err != nil {
 		return reply, err
@@ -243,25 +267,32 @@ func (s *Store) prepareJourneyRun(ctx context.Context, tx pgx.Tx, project, task,
 	if err != nil {
 		return reply, err
 	}
-	drafts := p.Scenarios
-	var approved []Scenario
-	if len(ids) > 0 {
-		approved, err = approvedRunScenarios(ctx, tx, project, ids)
-		if err != nil {
-			return reply, err
+	if len(ids) == 0 {
+		if reply.JourneySetup = missingJourneyFixtures(p.Scenarios, project, target, profiles); len(reply.JourneySetup) > 0 {
+			return reply, nil
 		}
-		drafts = make([]ScenarioInput, 0, len(approved))
-		for _, sc := range approved {
-			drafts = append(drafts, sc.ScenarioInput)
-		}
-	}
-	if reply.JourneySetup = missingJourneyFixtures(drafts, project, target, profiles); len(reply.JourneySetup) > 0 {
-		return reply, nil
-	}
-	if len(approved) == 0 {
 		reply.Proposal = &p
 		reply.Reply = fmt.Sprintf("Review the saved checks for “%s” before running them on %s.", flow.Name, target)
 		return reply, nil
+	}
+	approved, err := approvedRunScenarios(ctx, tx, project, ids)
+	if err != nil {
+		return reply, err
+	}
+	return s.queueJourney(ctx, tx, project, task, target, mode, flow, profiles, approved)
+}
+
+func (s *Store) queueJourney(ctx context.Context, tx pgx.Tx, project, task, target, mode string, flow journeyCandidate, profiles []FixtureProfile, approved []Scenario) (ChatTurn, error) {
+	reply := ChatTurn{SavedJourneyID: flow.Item}
+	if len(approved) > 50 {
+		return reply, fmt.Errorf("%w: select at most 50 checks", ErrInvalid)
+	}
+	for _, sc := range approved {
+		if missing := missingJourneyFixtures([]ScenarioInput{sc.ScenarioInput}, project, target, profiles); len(missing) > 0 {
+			reply.JourneySetup = missing
+			reply.Reply = fmt.Sprintf("“%s” needs setup before it can run. No checks started.", flow.Name)
+			return reply, nil
+		}
 	}
 	if _, err := ValidateProject(ProjectInput{Name: "Journey run", BaseURL: target}, s.allowed); err != nil {
 		return reply, err

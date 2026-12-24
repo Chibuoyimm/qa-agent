@@ -139,10 +139,12 @@ func (s ScenarioInput) SameSteps(other ScenarioInput) bool {
 }
 
 type Scenario struct {
-	JourneyID string `json:"journey_id,omitempty"`
-	TaskID    string `json:"task_id,omitempty"`
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
+	JourneyVersion int `json:"journey_version,omitempty"`
+	editTarget     string
+	JourneyID      string `json:"journey_id,omitempty"`
+	TaskID         string `json:"task_id,omitempty"`
+	ID             string `json:"id"`
+	ProjectID      string `json:"project_id"`
 	ScenarioInput
 	CreatedAt time.Time `json:"created_at"`
 }

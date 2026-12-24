@@ -62,6 +62,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/projects/{id}/access", a.authorize(a.apiToken, a.getVerifiedAccess))
 	mux.Handle("POST /api/projects/{id}/access", a.authorize(a.apiToken, a.saveVerifiedAccess))
 	mux.Handle("GET /api/projects/{id}/journeys", a.authorize(a.apiToken, a.listJourneys))
+	mux.Handle("GET /api/projects/{id}/journeys/{journey}/versions", a.authorize(a.apiToken, a.journeyHistory))
+	mux.Handle("GET /api/projects/{id}/journeys/{journey}/compare", a.authorize(a.apiToken, a.compareJourney))
+	mux.Handle("POST /api/projects/{id}/journeys/{journey}/edits", a.authorize(a.apiToken, a.draftJourneyEdit))
+	mux.Handle("GET /api/projects/{id}/journey-edits/{edit}", a.authorize(a.apiToken, a.getJourneyEdit))
+	mux.Handle("POST /api/projects/{id}/journey-edits/{edit}/approve", a.authorize(a.apiToken, a.approveJourneyEdit))
+	mux.Handle("POST /api/projects/{id}/journey-edits/{edit}/discard", a.authorize(a.apiToken, a.discardJourneyEdit))
 	mux.Handle("GET /api/projects/{id}/journey-discovery", a.authorize(a.apiToken, a.getJourneyDiscovery))
 	mux.Handle("PUT /api/projects/{id}/journey-discovery", a.authorize(a.apiToken, a.setJourneyDiscovery))
 	mux.Handle("POST /api/projects/{id}/journey-discovery/rescan", a.authorize(a.apiToken, a.rescanJourneys))
@@ -203,7 +209,7 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, qa.ErrNotFound):
 		writeError(w, http.StatusNotFound, "record not found")
-	case errors.Is(err, qa.ErrJourneyNameTaken), errors.Is(err, errSourcesChanged):
+	case errors.Is(err, qa.ErrJourneyNameTaken), errors.Is(err, errSourcesChanged), errors.Is(err, qa.ErrStaleEdit), errors.Is(err, qa.ErrReviewAssertions):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, qa.ErrConflict):
 		writeError(w, http.StatusConflict, "invalid state or lease")
